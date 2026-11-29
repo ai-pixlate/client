@@ -106,6 +106,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:n6-interim-preview` | N6 최종 렌더 진행·실패 중 `/preview` 미리보기 변환(포함 섹션만·근거 없는 이미지 미사용·이전 미리보기 표시·null 빈 상태) 자동 검증 (브라우저 불필요) |
 | `npm run verify:processing-abort` | N2·N4 [중단](POST `/abort`) 결과 판단(복귀 여부는 재조회 `currentStep` 으로만 · 409·응답 유실·재조회 실패 구분)과 기존 작업 N1 복원 초기값(서버 값만 · 선택지 밖 값 비움) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n6-recovery` | N5 확정 200 응답(세 필드 · 전체 Job 호환 · 모르는 값 null)과 N6 최종 렌더 실패 [중단] → N5 복귀 판단(재조회 `currentStep` 으로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
+| `npm run verify:n6-first-download` | N6 첫 다운로드(완료 기록 POST) 실패 분류·artifactId 재사용·재조회·안내 문구·실제 API 모드 비활성과 취소 사유(cancelReason) 안내 자동 검증 (브라우저 불필요) |
 | `npm run verify:n4-resume` | N4 오류 작업 단위 재시도(POST `/resume` · JOB-05 `jobRetry`) 판단(`jobRetry.available` 만 기준 · 모르는 차단 값 미표시 · 섹션은 순서로 표시 · 결과는 재조회로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-failed-drafts` | N5 번역문 미저장 초안(편집·저장 성공/실패 전이, 실패 칸 집계) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-review-issues` | N5 저장 전 확인 항목 집계(F-CFM-09)·겹침 진단 계산 자동 검증 (브라우저 불필요) |

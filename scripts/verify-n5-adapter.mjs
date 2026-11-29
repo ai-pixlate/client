@@ -8,6 +8,7 @@
  */
 
 import {
+  toEvidenceHref,
   areAllSectionsExcluded,
   buildAcknowledgedWarnings,
   buildSectionStatus,
@@ -458,6 +459,12 @@ console.log('\nN5 오류 상태');
   check('인페인팅 실패 행이 없으면 processing_failed 배지는 남긴다', buildSectionStatus(30, [], [], { warningBadge: 'processing_failed', verdicts: [] }).warningLabel === '인페인팅 처리 실패');
   check('품질 주의는 인페인팅 실패와 함께여도 품질 행으로 남는다', status.failedStages.includes('inpaint') && status.warningLabel === '품질 주의');
 }
+
+console.log('\n[14] toEvidenceHref — 규제 근거 [보기]는 서버 evidenceUrl(http·https)만');
+check('https 주소는 그대로', toEvidenceHref('https://example.com/evidence/1?X-Amz-Expires=300') === 'https://example.com/evidence/1?X-Amz-Expires=300');
+check('null·undefined·빈 값은 링크 없음', toEvidenceHref(null) === null && toEvidenceHref(undefined) === null && toEvidenceHref('  ') === null);
+check('javascript: 주소는 링크 없음', toEvidenceHref('javascript:alert(1)') === null);
+check('상대 경로·조문 문자열은 링크 없음(주소를 만들지 않는다)', toEvidenceHref('/evidence/1') === null && toEvidenceHref('표시광고법 제3조') === null);
 
 console.log(`\n총 ${pass + fail}건 — PASS ${pass} / FAIL ${fail}`);
 if (fail > 0) {
