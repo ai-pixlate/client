@@ -47,4 +47,8 @@ export type ApiAnalysisProgress = components['schemas']['AnalysisProgress'];
  * required 가 없다. BE 회신(11/28 기준)으로 현재 서버는 { returnTo, jobId } 를 주고, 이후 { returnTo, job, jobId } 로 보완할 예정이다.
  * 그래서 세 키를 모두 선택으로 받고 어느 것도 화면 전환 근거로 쓰지 않는다 — 복귀 여부는 JOB-05 재조회의 currentStep 으로만 정한다.
  */
-export type ApiAbortResponse = components['schemas']['AbortResponse'] & { jobId?: number | string };
+export type ApiAbortResponse = Omit<components['schemas']['AbortResponse'], 'returnTo'> & {
+  /** 명세 enum 은 N1·N3 이다. N6 확장(BE 11/28 제안 · 미배포)은 N5 를 준다 — 이 값도 화면 전환 근거로 쓰지 않는다 */
+  returnTo?: components['schemas']['AbortResponse']['returnTo'] | 'N5';
+  jobId?: number | string;
+};

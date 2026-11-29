@@ -657,20 +657,43 @@ function n5RevisionConflictResponse(current: ApiTextBlock) {
  */
 let n6RenderTaskIdCounter = 80000;
 let n6LatestRenderTaskId: number | null = null;
-const n6RenderTaskState = new Map<number, { pollCount: number }>();
+/** failure — 이 최종 렌더 실행은 바로 실패로 끝났다(렌더 입력 오류 재현). 실패한 시도는 done 으로 진행하지 않는다 */
+const n6RenderTaskState = new Map<number, { pollCount: number; failure?: { errorCode: string; retryable: boolean } }>();
 /** N6 렌더 Mock이 끝나는 폴링 횟수 — 진행 모달을 실제로 볼 수 있는 길이다(production과 무관) */
 const N6_RENDER_DONE_POLLS = 3;
+
+/**
+ * e2e 전용 — 값(배열)이 있으면 새 최종 렌더 실행(confirm 자동 등록 · POST /render 새 실행)마다 앞에서 하나씩 꺼내 결과를 정한다.
+ * - 'input-invalid': BE 11/28 제안대로 확정 트랜잭션에서 입력 구성이 실패한다 — 작업 failed · N6, 현재 최종 렌더 task failed ·
+ *   errorCode RENDER_INPUT_INVALID · retryable=false(confirm 200 본문의 status 도 failed)
+ * - 'ok': 기본 진행(폴링 3번째에 done)
+ * 소진 뒤에는 기본 진행이다.
+ */
+const MOCK_N6_RENDER_SCRIPT_FLAG = '__pixlateMockN6RenderScript';
+
+function takeN6RenderScriptStep(): 'input-invalid' | 'ok' | null {
+  const script = (globalThis as Record<string, unknown>)[MOCK_N6_RENDER_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return null;
+  return script.shift() as 'input-invalid' | 'ok';
+}
 
 function registerOrReuseN6RenderTask(): number {
   if (n6LatestRenderTaskId != null) {
     const state = n6RenderTaskState.get(n6LatestRenderTaskId);
-    if (state && state.pollCount < 2) return n6LatestRenderTaskId; // 아직 진행 중 — 멱등 재사용
+    if (state && !state.failure && state.pollCount < 2) return n6LatestRenderTaskId; // 아직 진행 중 — 멱등 재사용
   }
   const taskId = n6RenderTaskIdCounter++;
-  n6RenderTaskState.set(taskId, { pollCount: 0 });
+  const outcome = takeN6RenderScriptStep();
+  n6RenderTaskState.set(taskId, outcome === 'input-invalid' ? { pollCount: 0, failure: { errorCode: 'RENDER_INPUT_INVALID', retryable: false } } : { pollCount: 0 });
   n6RenderSnapshots.set(taskId, snapshotN5BlocksForFinalRender());
   n6LatestRenderTaskId = taskId;
   return taskId;
+}
+
+/** 현재 최종 렌더 실행이 실패로 끝났는가 */
+function isN6RenderFailed(): boolean {
+  if (n6LatestRenderTaskId == null) return false;
+  return n6RenderTaskState.get(n6LatestRenderTaskId)?.failure != null;
 }
 
 /**
@@ -734,7 +757,8 @@ function mockN6DeliverablesFromSnapshot(): ApiDeliverableList['deliverables'] {
 
 function isN6RenderDone(): boolean {
   if (n6LatestRenderTaskId == null) return false;
-  return (n6RenderTaskState.get(n6LatestRenderTaskId)?.pollCount ?? 0) >= N6_RENDER_DONE_POLLS;
+  const state = n6RenderTaskState.get(n6LatestRenderTaskId);
+  return state != null && !state.failure && state.pollCount >= N6_RENDER_DONE_POLLS;
 }
 
 /**
@@ -1428,6 +1452,23 @@ export const handlers = [
     if (step === 'drop-before-commit') return HttpResponse.error();
     if (step && typeof step === 'object') await new Promise((resolve) => setTimeout(resolve, step.delayMs));
 
+    // N6 확장(BE 11/28 제안 · 실서버 미배포) — 최종 렌더 실패(failed · N6)만 review/N5 로 돌린다. 렌더 중·저장 대기·완료는
+    // 409 INVALID_STATE(details.reason render_in_progress · render_completed). 번역문·layoutAdjust·섹션 포함·revision 은 그대로 둔다
+    if (jobState.currentStep === 'N6') {
+      if (!isN6RenderFailed() || jobState.status !== 'failed') {
+        const reason = isN6RenderDone() ? 'render_completed' : 'render_in_progress';
+        return HttpResponse.json(
+          { error: { code: 'INVALID_STATE', message: '최종 렌더 실패 상태에서만 중단할 수 있습니다', retryable: false, details: { reason }, traceId: 'mock-trace' } },
+          { status: 409 },
+        );
+      }
+      // 실패한 최종 렌더 실행은 끝난 이력이다 — 다시 확정하면 새 실행을 만든다
+      n6LatestRenderTaskId = null;
+      jobState = { ...jobState, currentStep: 'N5', status: 'review', userFacingStatus: 'reviewing' };
+      if (step === 'drop-after-commit') return HttpResponse.error();
+      return HttpResponse.json({ returnTo: 'N5', job: jobState, jobId: jobState.id });
+    }
+
     // ?scenario=n2-error·n4-error 는 GET /tasks 가 jobState 와 상관없이 실패를 돌려준다 — 그 단계에서 중단한 것으로 본다
     const scenarioStep = processingErrorScenarioAborted ? null : getProcessingErrorScenarioStep(request.referrer);
     const from = scenarioStep ?? jobState.currentStep;
@@ -1840,7 +1881,21 @@ export const handlers = [
     let n6RenderProgress: number | null = null;
     if (n6LatestRenderTaskId != null) {
       const state = n6RenderTaskState.get(n6LatestRenderTaskId);
-      if (state) {
+      if (state?.failure) {
+        items.push({
+          taskId: n6LatestRenderTaskId,
+          taskType: 'render',
+          unitType: 'job',
+          unitId: jobState.id,
+          status: 'failed',
+          uiStatus: 'failed',
+          retryCount: 0,
+          maxRetry: 3,
+          retryable: state.failure.retryable,
+          errorCode: state.failure.errorCode,
+          revision: null,
+        });
+      } else if (state) {
         state.pollCount += 1;
         const done = state.pollCount >= N6_RENDER_DONE_POLLS;
         n6RenderProgress = done ? 1 : state.pollCount / N6_RENDER_DONE_POLLS;
@@ -2056,8 +2111,11 @@ export const handlers = [
     // userFacingStatus가 'done'으로 바뀐다(아래 tasks 핸들러 참고).
     jobState = { ...jobState, currentStep: 'N6', status: 'review', userFacingStatus: 'reviewing' };
     registerOrReuseN6RenderTask();
+    // 렌더 입력 오류(BE 11/28 제안) — 확정 트랜잭션에서 입력 구성이 실패하면 작업은 failed · N6 로 끝난다(200 은 그대로)
+    if (isN6RenderFailed()) jobState = { ...jobState, status: 'failed', userFacingStatus: 'failed' };
 
-    return HttpResponse.json(jobState);
+    // 실제 서버 코드의 확정 응답은 세 필드다(명세의 전체 Job 이 아니다) — FE 는 두 모양 모두 받는다(lib/n5/confirm-response.ts)
+    return HttpResponse.json({ jobId: jobState.id, status: jobState.status, currentStep: jobState.currentStep });
   }),
 
   // ──────────────────────────────────────────

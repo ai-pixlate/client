@@ -1,5 +1,8 @@
 // ─────────────────────────────────────────────────────────────────
-// N2·N4 [중단] 결과 판단 (API-JOB-07 POST /jobs/{jobId}/abort) — React·브라우저 API 를 쓰지 않는 순수 로직.
+// N2·N4·N6 [중단] 결과 판단 (API-JOB-07 POST /jobs/{jobId}/abort) — React·브라우저 API 를 쓰지 않는 순수 로직.
+//
+// N6(최종 렌더 실패 → N5 review 복귀)는 BE 11/28 제안 계약이다 — 공개 명세(3.5.10)는 N2·N4 만 받고 실서버에는 아직 없다.
+// 판단 규칙은 N2·N4 와 같고(재조회 currentStep 이 복귀 단계면 복귀), 화면에서 켜는 조건은 lib/n6/release-scope.ts 가 정한다.
 //
 // 중단 성공의 정본은 abort 응답이 아니라 그 뒤 다시 받은 JOB-05(GET /jobs/{jobId}/tasks)의 currentStep 이다.
 // - 응답 본문(returnTo·job·jobId)은 명세(returnTo·job)와 현재 서버(returnTo·jobId)가 달라 화면 전환 근거로 쓰지 않는다.
@@ -8,10 +11,10 @@
 // 화면 전환은 page.tsx 가 재조회로 갱신된 currentStep 을 그대로 그려서 일어난다(FE 가 단계를 만들지 않는다).
 // ─────────────────────────────────────────────────────────────────
 
-export type AbortFromStep = 'N2' | 'N4';
+export type AbortFromStep = 'N2' | 'N4' | 'N6';
 
-/** 계약상 복귀 단계 — N2 → draft/N1 · N4 → review/N3 */
-export const ABORT_RETURN_STEP: Record<AbortFromStep, 'N1' | 'N3'> = { N2: 'N1', N4: 'N3' };
+/** 계약상 복귀 단계 — N2 → draft/N1 · N4 → review/N3 · N6(최종 렌더 실패, BE 제안) → review/N5 */
+export const ABORT_RETURN_STEP: Record<AbortFromStep, 'N1' | 'N3' | 'N5'> = { N2: 'N1', N4: 'N3', N6: 'N5' };
 
 /**
  * abort 요청이 어떻게 끝났는가.

@@ -66,7 +66,7 @@ export default function Page({
   // currentStep으로 화면을 분기한다. N2View / N4ProcessingView는 이 결과를
   // status props로 전달받아 재사용한다. currentStep/userFacingStatus는 서버
   // 응답 그대로 쓴다 — 여기서 다시 계산하지 않는다.
-  // [중단](API-JOB-07) — 처리 중·오류 화면 공용. 요청·재조회·안내는 hook 이 맡고, 화면 전환은 재조회로 바뀐 currentStep 이 정한다.
+  // [중단](API-JOB-07) — 처리 중·오류 화면 공용(N6 최종 렌더 실패 → N5 는 BE 제안 확장 · lib/n6/release-scope.ts). 요청·재조회·안내는 hook 이 맡고, 화면 전환은 재조회로 바뀐 currentStep 이 정한다.
   // 요청 중에는 2초 polling 을 멈춘다 — 중단 처리 전 상태를 담은 늦은 응답이 복귀한 화면을 처리 단계로 되돌리지 않게(재조회는 hook 이 한다).
   // 처리 완료와 경합하면 서버 정본을 따른다(409 → 재조회 결과가 N3·N5 등이면 그 화면)
   const jobAbort = useJobAbort(jobId);
@@ -220,7 +220,12 @@ export default function Page({
                 />
               )}
               {displayStep === 'N5' && <N5View jobId={jobId} />}
-              {displayStep === 'N6' && <N6ResultView jobId={jobId} />}
+              {displayStep === 'N6' && (
+                <N6ResultView
+                  jobId={jobId}
+                  abort={{ onAbort: () => void jobAbort.abort('N6'), abortPending: jobAbort.pending, abortNotice: jobAbort.notice }}
+                />
+              )}
             </>
           )}
         </div>

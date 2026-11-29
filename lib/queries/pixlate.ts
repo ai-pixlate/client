@@ -56,6 +56,7 @@ import type { ApiExportRequest, ApiExportArtifactType } from '@/lib/api/n6-schem
 import { sectionBucketMutationOptions } from '@/lib/queries/section-bucket-mutation';
 import { shouldRetryQuery } from '@/lib/auth/query-retry';
 import {
+  ABORT_RETURN_STEP,
   abortRequestResultOf,
   resolveAbortOutcome,
   type AbortFromStep,
@@ -325,6 +326,8 @@ export function useJobAbort(jobId: string) {
         let recheck: AbortRecheck;
         try {
           const data = await getJobTasks(jobId);
+          // N6 → N5 복귀는 tasks 를 넣는 순간 N5 화면이 열린다 — 그 전에 이전 N5·N6 캐시를 비워 N5 가 서버 정본을 새로 받게 한다
+          if (from === 'N6' && data.currentStep === ABORT_RETURN_STEP.N6 && !isCancelledJob(data)) clearCachesForN5Return(queryClient, jobId);
           queryClient.setQueryData(tasksKey, data);
           recheck = { kind: 'status', currentStep: data.currentStep, isCancelled: isCancelledJob(data) };
         } catch (error) {
@@ -339,7 +342,8 @@ export function useJobAbort(jobId: string) {
         }
 
         const outcome = resolveAbortOutcome(from, request, recheck);
-        if (outcome.kind === 'returned') {
+        // N6 → N5 는 재조회 직후(위) 캐시를 비웠다 — N5 가 열리며 JOB-05(refetchOnMount) · /blocks · /preview · 섹션을 새로 받는다
+        if (outcome.kind === 'returned' && from !== 'N6') {
           // 이전 단계 화면이 서버 정본을 새로 받는다 — N3 섹션(포함·제외·revision) · N1 작업 입력값·원본
           void queryClient.invalidateQueries({ queryKey: pixlateKeys.sections(jobId) });
           void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
@@ -356,6 +360,30 @@ export function useJobAbort(jobId: string) {
   );
 
   return { abort, pending, notice };
+}
+
+/**
+ * N6 [중단] → N5 복귀 직전에 비우는 캐시. 남겨 두면 N5 가 확정 전 /blocks·/preview·섹션(번역문·layoutAdjust·포함·제외·revision·
+ * 규칙 검사·미리보기 상태)을 서버 정본 대신 그릴 수 있고, 다시 확정했을 때 이전 최종 렌더의 산출물·규격 검사·실패 상태가 섞일 수 있다.
+ * invalidate 가 아니라 remove 다 — 다시 받기 전 이전 값을 잠깐이라도 그리지 않는다. N5 편집 초안은 N5 화면 메모리에만 있어 N6 에 있는 동안 이미 없다.
+ */
+function clearCachesForN5Return(queryClient: QueryClient, jobId: string): void {
+  for (const queryKey of [
+    pixlateKeys.n5Blocks(jobId),
+    pixlateKeys.n5Preview(jobId),
+    pixlateKeys.n5SectionStatus(jobId),
+    // 섹션 목록·상세(sectionDetail 은 sections 아래 key)
+    pixlateKeys.sections(jobId),
+    // N5 블록 재렌더 task 추적(n5Task(jobId, taskId) 전부)
+    ['pixlate', 'job', jobId, 'n5-task'] as const,
+    pixlateKeys.n6InterimPreview(jobId),
+    pixlateKeys.deliverables(jobId),
+    pixlateKeys.validation(jobId),
+  ]) {
+    queryClient.removeQueries({ queryKey });
+  }
+  void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
+  resetN6RenderStatusTracking(jobId);
 }
 
 // ─────────────────────────────────────────────

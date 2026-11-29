@@ -18,6 +18,7 @@ import {
   useN6InterimPreviewQuery,
 } from '@/lib/queries/pixlate';
 import { toN6InterimPreview, type N6InterimPreview } from '@/lib/n6/interim-preview';
+import { isN6AbortEnabled } from '@/lib/n6/release-scope';
 import type { ApiDeliverableComponent, ApiExportArtifactType } from '@/lib/api/n6-schema';
 import { startBrowserDownload } from '@/lib/n6/browser-download';
 import { useModalDialog } from '@/app/_components/use-modal-dialog';
@@ -64,7 +65,8 @@ import { ZoomControls } from './n5/n5-toolbar';
  * 최종 렌더 실패(새 서버 failed · N6 · 구 서버 reviewing + 실패 task). 버튼은 현재 최종 렌더 task 의 retryable === true 일 때만 둔다
  * (JOB-05 — server PR #157 README 7.8 ③⑤). errorCode(PROCESSING_TIMEOUT 포함)나 재시도 횟수로 정하지 않는다 — 시간 초과도 서버가
  * retryable=true 를 주면 재시도할 수 있다(PM 11-25). 한도 소진 · 렌더러 불일치처럼 retryable=false 면 눌러도 409 인 버튼을
- * 두지 않고 다시 렌더링할 수 없다는 안내만 둔다(Figma 에 이 상태가 없어 같은 자리 · 같은 글자 체계로 최소 보완). [중단](→ N5)은 G17 후속.
+ * 두지 않고 다시 렌더링할 수 없다는 안내만 둔다(Figma 에 이 상태가 없어 같은 자리 · 같은 글자 체계로 최소 보완).
+ * 렌더 입력 오류(errorCode RENDER_INPUT_INVALID · retryable=false)도 이 일반 실패다 — 이미지 경계 이탈(boundary)로 보지 않는다.
  * 저장 대기(awaiting_save)에는 이 화면이 없다 — 저장 대기의 POST /render 는 409 라 부르지 않는다.
  */
 /**
@@ -72,8 +74,10 @@ import { ZoomControls } from './n5/n5-toolbar';
  * - general: [중단] [다시 시도]. [다시 시도]는 현재 최종 렌더 task 의 retryable === true 일 때만 보인다(JOB-05 — HTTP error.retryable 과
  *   섞지 않는다). 실제 요청(POST /render) 성공 뒤 진행 상태로 바뀌는 것은 /tasks polling 이 맡는다
  * - boundary: [중단] 하나 — 재시도·저장·다운로드 없음. 경계 이탈 판정 필드(boundaryCheck)가 계약에 없어 지금은 이 분기로 들어오지 않는다(BE 대기)
- * [중단](N6 → N5 복귀)은 서버 계약이 없다 — POST /abort 는 N2·N4 처리 중만 받는다(그 밖 409). FE 라우팅만 바꿔 복귀한 것처럼 하지 않고,
- * 버튼을 비활성으로 두고 이유를 함께 보인다(BE 계약 대기)
+ * [중단](N6 → N5 복귀)은 POST /abort 의 N6 확장(BE 11/28 제안 · 미배포)이다 — lib/n6/release-scope.ts.
+ * - 켜진 경우(Mock): page.tsx 의 useJobAbort('N6') 가 요청·JOB-05 재조회를 맡고, 화면 전환은 재조회한 currentStep(N5)이 정한다.
+ *   요청 중에는 [중단]·[다시 시도]를 함께 잠근다(두 요청이 겹치지 않게). 실패·미확인 안내는 설명 아래 한 줄로 둔다(Figma 에 없는 상태 — 최소 보완).
+ * - 꺼진 경우(실제 API 모드): FE 라우팅만 바꿔 복귀한 것처럼 하지 않고, 버튼을 비활성으로 두고 이유를 함께 보인다(BE 배포 대기)
  */
 type RenderErrorVariant = 'general' | 'boundary';
 
@@ -95,12 +99,23 @@ function RenderErrorDialog({
   onRetry,
   retryPending,
   retryable,
+  abortEnabled,
+  onAbort,
+  abortPending,
+  abortNotice,
   returnFocusRef,
 }: {
   variant: RenderErrorVariant;
   onRetry: () => void;
   retryPending: boolean;
   retryable: boolean;
+  /** N6 [중단] 연결 여부(lib/n6/release-scope.ts). false 면 비활성 + 「준비 중」 안내 */
+  abortEnabled: boolean;
+  onAbort: () => void;
+  /** 중단 요청을 보내고 서버 상태를 다시 확인하는 중 */
+  abortPending: boolean;
+  /** 중단하지 못했거나 결과를 확인하지 못했을 때의 안내 */
+  abortNotice: string | null;
   returnFocusRef: React.RefObject<HTMLElement | null>;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -137,35 +152,57 @@ function RenderErrorDialog({
               </span>
             ))}
           </p>
+          {/* 중단 실패·미확인 안내 — Figma 에 없는 상태라 새 상자를 만들지 않고 N2·N4 오류 화면과 같은 글자 체계로 한 줄 더한다 */}
+          {abortNotice && (
+            <p role="alert" data-testid="n6-render-abort-notice" className="text-[12px] leading-[normal] tracking-[-0.48px] text-[#e5484d]">
+              {abortNotice}
+            </p>
+          )}
         </div>
         <div className="flex w-[320px] max-w-full flex-col gap-2">
           <div className="flex h-[45px] w-full gap-4">
-            <button
-              type="button"
-              data-testid="n6-render-abort"
-              disabled
-              aria-describedby="n6-render-abort-note"
-              className="flex min-w-0 flex-1 items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white text-[14px] font-medium tracking-[-0.42px] text-[#171717] disabled:cursor-not-allowed disabled:border-transparent disabled:bg-[#f5f5f5] disabled:text-[#999]"
-            >
-              중단
-            </button>
+            {abortEnabled ? (
+              // 요청 중에는 disabled 대신 aria-disabled 로 잠근다 — 누른 버튼에 포커스가 남는다(N2·N4 [중단]과 같은 방식)
+              <button
+                type="button"
+                data-testid="n6-render-abort"
+                onClick={abortPending || retryPending ? undefined : onAbort}
+                aria-disabled={abortPending || retryPending ? true : undefined}
+                aria-busy={abortPending ? true : undefined}
+                className={`flex min-w-0 flex-1 items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white text-[14px] font-medium tracking-[-0.42px] text-[#171717] ${abortPending ? 'cursor-progress text-[#999]' : retryPending ? 'cursor-not-allowed text-[#999]' : ''}`}
+              >
+                {abortPending ? '중단하는 중' : '중단'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="n6-render-abort"
+                disabled
+                aria-describedby="n6-render-abort-note"
+                className="flex min-w-0 flex-1 items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white text-[14px] font-medium tracking-[-0.42px] text-[#171717] disabled:cursor-not-allowed disabled:border-transparent disabled:bg-[#f5f5f5] disabled:text-[#999]"
+              >
+                중단
+              </button>
+            )}
             {/* 서버가 재시도 가능하다고 한 task 에만 둔다(retryable=false 면 버튼 없이 안내만 — 기존 계약) */}
             {variant === 'general' && retryable && (
               <button
                 type="button"
                 data-testid="n6-render-retry"
                 onClick={onRetry}
-                disabled={retryPending}
+                disabled={retryPending || abortPending}
                 className="flex min-w-0 flex-1 items-center justify-center rounded-[6px] bg-[#171717] text-[14px] font-medium tracking-[-0.42px] whitespace-nowrap text-white disabled:cursor-not-allowed disabled:bg-[#f5f5f5] disabled:text-[#999]"
               >
                 {retryPending ? '재시도 중...' : '다시 시도'}
               </button>
             )}
           </div>
-          {/* Figma 에 없는 안내 — 누를 수 없는 이유를 최소로 보완한다 */}
-          <p id="n6-render-abort-note" className="text-center text-[11px] leading-[normal] font-light tracking-[-0.04em] text-[#999]">
-            검수 화면으로 돌아가기는 준비 중입니다.
-          </p>
+          {/* Figma 에 없는 안내 — 누를 수 없는 이유를 최소로 보완한다(연결 전에만) */}
+          {!abortEnabled && (
+            <p id="n6-render-abort-note" className="text-center text-[11px] leading-[normal] font-light tracking-[-0.04em] text-[#999]">
+              검수 화면으로 돌아가기는 준비 중입니다.
+            </p>
+          )}
           {variant === 'general' && !retryable && (
             <p data-testid="n6-render-retry-unavailable" className="text-center text-[11px] leading-[normal] font-light tracking-[-0.04em] text-[#999]">
               이 작업은 다시 렌더링할 수 없습니다.
@@ -1023,9 +1060,21 @@ function InterimPreview({ preview }: { preview: N6InterimPreview }) {
   );
 }
 
-export function N6ResultView({ jobId }: { jobId: string }) {
-  const tasksQuery = useJobTasksQuery(jobId, { polling: true });
+/** page.tsx 의 useJobAbort 를 N6 오류 모달로 넘기는 값(N2·N4 ProcessingErrorAbort 와 같은 모양) */
+export interface N6RenderAbort {
+  onAbort: () => void;
+  abortPending: boolean;
+  abortNotice: string | null;
+}
+
+export function N6ResultView({ jobId, abort }: { jobId: string; abort: N6RenderAbort }) {
+  // page.tsx 와 같은 /tasks query 다 — 중단 요청 중에는 이 화면의 polling 도 멈춘다(늦은 실패 응답이 복귀한 N5 를 N6 로 되돌리지 않게.
+  // 재조회는 useJobAbort 가 한다). page 쪽만 멈추면 이 observer 가 계속 2초마다 받는다
+  const tasksQuery = useJobTasksQuery(jobId, { polling: !abort.abortPending });
   const renderMutation = useN6RenderMutation(jobId);
+  const abortEnabled = isN6AbortEnabled();
+  // 중단 안내는 그 중단을 누른 실패 시도에만 보인다 — 서버가 다시 렌더한 뒤 새 시도가 실패하면 이전 안내를 이어 보이지 않는다
+  const [abortTaskId, setAbortTaskId] = useState<number | null>(null);
 
   // 현재 최종 렌더 = N6 · render · job · 현재 jobId 1건(lib/queries/n6-render-task.ts). taskId·status 로 최신을 추정하지 않는다.
   // 화면 상태는 그 task 와 작업 상태(jobStatus · userFacingStatus — 새 서버 rendering · awaiting_save · failed, 구 서버 reviewing)를
@@ -1171,12 +1220,24 @@ export function N6ResultView({ jobId }: { jobId: string }) {
 
         {body}
       </div>
-      {renderFailed && (
+      {renderPhase.kind === 'failed' && (
         <RenderErrorDialog
           variant="general"
-          onRetry={() => renderMutation.mutate()}
+          onRetry={() => {
+            // 중단 요청 중에는 재렌더를 보내지 않는다(버튼도 잠겨 있다 — 이중 방어)
+            if (abort.abortPending) return;
+            renderMutation.mutate();
+          }}
           retryPending={renderMutation.isPending}
-          retryable={renderPhase.kind === 'failed' && renderPhase.retryable}
+          retryable={renderPhase.retryable}
+          abortEnabled={abortEnabled}
+          onAbort={() => {
+            if (!abortEnabled || abort.abortPending || renderMutation.isPending) return;
+            setAbortTaskId(renderPhase.task.taskId ?? null);
+            abort.onAbort();
+          }}
+          abortPending={abort.abortPending}
+          abortNotice={abortTaskId != null && abortTaskId === renderPhase.task.taskId ? abort.abortNotice : null}
           returnFocusRef={headingRef}
         />
       )}
