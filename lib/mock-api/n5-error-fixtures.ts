@@ -3,7 +3,7 @@
  * 기본 fixture(n5-fixtures.ts)는 바꾸지 않고, 응답을 만들 때 그 위에 덮는다. Mock 전용이며 실제 API 데이터가 아니다.
  */
 
-import type { ApiJobAsyncTaskItem, ApiReviewSignal, ApiTextBlock } from '@/lib/api/n5-schema';
+import type { ApiJobAsyncTaskItem, ApiReviewSignalCompat, ApiTextBlock } from '@/lib/api/n5-schema';
 import type { ApiSection } from '@/lib/api/n3-schema';
 
 export const N5_ERROR_SCENARIO = 'n5-errors';
@@ -21,10 +21,11 @@ export function isN5ErrorScenario(referrer: string): boolean {
 /** 번역 실패 signal에 동봉되는 task */
 const TRANSLATE_TASK_ID = 80101;
 
-const SIGNALS_BY_BLOCK: Record<number, ApiReviewSignal[]> = {
+const SIGNALS_BY_BLOCK: Record<number, ApiReviewSignalCompat[]> = {
   9101: [
-    { code: 'prohibited_expression', reason: '번역문의 표현이 금지 표현 목록에 있습니다', basisArticle: '화장품법 제13조' },
-    { code: 'prohibited_expression', reason: '번역문의 다른 표현은 시험 결과가 있을 때만 쓸 수 있습니다' },
+    // 새 판정 유형(regulationVerdict — BE 합의 · 미배포): 같은 블록에 금지·조건부가 함께 온다. 기본 fixture 9112 는 구분값 없는 기존 응답이다
+    { code: 'prohibited_expression', reason: '번역문의 표현이 금지 표현 목록에 있습니다', basisArticle: '화장품법 제13조', regulationVerdict: 'regulated' },
+    { code: 'prohibited_expression', reason: '번역문의 다른 표현은 시험 결과가 있을 때만 쓸 수 있습니다', regulationVerdict: 'conditional' },
   ],
   9102: [
     { code: 'mandatory_term_unapplied', reason: '번역문에 강제 용어가 적용되지 않았습니다' },

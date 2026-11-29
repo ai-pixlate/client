@@ -184,7 +184,8 @@ test('저장 성공 응답에서 해결된 금지 표현 signal 이 바로 사�
 
 test('기본 화면 — signal 사유가 바로 읽히고 하단 중앙 도구가 없다', async ({ page }) => {
   await reachN5(page);
-  await expect(page.getByTestId('n5-block-signal-9112-prohibited_expression')).toContainText('금지 표현');
+  // 기본 fixture 9112 는 판정 유형이 없는 기존 응답 — 공통 「규제 경고」로 보인다
+  await expect(page.getByTestId('n5-block-signal-9112-prohibited_expression')).toContainText('규제 경고');
   await expect(page.getByTestId('n5-placement-toolbar')).toHaveCount(0);
   await expect(page.getByTestId('n5-undo-redo')).toBeVisible();
   // 9104 는 서버 넘침 — 셀 상태 「글자가 넘칩니다 — 수정이 필요합니다」(PRD v3.6.4 · Figma 1675:7501)

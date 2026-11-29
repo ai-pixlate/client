@@ -56,7 +56,13 @@ export function SignalRows({ badges, testIdPrefix }: { badges: SignalBadge[]; te
       {badges.map((badge, i) => {
         const tone = getSignalTone(badge.code);
         return (
-          <div key={`${badge.code}-${i}`} data-testid={`${testIdPrefix}-${badge.code}`} className="flex items-start gap-2">
+          // key 는 code 만이 아니라 순서·판정 유형을 함께 쓴다 — 같은 code 의 금지·조건부 칩이 서로를 덮지 않는다
+          <div
+            key={`${badge.code}-${badge.regulationVerdict ?? 'none'}-${i}`}
+            data-testid={`${testIdPrefix}-${badge.code}`}
+            data-regulation-verdict={badge.code === 'prohibited_expression' ? (badge.regulationVerdict ?? 'common') : undefined}
+            className="flex items-start gap-2"
+          >
             <StatusTag tone={tone} fixedWidth>{badge.label}</StatusTag>
             {badge.reason && (
               <p className={`min-w-0 flex-1 py-1.5 text-[12px] leading-[normal] font-light break-words ${TONE_REASON_CLASS[tone]}`}>

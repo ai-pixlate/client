@@ -22,6 +22,13 @@ export type ApiExcludedStage = components['schemas']['ExcludedStage'];
 export type ApiSignalCode = components['schemas']['SignalCode'];
 export type ApiReviewSignal = components['schemas']['ReviewSignal'];
 
+/**
+ * prohibited_expression 의 판정 유형(BE 합의 새 필드 · 공개 명세·생성 타입에 아직 없음). regulated = 금지 표현 · conditional = 조건부 규제.
+ * 값이 없거나 null 이면 구분 없는 기존 규제 경고다. 생성 타입을 고치지 않고 이 최소 호환 타입으로만 읽는다(lib/n5/adapter.ts toSignalBadges).
+ */
+export type ApiRegulationVerdict = 'regulated' | 'conditional';
+export type ApiReviewSignalCompat = ApiReviewSignal & { regulationVerdict?: ApiRegulationVerdict | null };
+
 export type ApiReviewPreview = components['schemas']['ReviewPreview'];
 /** ReviewPreview.sections는 스펙에서 별도 이름 없는 inline object라 인덱스 접근으로 뽑아낸다 */
 export type ApiPreviewSection = NonNullable<ApiReviewPreview['sections']>[number];

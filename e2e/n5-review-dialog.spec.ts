@@ -71,12 +71,12 @@ test('확인창 — Figma 구조·실제 데이터 집계, 돌아가기는 요�
   expect(Math.round(cancelBox.width + continueBox.width + 12)).toBe(454);
   await page.screenshot({ path: test.info().outputPath('n5-review-dialog.png') });
 
-  // 집계 — fixture: 금지 3(9101 둘 + 기본 9112), 검사 실패 2(9111·9103), 번역 실패 2(9111 + 기본 9107), 실행 실패 3(501 렌더·인페인팅, 505 렌더). 강제 용어(9102)는 세지 않는다
-  await expect(page.getByTestId('n5-review-count-regulatory-warning')).toHaveText('3건');
+  // 집계 — fixture: 규제 2(블록 단위 — 9101 금지·조건부 한 블록 + 기본 9112), 검사 실패 2(9111·9103), 번역 실패 2(9111 + 기본 9107), 실행 실패 3(501 렌더·인페인팅, 505 렌더). 강제 용어(9102)는 세지 않는다
+  await expect(page.getByTestId('n5-review-count-regulatory-warning')).toHaveText('2건');
   await expect(page.getByTestId('n5-review-count-verification-failed')).toHaveText('2건');
   await expect(page.getByTestId('n5-review-count-empty-translation')).toHaveText('2건');
   await expect(page.getByTestId('n5-review-count-execution-failed')).toHaveText('3건');
-  await expect(page.getByTestId('n5-review-total')).toHaveText('10건');
+  await expect(page.getByTestId('n5-review-total')).toHaveText('9건');
   const regulatory = page.getByTestId('n5-review-group-regulatory-warning');
   await expect(regulatory).toContainText('섹션 1 -1');
   await expect(regulatory).toContainText('번역문의 표현이 금지 표현 목록에 있습니다');
@@ -86,7 +86,7 @@ test('확인창 — Figma 구조·실제 데이터 집계, 돌아가기는 요�
   await expect(page.getByTestId('n5-review-group-execution-failed')).toContainText('섹션 5 렌더링');
   // 위치 표기(Figma 1657:10490) — 실제 dialog DOM 의 모든 위치 줄이 「섹션 N -M」 또는 「섹션 N 단계」 형식이다
   const locations = await dialog.locator('[data-review-issue] p:first-child').allTextContents();
-  expect(locations).toHaveLength(10);
+  expect(locations).toHaveLength(9);
   for (const text of locations) expect(text).toMatch(/^섹션 \d+ (-[1-9]\d*|렌더링|인페인팅)$/);
   expect(locations.join(' ')).not.toMatch(/Section|Block| -0/);
 

@@ -19,7 +19,7 @@
 // 이 파일을 plain Node(--experimental-strip-types)로 직접 불러오는데, '@/' alias는
 // tsconfig paths 전용이라 Node 단독 실행에서는 풀리지 않는다(타입 전용 import는
 // 실행 시 제거되므로 alias를 써도 무방하다 — 아래 BlockRole/Api* import 참고).
-import { BLOCK_ROLE_LABELS, SECTION_WARNING_LABELS, getSignalLabel } from '../api/labels.ts';
+import { BLOCK_ROLE_LABELS, SECTION_WARNING_LABELS, getRegulationSignalLabel, getSignalLabel } from '../api/labels.ts';
 import { VERDICT_BADGE_LABELS, type VerdictType } from '../n3/verdict.ts';
 import type { ApiSection } from '../api/n3-schema';
 import type { BlockRole, BoundingBox } from '@/lib/api/types';
@@ -48,6 +48,7 @@ import type {
   ApiPreviewSection,
   ApiReviewPreview,
   ApiReviewSignal,
+  ApiReviewSignalCompat,
   ApiSectionBucket,
   ApiExcludedStage,
   ApiJobAsyncTaskItem,
@@ -73,19 +74,42 @@ export interface SignalBadge {
   evidenceUrl: string | null;
   taskId: number | null;
   retryable: boolean | null;
+  /** prohibited_expression 의 판정 유형(regulated·conditional). 다른 코드·구분값 없는 기존 응답은 null */
+  regulationVerdict: 'regulated' | 'conditional' | null;
 }
 
+function regulationVerdictOf(signal: ApiReviewSignal): 'regulated' | 'conditional' | null {
+  if (signal.code !== 'prohibited_expression') return null;
+  const raw = (signal as ApiReviewSignalCompat).regulationVerdict;
+  return raw === 'regulated' || raw === 'conditional' ? raw : null;
+}
+
+/**
+ * ReviewSignal[] → 칩 데이터. 같은 code 라도 판정 유형이 다르면 각각 남긴다(덮어쓰거나 지우지 않는다).
+ * 모든 값이 같은 신호가 두 번 오면 한 번만 둔다(같은 칩을 두 번 그리지 않는다).
+ */
 export function toSignalBadges(signals: ApiReviewSignal[] | undefined): SignalBadge[] {
   if (!signals) return [];
-  return signals.map((signal) => ({
-    code: signal.code,
-    label: getSignalLabel(signal.code),
-    reason: signal.reason ?? null,
-    basisArticle: signal.basisArticle ?? null,
-    evidenceUrl: signal.evidenceUrl ?? null,
-    taskId: signal.taskId ?? null,
-    retryable: signal.retryable ?? null,
-  }));
+  const seen = new Set<string>();
+  const badges: SignalBadge[] = [];
+  for (const signal of signals) {
+    const regulationVerdict = regulationVerdictOf(signal);
+    const badge: SignalBadge = {
+      code: signal.code,
+      label: signal.code === 'prohibited_expression' ? getRegulationSignalLabel(regulationVerdict) : getSignalLabel(signal.code),
+      reason: signal.reason ?? null,
+      basisArticle: signal.basisArticle ?? null,
+      evidenceUrl: signal.evidenceUrl ?? null,
+      taskId: signal.taskId ?? null,
+      retryable: signal.retryable ?? null,
+      regulationVerdict,
+    };
+    const key = JSON.stringify([badge.code, badge.regulationVerdict, badge.reason, badge.basisArticle, badge.evidenceUrl, badge.taskId, badge.retryable]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    badges.push(badge);
+  }
+  return badges;
 }
 
 /**
@@ -790,7 +814,16 @@ export function canRestoreSectionInN5(section: Pick<PreviewSectionViewModel, 're
 export function buildAcknowledgedWarnings(
   blocks: BlockViewModel[],
 ): NonNullable<ApiConfirmRequest['acknowledgedWarnings']> {
-  return blocks.flatMap((block) => block.badges.map((badge) => ({ blockId: block.id, code: badge.code })));
+  // 블록·코드 단위로 한 번(ConfirmRequest — 같은 코드가 여럿이어도 한 번 확인). 금지·조건부가 같은 블록에 함께 있어도 prohibited_expression 하나다
+  const seen = new Set<string>();
+  return blocks.flatMap((block) =>
+    block.badges.flatMap((badge) => {
+      const key = `${block.id}:${badge.code}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ blockId: block.id, code: badge.code }];
+    }),
+  );
 }
 
 /* ------------------------------------------------------------------ *

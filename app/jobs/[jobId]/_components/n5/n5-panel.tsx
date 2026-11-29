@@ -1562,7 +1562,13 @@ function ReviewIssuesDialog({
                         <span aria-hidden="true" className={`size-[5px] shrink-0 rounded-full ${group.isWarning ? 'bg-[#ff6a38]' : 'bg-[#707070]'}`} />
                         <div className="flex min-w-0 flex-col gap-0.5 leading-[normal] text-[#707070]">
                           <p className="text-[14px] tracking-[-0.01em]">{formatN5ReviewIssueLocation(issue)}</p>
-                          <p className="text-[12px] tracking-[-0.02em]">{issue.message}</p>
+                          {/* 규제 경고는 블록당 1건 — 그 블록의 판정 유형(금지 · 조건부 · 공통)을 같은 줄에 함께 보인다 */}
+                          <p className="text-[12px] tracking-[-0.02em]">
+                            {issue.regulationLabels && issue.regulationLabels.length > 0 && (
+                              <span data-testid="n5-review-regulation-labels">{issue.regulationLabels.join(' · ')} — </span>
+                            )}
+                            {issue.message}
+                          </p>
                         </div>
                       </div>
                     ))}
