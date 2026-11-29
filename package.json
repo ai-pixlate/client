@@ -35,6 +35,7 @@
     "verify:msw-flag": "node --experimental-strip-types scripts/verify-msw-mocking-flag.mjs",
     "verify:displayed-progress": "node --experimental-strip-types scripts/verify-displayed-progress.mjs",
     "verify:processing-abort": "node --experimental-strip-types scripts/verify-processing-abort.mjs",
+    "verify:n6-recovery": "node --experimental-strip-types scripts/verify-n6-recovery.mjs",
     "verify:n1-category": "node --experimental-strip-types scripts/verify-n1-category-tree.mjs",
     "verify:login-form": "node --experimental-strip-types scripts/verify-login-form.mjs",
     "verify:m2-form": "node --experimental-strip-types scripts/verify-m2-form.mjs",
