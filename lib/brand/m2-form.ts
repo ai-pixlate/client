@@ -67,14 +67,33 @@ export function getM2Status(mode: M2Mode, dirty: boolean): M2Status {
   return dirty ? 'edit-dirty' : 'edit-clean';
 }
 
+/**
+ * 브랜드명 비교용 정규화(F-ACC-02a — 공백·대소문자·특수문자 정규화 후 비교). BE 합의 기준:
+ * NFKC(전각·호환 문자 통일) → 소문자 → 문자(\p{L})·숫자(\p{N}) 외 모두 제거. 한글명끼리 · 영문명끼리 비교한다.
+ *   예) " Pix-late! " · "ＰＩＸＬＡＴＥ" · "pix late" → "pixlate"
+ * 결과가 빈 이름(기호·이모지만)은 등록할 수 없다(getM2NameErrors).
+ */
+export function normalizeBrandName(name: string | null | undefined): string {
+  return (name ?? '').normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 export const M2_NAME_KO_ERROR = '한글 브랜드명을 입력해주세요.';
 export const M2_NAME_EN_ERROR = '영문 브랜드명을 입력해주세요.';
+export const M2_NAME_KO_SYMBOL_ERROR = '한글 브랜드명에 글자나 숫자를 넣어주세요.';
+export const M2_NAME_EN_SYMBOL_ERROR = '영문 브랜드명에 글자나 숫자를 넣어주세요.';
 
-/** 한글명·영문명은 둘 다 필수다(F-BRD-01). 개요·고객층은 비어도 저장할 수 있다(F-BRD-03·05, 중립 톤). */
+/**
+ * 한글명·영문명은 둘 다 필수다(F-BRD-01). 빈 값·공백만·기호·이모지만(정규화 결과가 빈 이름)은 받지 않는다.
+ * 그 밖의 문자 종류는 제한하지 않는다(서버 기준 밖의 제한을 FE 가 더하지 않는다). 개요·고객층은 비어도 저장할 수 있다(F-BRD-03·05).
+ */
 export function getM2NameErrors(value: M2BrandFormValue): { nameKo: string | null; nameEn: string | null } {
+  const errorOf = (raw: string, empty: string, symbolOnly: string) => {
+    if (raw.trim() === '') return empty;
+    return normalizeBrandName(raw) === '' ? symbolOnly : null;
+  };
   return {
-    nameKo: value.nameKo.trim() === '' ? M2_NAME_KO_ERROR : null,
-    nameEn: value.nameEn.trim() === '' ? M2_NAME_EN_ERROR : null,
+    nameKo: errorOf(value.nameKo, M2_NAME_KO_ERROR, M2_NAME_KO_SYMBOL_ERROR),
+    nameEn: errorOf(value.nameEn, M2_NAME_EN_ERROR, M2_NAME_EN_SYMBOL_ERROR),
   };
 }
 

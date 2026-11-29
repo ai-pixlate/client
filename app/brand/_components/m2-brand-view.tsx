@@ -17,12 +17,13 @@ import {
 import type { ApiBrand, ApiBrandLogo } from '@/lib/api/brand-schema';
 import { ApiRequestError } from '@/lib/api/pixlate';
 import { M2_EMPTY_FORM, resolveM2BrandTarget, toM2BrandFormValue } from '@/lib/brand/m2-adapter';
+import { M2_SERVER_NAME_ERROR, conflictFieldMessage, type M2BrandNameField, type M2BrandServerError } from '@/lib/brand/m2-errors';
 import { useBrandLogosQuery, useBrandQuery, useBrandsQuery } from '@/lib/queries/pixlate';
 
 import { M2Button } from './m2-button';
 import { M2LogoPanel } from './m2-logo-panel';
 import { M2UnsavedDialog } from './m2-unsaved-dialog';
-import { useM2BrandCreate, type M2CreateState } from './use-m2-brand-create';
+import { useM2BrandCreate, type M2CreateState, type M2SubmittedNames } from './use-m2-brand-create';
 import { useM2BrandSave, type M2SaveState, type M2SaveTarget } from './use-m2-brand-save';
 import { useUnsavedNavigationGuard, type BlockedNavigation } from './use-unsaved-navigation-guard';
 
@@ -135,6 +136,10 @@ function saveErrorText(state: M2SaveState, afterCreate: boolean): string | null 
   if (state.kind !== 'error') return null;
   if (state.reason === 'duplicate') return '같은 셀러에 같은 이름의 브랜드가 있어 저장하지 않았습니다. 한글명·영문명을 확인해 주세요.';
   if (state.reason === 'conflict') return '다른 브랜드와 이름이 겹쳐 저장하지 못했습니다. 입력한 내용은 그대로 있으니 확인 후 다시 저장해주세요.';
+  if (state.reason === 'validation')
+    return state.server?.kind === 'validation' && state.server.names.length > 0 && !state.server.other
+      ? '표시한 브랜드명을 확인해주세요. 입력한 내용은 그대로 있으며 아무것도 저장되지 않았습니다.'
+      : '브랜드 정보를 저장하지 못했습니다. 입력한 내용을 확인한 뒤 다시 저장해주세요.';
   if (state.reason === 'precheck-failed') return '브랜드 이름 중복을 확인하지 못해 저장하지 않았습니다. 잠시 뒤 다시 저장해주세요.';
   if (state.brandFailed) return '브랜드 정보를 저장하지 못했습니다. 입력한 내용은 그대로 있으니 다시 저장해주세요.';
   if (afterCreate) return '브랜드는 등록됐지만 일부 로고를 저장하지 못했습니다. 남은 로고를 확인하고 다시 저장해주세요.';
@@ -152,8 +157,40 @@ function createErrorText(state: M2CreateState): string | null {
   if (state.kind === 'precheck-failed') return '브랜드 정보를 확인하지 못해 등록하지 않았습니다. 잠시 뒤 다시 시도해 주세요.';
   if (state.kind !== 'error') return null;
   if (state.reason === 'conflict') return '이미 등록된 브랜드와 겹쳐 등록하지 못했습니다. 입력한 내용은 그대로 있으니 확인 후 다시 시도해주세요.';
-  if (state.reason === 'validation') return '브랜드 정보를 확인해주세요. 한글명과 영문명은 필수입니다.';
+  if (state.reason === 'validation')
+    return state.server.kind === 'validation' && state.server.names.length > 0 && !state.server.other
+      ? '표시한 브랜드명을 확인해주세요. 입력한 내용은 그대로 있습니다.'
+      : '브랜드 정보를 확인해주세요. 한글명과 영문명은 필수입니다.';
   return '브랜드를 등록하지 못했습니다. 입력한 내용은 그대로 있으니 다시 시도해주세요.';
+}
+
+type M2FieldServerError = { text: string; link: { href: string; label: string } | null };
+
+/**
+ * 서버가 거절한 요청의 필드별 오류(새 계약 중복 409 · 400/422 필드 오류). 사용자가 그 필드를 보낸 값에서 고치면 내린다
+ * (입력값은 그대로 두고, 고친 값에 이전 판정을 붙여 두지 않는다). 중복은 상대 브랜드가 필드마다 다를 수 있어 필드마다 이동 경로를 둔다.
+ */
+function serverFieldErrors(
+  server: M2BrandServerError | undefined,
+  submitted: M2SubmittedNames | undefined,
+  draft: M2SubmittedNames,
+): Record<M2BrandNameField, M2FieldServerError | null> {
+  const out: Record<M2BrandNameField, M2FieldServerError | null> = { nameKo: null, nameEn: null };
+  if (!server || !submitted) return out;
+  for (const field of ['nameKo', 'nameEn'] as const) {
+    if (draft[field].trim() !== submitted[field].trim()) continue;
+    if (server.kind === 'duplicate') {
+      const conflict = server.conflicts.find((c) => c.field === field);
+      if (conflict)
+        out[field] = {
+          text: conflictFieldMessage(conflict),
+          link: conflict.brandId != null ? { href: `/brand?brandId=${conflict.brandId}`, label: '기존 브랜드 보기' } : null,
+        };
+    } else if (server.kind === 'validation' && server.names.includes(field)) {
+      out[field] = { text: M2_SERVER_NAME_ERROR[field], link: null };
+    }
+  }
+  return out;
 }
 
 /** 등록 완료 뒤 갈 곳 — 'n1' 하나만 받는다(쿼리의 임의 URL 로 이동하지 않는다) */
@@ -209,9 +246,21 @@ function M2BrandEditor({ existing, create }: M2EditorProps) {
   const changes = listM2Changes(baseline, draft);
   const dirty = changes.length > 0;
   const draftNameErrors = getM2NameErrors(draft);
+  // 서버 필드 오류 — 등록 거절 또는 브랜드 PATCH 거절 응답의 해석 결과
+  const fieldServer =
+    creator.state.kind === 'error'
+      ? serverFieldErrors(creator.state.server, creator.state.submitted, draft)
+      : saver.state.kind === 'error' && saver.state.brandFailed
+        ? serverFieldErrors(saver.state.server, saver.state.submitted, draft)
+        : { nameKo: null, nameEn: null };
+  // 입력 검증 오류가 먼저다(지금 값 기준). 없으면 서버가 이 값에 대해 알려 준 오류
   const nameErrors = {
-    nameKo: touchedNames.nameKo ? draftNameErrors.nameKo : null,
-    nameEn: touchedNames.nameEn ? draftNameErrors.nameEn : null,
+    nameKo: (touchedNames.nameKo ? draftNameErrors.nameKo : null) ?? fieldServer.nameKo?.text ?? null,
+    nameEn: (touchedNames.nameEn ? draftNameErrors.nameEn : null) ?? fieldServer.nameEn?.text ?? null,
+  };
+  const nameErrorLinks = {
+    nameKo: draftNameErrors.nameKo ? null : (fieldServer.nameKo?.link ?? null),
+    nameEn: draftNameErrors.nameEn ? null : (fieldServer.nameEn?.link ?? null),
   };
   const canSubmit =
     isCreate && !created
@@ -422,6 +471,7 @@ function M2BrandEditor({ existing, create }: M2EditorProps) {
                     value={value.nameKo}
                     editable={editable}
                     error={nameErrors.nameKo}
+                    errorLink={nameErrorLinks.nameKo}
                     onChange={(next) => updateField('nameKo', next)}
                     onBlur={() => touchName('nameKo')}
                   />
@@ -432,6 +482,7 @@ function M2BrandEditor({ existing, create }: M2EditorProps) {
                     value={value.nameEn}
                     editable={editable}
                     error={nameErrors.nameEn}
+                    errorLink={nameErrorLinks.nameEn}
                     onChange={(next) => updateField('nameEn', next)}
                     onBlur={() => touchName('nameEn')}
                   />
@@ -563,6 +614,7 @@ function NameField({
   value,
   editable,
   error,
+  errorLink,
   onChange,
   onBlur,
   inputRef,
@@ -573,6 +625,8 @@ function NameField({
   value: string;
   editable: boolean;
   error: string | null;
+  /** 오류에 붙는 이동 경로(중복 상대 브랜드 M2). 미저장 입력이 있으면 기존 나가기 확인을 거친다(use-unsaved-navigation-guard) */
+  errorLink?: { href: string; label: string } | null;
   onChange: (value: string) => void;
   onBlur?: () => void;
   inputRef?: React.RefObject<HTMLInputElement | null>;
@@ -600,6 +654,18 @@ function NameField({
       {error && (
         <p id={errorId} data-testid={errorId} className="text-[12px] leading-[normal] tracking-[-0.12px] text-[#e5484d]">
           {error}
+          {errorLink && (
+            <>
+              {' '}
+              <Link
+                href={errorLink.href}
+                data-testid={`${id}-error-link`}
+                className="whitespace-nowrap text-[#171717] underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
+              >
+                {errorLink.label}
+              </Link>
+            </>
+          )}
         </p>
       )}
     </div>

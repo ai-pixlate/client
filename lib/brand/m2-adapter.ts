@@ -4,7 +4,7 @@
  */
 
 import type { ApiBrand, ApiBrandCreate, ApiBrandLogo, ApiBrandUpdate } from '../api/brand-schema';
-import { normalizeM2Form, type M2BrandFormValue, type M2BrandLogo } from './m2-form.ts';
+import { normalizeBrandName, normalizeM2Form, type M2BrandFormValue, type M2BrandLogo } from './m2-form.ts';
 
 /** 서버 로고 표시 이름 — 계약에 이름 필드가 없어 서버 순서(orderNo ASC) 번호로 부른다 */
 export function m2ServerLogoName(index: number): string {
@@ -132,14 +132,8 @@ export function resolveNewJobEntry(brands: readonly ApiBrand[]): NewJobEntry {
   return { kind: 'create', href: '/brand?mode=create&next=n1' };
 }
 
-/**
- * 브랜드명 비교용 정규화(F-ACC-02a — 공백·대소문자·특수문자 정규화 후 비교).
- * ★ 임시 기준: 문자 처리 방식은 BE 확정 전이다. 지금은 NFKC(전각·호환 문자 통일) → 소문자 → 문자(\p{L})·숫자(\p{N}) 외 모두 제거.
- *   예) " Pix-late! " · "ＰＩＸＬＡＴＥ" · "pix late" → "pixlate". BE 기준이 정해지면 이 함수만 바꾼다.
- */
-export function normalizeBrandName(name: string | null | undefined): string {
-  return (name ?? '').normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-}
+/** 브랜드명 비교용 정규화 — 입력 검증(getM2NameErrors)과 같은 함수라 lib/brand/m2-form.ts 에 둔다 */
+export { normalizeBrandName };
 
 export type BrandNameField = 'nameKo' | 'nameEn';
 export interface BrandDuplicate {

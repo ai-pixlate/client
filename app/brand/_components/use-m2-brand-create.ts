@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { ApiBrand } from '@/lib/api/brand-schema';
 import { ApiRequestError, getBrands } from '@/lib/api/pixlate';
 import { findCreatedBrand, findDuplicateBrand, toM2BrandCreate, type BrandNameField } from '@/lib/brand/m2-adapter';
+import { parseBrandServerError, type M2BrandServerError } from '@/lib/brand/m2-errors';
 import type { M2BrandFormValue } from '@/lib/brand/m2-form';
 import { pixlateKeys, useCreateBrandMutation } from '@/lib/queries/pixlate';
 
@@ -18,7 +19,9 @@ import { pixlateKeys, useCreateBrandMutation } from '@/lib/queries/pixlate';
 // - POST 직전 GET /brands 로 같은 이름(정규화 비교 — lib/brand/m2-adapter findDuplicateBrand, 수정과 같은 함수)이 있는지 확인한다(F-ACC-02a).
 //   있으면 등록하지 않고 입력을 그대로 두며, 그 기존 브랜드로 가는 길을 보인다. 기존 브랜드에 덮어쓰거나 연결하지 않는다.
 //   FE 사전 확인은 동시 탭·동시 요청을 막지 못한다 — 최종 보장은 서버 409 다(받으면 conflict 로 그대로 따른다).
-// - 자동 재시도하지 않는다. 409 · 400 · 500 은 서버가 거절한 것이라 「등록 실패」로 보고, 입력을 그대로 두고 등록 화면에 남는다.
+// - 자동 재시도하지 않는다. 409 · 400 · 422 · 500 은 서버가 거절한 것이라 「등록 실패」로 보고, 입력을 그대로 두고 등록 화면에 남는다.
+//   오류 본문은 lib/brand/m2-errors.ts 가 해석한다 — 새 계약 409 DUPLICATE(필드별 상대 브랜드) · 400/422 VALIDATION_ERROR(details.fields[].loc)와
+//   기존 서버 409 CONFLICT 를 함께 받는다. 중복 409 는 이번 요청이 거절됐다는 뜻일 뿐, 이전 응답 유실 요청의 성공 여부로 쓰지 않는다.
 // - 네트워크 오류(응답 유실 포함)는 서버에서 실제로 실패했는지 알 수 없다 — POST 를 다시 보내지 않고 GET /brands 로 확인한다.
 //   같은 이름의 새 브랜드가 보여도 이번 요청이 만든 것이라고 단정하지 않는다(다른 탭의 같은 이름 등록일 수 있고, 계약에 요청 식별이 없다).
 //   그 브랜드에 로고·정보를 이어 저장하지 않고 「결과 미확인 + 후보 브랜드 확인하기」만 보인다. 후보가 없으면 다시 등록할 수 있다.
@@ -26,6 +29,14 @@ import { pixlateKeys, useCreateBrandMutation } from '@/lib/queries/pixlate';
 // ─────────────────────────────────────────────────────────────────
 
 export type M2CreateErrorReason = 'conflict' | 'validation' | 'failed';
+
+/** 서버가 거절한 요청에 보낸 이름 — 사용자가 그 필드를 고치면 필드 오류를 내린다 */
+export type M2SubmittedNames = Pick<M2BrandFormValue, 'nameKo' | 'nameEn'>;
+
+export function createErrorReasonOf(server: M2BrandServerError): M2CreateErrorReason {
+  if (server.kind === 'duplicate' || server.kind === 'conflict') return 'conflict';
+  return server.kind === 'validation' ? 'validation' : 'failed';
+}
 
 /** 안내에 쓰는 브랜드 — 이동 경로(/brand?brandId=)와 이름 */
 export interface M2BrandRef {
@@ -36,7 +47,7 @@ export interface M2BrandRef {
 export type M2CreateState =
   | { kind: 'idle' }
   | { kind: 'creating' }
-  | { kind: 'error'; reason: M2CreateErrorReason }
+  | { kind: 'error'; reason: M2CreateErrorReason; server: M2BrandServerError; submitted: M2SubmittedNames }
   /** 등록 직전 확인에서 같은 이름의 브랜드가 있었다 — 등록하지 않았다(F-ACC-02a) */
   | { kind: 'duplicate'; existing: M2BrandRef; field: BrandNameField }
   /** 결과 불명(네트워크 오류·응답 유실) — 목록을 다시 확인하는 중 */
@@ -131,8 +142,9 @@ export function useM2BrandCreate() {
           return { source: 'created', brandId: created.id, brand: created };
         } catch (error) {
           if (!isUnknownOutcome(error)) {
-            const status = (error as ApiRequestError).status;
-            setState({ kind: 'error', reason: status === 409 ? 'conflict' : status === 400 ? 'validation' : 'failed' });
+            const { status, body } = error as ApiRequestError;
+            const server = parseBrandServerError(status, body);
+            setState({ kind: 'error', reason: createErrorReasonOf(server), server, submitted: { nameKo: draft.nameKo, nameEn: draft.nameEn } });
             return null;
           }
         }
