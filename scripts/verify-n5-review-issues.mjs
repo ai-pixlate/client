@@ -6,6 +6,7 @@
 
 import { buildN5ReviewIssues, formatN5ReviewIssueLocation, groupN5ReviewIssues } from '../lib/n5/review-issues.ts';
 import { computeBlockOverlaps, getBoxIntersection } from '../lib/n5/overlap.ts';
+import { buildAcknowledgedWarnings, toSignalBadges } from '../lib/n5/adapter.ts';
 
 let pass = 0;
 let fail = 0;
@@ -61,6 +62,68 @@ check('겹친 영역', hit && hit.x === 80 && hit.y === 20 && hit.width === 20 &
 check('맞닿기만 하면 겹침이 아니다', getBoxIntersection(a, { x: 100, y: 0, width: 10, height: 10 }) === null);
 const list = computeBlockOverlaps({ id: 1, bbox: a }, [{ id: 1, bbox: a }, { id: 2, bbox: { x: 90, y: 0, width: 10, height: 10 } }, { id: 3, bbox: null }, { id: 4, bbox: { x: 500, y: 0, width: 1, height: 1 } }]);
 check('자기 자신·bbox 없음·떨어진 block은 뺀다', list.length === 1 && list[0].blockId === 2);
+
+console.log('\n규제 판정 유형(regulationVerdict) — 칩은 유형별, 확인 항목은 블록 단위');
+{
+  const badges = toSignalBadges([
+    { code: 'prohibited_expression', reason: '금지 사유', regulationVerdict: 'regulated' },
+    { code: 'prohibited_expression', reason: '조건부 사유', regulationVerdict: 'conditional' },
+  ]);
+  check('같은 code 의 금지·조건부를 둘 다 남긴다', badges.length === 2 && badges[0].label === '금지 표현' && badges[1].label === '조건부 규제', JSON.stringify(badges.map((b) => b.label)));
+  check('판정 유형 값을 칩 데이터에 싣는다', badges[0].regulationVerdict === 'regulated' && badges[1].regulationVerdict === 'conditional');
+}
+{
+  const legacy = toSignalBadges([{ code: 'prohibited_expression', reason: '기존 응답' }]);
+  check('구분값 없는 기존 응답 → 공통 「규제 경고」(사라지지 않음)', legacy.length === 1 && legacy[0].label === '규제 경고' && legacy[0].regulationVerdict === null);
+  const nulled = toSignalBadges([{ code: 'prohibited_expression', regulationVerdict: null }]);
+  check('regulationVerdict null → 공통 「규제 경고」', nulled[0].label === '규제 경고');
+  const unknown = toSignalBadges([{ code: 'prohibited_expression', regulationVerdict: 'banned' }]);
+  check('모르는 판정 유형 → 공통 「규제 경고」(추측하지 않음)', unknown[0].label === '규제 경고' && unknown[0].regulationVerdict === null);
+  const byReason = toSignalBadges([{ code: 'prohibited_expression', reason: '조건부로만 허용되는 표현입니다' }]);
+  check('reason 문자열로 유형을 추측하지 않는다', byReason[0].label === '규제 경고');
+  const other = toSignalBadges([{ code: 'mandatory_term_unapplied', regulationVerdict: 'regulated' }]);
+  check('다른 신호 코드는 기존 라벨 그대로', other[0].label === '필수 문구 누락' && other[0].regulationVerdict === null);
+  const dup = toSignalBadges([
+    { code: 'prohibited_expression', reason: '같은 사유', regulationVerdict: 'regulated' },
+    { code: 'prohibited_expression', reason: '같은 사유', regulationVerdict: 'regulated' },
+  ]);
+  check('모든 값이 같은 신호는 한 번만', dup.length === 1);
+}
+{
+  const regSections = [
+    { id: 1, sectionOrder: 1, bucket: 'include' },
+    { id: 2, sectionOrder: 2, bucket: 'exclude' },
+  ];
+  const regBlocks = [
+    {
+      id: 101,
+      sectionId: 1,
+      translatedText: 'x',
+      badges: toSignalBadges([
+        { code: 'prohibited_expression', reason: '금지 사유', regulationVerdict: 'regulated' },
+        { code: 'prohibited_expression', reason: '조건부 사유', regulationVerdict: 'conditional' },
+      ]),
+    },
+    { id: 102, sectionId: 1, translatedText: 'y', badges: toSignalBadges([{ code: 'prohibited_expression', reason: '조건부만', regulationVerdict: 'conditional' }]) },
+    { id: 103, sectionId: 1, translatedText: 'z', badges: toSignalBadges([{ code: 'prohibited_expression', reason: '기존' }]) },
+    { id: 201, sectionId: 2, translatedText: 'w', badges: toSignalBadges([{ code: 'prohibited_expression', regulationVerdict: 'regulated' }]) },
+  ];
+  const regIssues = buildN5ReviewIssues({
+    sections: regSections,
+    blocks: regBlocks,
+    sectionStatusById: new Map(),
+    blockTaskFailuresById: new Map(),
+    unsavedDraftBlockIds: new Set(),
+  }).filter((i) => i.kind === 'regulatory-warning');
+  check('블록 단위 집계 — 한 블록 두 유형 1건 + 다른 블록 1건씩, 제외 섹션 제외 → 3건', regIssues.length === 3, `got ${regIssues.length}`);
+  const first = regIssues.find((i) => i.blockId === 101);
+  check('한 블록 항목에 두 유형 라벨을 함께 싣는다', first && first.regulationLabels.join(',') === '금지 표현,조건부 규제', JSON.stringify(first?.regulationLabels));
+  check('두 사유를 모두 남긴다', first && first.message === '금지 사유 / 조건부 사유', first?.message);
+  check('구분값 없는 블록은 「규제 경고」 라벨', regIssues.find((i) => i.blockId === 103)?.regulationLabels.join() === '규제 경고');
+  check('제외 섹션 블록은 세지 않는다', !regIssues.some((i) => i.blockId === 201));
+  const ack = buildAcknowledgedWarnings(regBlocks);
+  check('acknowledgedWarnings 는 블록·코드 단위로 한 번(금지·조건부가 함께여도 1건)', ack.filter((w) => w.blockId === 101).length === 1, JSON.stringify(ack));
+}
 
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);

@@ -120,6 +120,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:m0-view` | M0 브랜드 선택·H 브랜드 목록 화면 로직(검색·최신순(updatedAt)·대표 로고·워드마크·선택/전체선택) 자동 검증 (브라우저 불필요) |
 | `npm run verify:home-view` | H 홈 사용자 상태별 뷰 판정(랜딩·로그인 후·신규)과 최근 작업 행(GET /library 최신 변경순 4건·「YYYY.MM.DD  HH:mm」) 자동 검증 (브라우저 불필요) |
 | `npm run verify:m2-form` | M2 브랜드 정보 화면 로직(dirty 판정·필수값·변경 항목 열거·로고 파일 형식)과 Brand API Adapter(DTO→ViewModel·바뀐 항목만 PATCH·로고 추가/삭제 계획·저장 뒤 정합·brandId 결정) 자동 검증 (브라우저 불필요) |
+| `npm run verify:m2-errors` | M2 브랜드 이름 검증(빈 값·공백·기호/이모지만 거절)과 서버 오류 해석(새 409 DUPLICATE 필드별 충돌 · 400/422 `details.fields[].loc` · 기존 409 CONFLICT) 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/m2-brand.spec.ts --project=chromium` | M2 브랜드 정보 화면(`/brand`) 화면·항상 편집 상태·dirty·이탈 확인(헤더 이동·로그아웃·뒤로가기) 검증 (MSW Mock, Chromium, dev 서버 필요) |
 | `npx playwright test e2e/m0-brand-select.spec.ts e2e/home.spec.ts e2e/app-header.spec.ts --project=chromium` | M0 브랜드 선택(`/brand/select`)·H 홈(`/home` 랜딩·로그인 후·신규 사용자)·M/H 공통 헤더 Figma 좌표·데이터·대체 표시·반응형 검증 (MSW Mock, Chromium, dev 서버 필요) |
 | `npx playwright test e2e/m2-brand-api.spec.ts --project=chromium` | M2 Brand API 연결(조회·바뀐 항목만 PATCH·로고 POST/DELETE·저장 실패 시 입력 유지·중복 저장 방지·404/없음/여러 브랜드) 검증 — MSW Mock이 실제 계약 모양으로 응답하며 실서버 검증이 아니다 (Chromium, dev 서버 필요) |
