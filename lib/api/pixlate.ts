@@ -5,7 +5,7 @@ import { fetchWithSessionRecovery } from '@/lib/auth/authorized-request';
 import { getAuthMode } from '@/lib/auth/capability';
 import { getAccessToken, setAccessToken } from '@/lib/auth/session-store';
 import type { ApiBlockPatch, ApiBlockPatchResponse, ApiConfirmRequest, ApiJob, ApiJobAsyncTaskItem, ApiJobTaskStatus, ApiReviewPreview, ApiTextBlock } from '@/lib/api/n5-schema';
-import type { ApiAbortResponse, ApiAcceptedTask, ApiJobPatch, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
+import type { ApiAbortResponse, ApiAcceptedTask, ApiJobPatch, ApiJobResumeAccepted, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
 import { toConfirmResult, type ConfirmResult } from '@/lib/n5/confirm-response';
 import type { ApiSection, ApiSectionList, ApiSectionPatch, ApiSourceImage } from '@/lib/api/n3-schema';
 import type {
@@ -197,6 +197,18 @@ export async function abortJob(jobId: string): Promise<ApiAbortResponse> {
   const body: unknown = await res.json().catch(() => null);
   if (!res.ok) throw new ApiRequestError(res.status, body);
   return (body ?? {}) as ApiAbortResponse;
+}
+
+/**
+ * N4 오류 작업 단위 재시도 (API-JOB-08, POST /jobs/{jobId}/resume) — BE PR #157(9300950) 합의 계약 · 실서버 배포 미확인.
+ * 본문 없음. 202 { jobId, status, currentStep, retriedTaskIds, fallbackSectionIds }. 409 INVALID_STATE · RETRY_NOT_ALLOWED(details.blocking).
+ * 멱등성이 계약에 없어 자동 재전송하지 않는다. 화면 전환은 호출부가 JOB-05 재조회로 한다(응답 본문은 근거로 쓰지 않는다 — raw body 보존).
+ */
+export async function resumeJob(jobId: string): Promise<ApiJobResumeAccepted> {
+  const res = await authorizedFetch(`/jobs/${jobId}/resume`, { method: 'POST' });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiRequestError(res.status, body);
+  return (body ?? {}) as ApiJobResumeAccepted;
 }
 
 /** 원본 순서 재정렬 (API-SRC-03). order는 sourceImageId 배열이다. */

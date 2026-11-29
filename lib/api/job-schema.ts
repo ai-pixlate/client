@@ -52,3 +52,16 @@ export type ApiAbortResponse = Omit<components['schemas']['AbortResponse'], 'ret
   returnTo?: components['schemas']['AbortResponse']['returnTo'] | 'N5';
   jobId?: number | string;
 };
+
+/**
+ * N4 작업 단위 재시도 202 응답 (POST /jobs/{jobId}/resume, API-JOB-08). BE PR #157(9300950) docs/openapi.yaml JobResumeAccepted 를 옮겼다 —
+ * 공개 명세 게시본·생성 타입(lib/api/generated)에는 아직 없어 생성 타입을 다시 만들지 않고 여기 둔다(배포 확인 뒤 생성 타입으로 바꾼다).
+ * 두 배열은 정보 확인용이다 — 화면 전환·진행률은 JOB-05 재조회로 정한다. fallbackSectionIds 는 그 섹션 처리가 모두 끝났다는 뜻이 아니다.
+ */
+export interface ApiJobResumeAccepted {
+  jobId?: number;
+  status?: string;
+  currentStep?: string;
+  retriedTaskIds?: number[];
+  fallbackSectionIds?: number[];
+}

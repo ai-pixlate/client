@@ -14,6 +14,7 @@ import {
   patchJob,
   cancelJob,
   abortJob,
+  resumeJob,
   getSectionDetail,
   getSections,
   updateSectionBucket,
@@ -63,6 +64,14 @@ import {
   type AbortRecheck,
   type AbortRequestResult,
 } from '@/lib/processing/abort-outcome';
+import {
+  blockingFromErrorBody,
+  resolveResumeOutcome,
+  resumeRequestResultOf,
+  type JobRetryBlockingItem,
+  type ResumeRecheck,
+  type ResumeRequestResult,
+} from '@/lib/processing/job-retry';
 
 /** GET /tasks 재시도 — 404(없는 작업·미소유 작업)는 0회, 그 밖은 전역 정책(인증 최종 실패 0회 · 일반 오류 1회) */
 function retryTasksQuery(failureCount: number, error: unknown): boolean {
@@ -362,6 +371,87 @@ export function useJobAbort(jobId: string) {
   return { abort, pending, notice };
 }
 
+// ─────────────────────────────────────────────
+// N4 오류 작업 단위 재시도 (API-JOB-08 POST /jobs/{jobId}/resume) — BE PR #157 합의 계약 · 실서버 배포 미확인(lib/processing/release-scope.ts)
+//
+// useJobAbort 와 같은 구조다: 요청 → JOB-05 재조회 → 재조회 currentStep · jobStatus 로 결과를 정한다(lib/processing/job-retry.ts).
+// - 중복 요청은 inFlight 로 막는다. 멱등성이 계약에 없어 자동 재전송하지 않는다(응답 유실도 재조회로만 판단).
+// - 계정 전환(AuthSessionChangedError)이면 이전 요청 결과를 화면에 넣지 않고 끝낸다.
+// - N4 처리 중으로 돌아가면 새 실행이다 — 이전 실행의 표시 진행률(sessionStorage)을 지우고 runKey 를 올려 N4 화면을 새로 그린다.
+// - 409 RETRY_NOT_ALLOWED 의 details.blocking 은 재조회한 JOB-05 에 jobRetry 가 없을 때 화면이 차단 사유로 쓴다.
+// ─────────────────────────────────────────────
+
+export function useJobResume(jobId: string) {
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** 마지막 409 RETRY_NOT_ALLOWED 의 차단 항목(읽을 수 없으면 null). 새 요청을 시작하면 지운다 */
+  const [rejectedBlocking, setRejectedBlocking] = useState<JobRetryBlockingItem[] | null>(null);
+  /** N4 새 실행마다 1 씩 오른다 — N4 화면 key 로 써서 이전 실행의 표시 상태를 이어받지 않는다 */
+  const [runKey, setRunKey] = useState(0);
+  const inFlightRef = useRef(false);
+
+  const resume = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setPending(true);
+    setNotice(null);
+    setRejectedBlocking(null);
+    const tasksKey = pixlateKeys.tasks(jobId);
+    try {
+      await queryClient.cancelQueries({ queryKey: tasksKey });
+      let request: ResumeRequestResult;
+      let blocking: JobRetryBlockingItem[] | null = null;
+      try {
+        await resumeJob(jobId);
+        request = 'accepted';
+      } catch (error) {
+        if (error instanceof AuthSessionChangedError) return;
+        if (error instanceof AuthRecoveryError) {
+          request = 'auth';
+        } else {
+          const body = error instanceof ApiRequestError ? error.body : null;
+          const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+          request = resumeRequestResultOf(httpStatusOf(error), typeof code === 'string' ? code : null);
+          if (request === 'not-allowed') blocking = blockingFromErrorBody(body);
+        }
+      }
+
+      await queryClient.cancelQueries({ queryKey: tasksKey });
+      let recheck: ResumeRecheck;
+      try {
+        const data = await getJobTasks(jobId);
+        recheck = { kind: 'status', currentStep: data.currentStep, jobStatus: data.jobStatus, isCancelled: isCancelledJob(data) };
+        // 새 N4 실행 — tasks 를 넣어 처리 화면이 다시 그려지기 전에 이전 실행의 표시 % 를 지우고 화면 key 를 바꾼다
+        if (resolveResumeOutcome(request, recheck).kind === 'restarted') {
+          clearDisplayedProgress(n4DisplayedProgressKey(jobId));
+          setRunKey((k) => k + 1);
+        }
+        queryClient.setQueryData(tasksKey, data);
+      } catch (error) {
+        if (error instanceof AuthSessionChangedError) return;
+        if (isJobNotFoundError(error)) {
+          await queryClient.invalidateQueries({ queryKey: tasksKey });
+          recheck = { kind: 'not-found' };
+        } else {
+          recheck = { kind: 'failed' };
+        }
+      }
+
+      const outcome = resolveResumeOutcome(request, recheck);
+      if (outcome.kind === 'stayed' || outcome.kind === 'unverified') {
+        setNotice(outcome.notice);
+        if (request === 'not-allowed') setRejectedBlocking(blocking);
+      }
+    } finally {
+      inFlightRef.current = false;
+      setPending(false);
+    }
+  }, [jobId, queryClient]);
+
+  return { resume, pending, notice, rejectedBlocking, runKey };
+}
+
 /**
  * N6 [중단] → N5 복귀 직전에 비우는 캐시. 남겨 두면 N5 가 확정 전 /blocks·/preview·섹션(번역문·layoutAdjust·포함·제외·revision·
  * 규칙 검사·미리보기 상태)을 서버 정본 대신 그릴 수 있고, 다시 확정했을 때 이전 최종 렌더의 산출물·규격 검사·실패 상태가 섞일 수 있다.
@@ -407,11 +497,11 @@ export function useSectionProceedMutation(jobId: string) {
 // N3 — 섹션 목록 조회
 // ─────────────────────────────────────────────
 
-export function useSectionsQuery(jobId: string) {
+export function useSectionsQuery(jobId: string, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: pixlateKeys.sections(jobId),
     queryFn: () => getSections(jobId),
-    enabled: !!jobId,
+    enabled: !!jobId && (options.enabled ?? true),
   });
 }
 

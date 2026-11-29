@@ -7,7 +7,8 @@
 // 작업 취소는 S0 ✕ 가 맡는다. Figma 의 실패 단계 문구·72% 는 예시라 옮기지 않고, 움직이지 않는 Figma 이미지를 쓴다.
 //
 // [중단]은 POST /jobs/{jobId}/abort(API-JOB-07)에 연결돼 있다 — 요청·재조회는 page.tsx 의 useJobAbort 가 맡고, 여기는 넘겨받은
-// 요청 중 상태와 안내 문구만 그린다. [다시 시도]는 새 재시도 계약(jobRetry) 연동 전까지 onRetry 를 넘기지 않아 눌러도 아무 일도 하지 않는다.
+// 요청 중 상태와 안내 문구만 그린다. [다시 시도]는 N4 작업 단위 재시도(JOB-08 · jobRetry)가 켜진 경우(lib/processing/release-scope.ts)
+// N4 화면이 onRetry 를 넘길 때만 동작한다 — 넘기지 않으면 누를 수 없다(N2 · 실제 API 모드의 기존 정책).
 // ─────────────────────────────────────────────────────────────────
 
 export interface ProcessingErrorState {
@@ -21,6 +22,12 @@ export interface ProcessingErrorState {
   abortPending?: boolean;
   /** 중단하지 못했거나 결과를 확인하지 못했을 때의 안내. 설명 아래 같은 alert 영역에 둔다(버튼 위치는 그대로) */
   abortNotice?: string | null;
+  /** [다시 시도] 요청을 보내고 서버 상태를 다시 확인하는 중 */
+  retryPending?: boolean;
+  /** 다시 시도하지 못했거나 결과를 확인하지 못했을 때의 안내(abortNotice 와 같은 자리 · 같은 글자) */
+  retryNotice?: string | null;
+  /** 다시 시도할 수 없는 사유 — 서버 차단 항목을 문장으로 옮긴 줄(lib/processing/job-retry.ts). 설명 아래 같은 alert 영역에 둔다 */
+  retryBlockedLines?: readonly string[];
 }
 
 /** 화면(N2·N4)이 page.tsx 에서 받아 오류 상태에 그대로 더하는 [중단] 연결 값 */
@@ -92,15 +99,30 @@ export function ProcessingErrorContent({
                 {error.abortNotice}
               </p>
             )}
+            {/* 다시 시도 실패·미확인 안내 · 차단 사유 — 위 안내와 같은 방식으로 설명 아래 줄만 더한다(새 상자·모달 없음) */}
+            {error.retryNotice && (
+              <p data-testid="processing-error-retry-notice" className="text-[12px] tracking-[-0.48px] text-[#e5484d]">
+                {error.retryNotice}
+              </p>
+            )}
+            {error.retryBlockedLines && error.retryBlockedLines.length > 0 && (
+              <ul data-testid="processing-error-retry-blocking" className="flex flex-col gap-0.5 text-[12px] font-light tracking-[-0.48px] text-[#171717]">
+                {error.retryBlockedLines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="flex w-full max-w-[405px] gap-5">
             <button
               type="button"
               data-testid="processing-error-retry"
-              onClick={error.onRetry}
-              aria-disabled={error.onRetry ? undefined : true}
-              className={`${ACTION_BASE} bg-[#171717] text-white`}
+              // 요청 중에는 [중단]과 같이 aria-disabled 로 막는다(포커스 유지)
+              onClick={error.retryPending ? undefined : error.onRetry}
+              aria-disabled={error.onRetry && !error.retryPending ? undefined : true}
+              aria-busy={error.retryPending ? true : undefined}
+              className={`${ACTION_BASE} bg-[#171717] text-white ${error.retryPending ? 'cursor-progress' : ''}`}
             >
               {/* Figma Card/Action/Retry 16 */}
               <span aria-hidden="true" className="relative block size-4 shrink-0 overflow-hidden">
@@ -110,7 +132,7 @@ export function ProcessingErrorContent({
                   </span>
                 </span>
               </span>
-              <span className="px-2">다시 시도</span>
+              <span className="px-2">{error.retryPending ? '다시 시도하는 중' : '다시 시도'}</span>
             </button>
             <button
               type="button"

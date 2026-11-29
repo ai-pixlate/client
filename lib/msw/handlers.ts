@@ -1172,6 +1172,37 @@ let processingErrorScenarioAborted = false;
 const MOCK_ABORT_SCRIPT_FLAG = '__pixlateMockAbortScript';
 type MockAbortScriptStep = 'invalid-state' | 'server-error' | 'drop-after-commit' | 'drop-before-commit' | { delayMs: number };
 
+/**
+ * e2e 전용 — N4 작업 단위 재시도(JOB-08 POST /resume · JOB-05 jobRetry). BE PR #157(9300950) 합의 계약 · 실서버 미배포.
+ * - __pixlateMockN4JobRetry: failed · N4 동안 GET /tasks 에 그대로 싣는 jobRetry 값({ available, blocking }). 값이 없으면 속성을 생략한다
+ *   (서버도 진행 중인 하류 실행이 없으면 생략한다 — 생략은 가능·불가를 정한 값이 아니다).
+ * - __pixlateMockResumeScript: POST /resume 마다 앞에서 하나씩 꺼내 응답한다. 소진 뒤에는 'retry'.
+ *   'retry'          → 202, processing · N4(새 실행 — N4 진행 script 를 거두고 기본 진행으로 N5 까지)
+ *   'fallback'       → 202, 다시 실행할 것 없이 모두 대체 진행 → 같은 요청에서 review · N5
+ *   'invalid-state'  → 409 INVALID_STATE, 상태 그대로
+ *   'already-running'→ 다른 곳에서 먼저 재시도해 이미 processing · N4 가 된 뒤의 409 INVALID_STATE
+ *   'drop-after-commit' → 'retry' 처리 후 응답을 네트워크 오류로 잃는다
+ *   { blocking: [...] } → 409 RETRY_NOT_ALLOWED + details.blocking, 상태 그대로
+ */
+const MOCK_N4_JOB_RETRY_FLAG = '__pixlateMockN4JobRetry';
+const MOCK_RESUME_SCRIPT_FLAG = '__pixlateMockResumeScript';
+type MockResumeScriptStep = 'retry' | 'fallback' | 'invalid-state' | 'already-running' | 'drop-after-commit' | { blocking: unknown[] };
+
+function takeResumeScriptStep(): MockResumeScriptStep {
+  const script = (globalThis as Record<string, unknown>)[MOCK_RESUME_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return 'retry';
+  return script.shift() as MockResumeScriptStep;
+}
+
+/** N4 새 실행으로 돌린다 — 실패를 만든 진행 script 를 거두고 기본 진행(약 9회 poll 뒤 N5)으로 */
+function restartMockN4Run() {
+  const flags = globalThis as Record<string, unknown>;
+  flags[MOCK_N4_SCRIPT_FLAG] = undefined;
+  flags[MOCK_N4_FAIL_FLAG] = undefined;
+  n4PollIndex = 0;
+  jobState = { ...jobState, currentStep: 'N4', status: 'processing', userFacingStatus: 'translating' };
+}
+
 function takeAbortScriptStep(): MockAbortScriptStep | null {
   const script = (globalThis as Record<string, unknown>)[MOCK_ABORT_SCRIPT_FLAG];
   if (!Array.isArray(script) || script.length === 0) return null;
@@ -2052,7 +2083,53 @@ export const handlers = [
       ...(jobState.currentStep === 'N2' && jobProgress.analysisProgress
         ? { analysisProgress: jobProgress.analysisProgress }
         : {}),
+      // 계약(BE PR #157): failed · N4 이고 진행 중인 하류 실행이 있을 때만 싣는다 — 그 밖에는 속성을 생략한다
+      ...(jobState.currentStep === 'N4' && jobState.status === 'failed' && (globalThis as Record<string, unknown>)[MOCK_N4_JOB_RETRY_FLAG] != null
+        ? { jobRetry: (globalThis as Record<string, unknown>)[MOCK_N4_JOB_RETRY_FLAG] }
+        : {}),
     });
+  }),
+
+  // ──────────────────────────────────────────
+  // N4 오류 작업 단위 재시도 (API-JOB-08, POST /jobs/:jobId/resume) — BE PR #157(9300950) 합의 계약 · 실서버 미배포.
+  // 요청 본문 없음. failed · N4 만 받는다(그 밖 409 INVALID_STATE). 차단이 있으면 아무것도 바꾸지 않고 409 RETRY_NOT_ALLOWED.
+  // 202 { jobId, status, currentStep, retriedTaskIds, fallbackSectionIds } — 두 배열은 항상 있다.
+  // ──────────────────────────────────────────
+  http.post('/jobs/:jobId/resume', async ({ params }) => {
+    const jobId = params.jobId as string;
+    if (jobId !== MOCK_JOB_ID || mockJobCancelled) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
+    const step = takeResumeScriptStep();
+    if (step === 'already-running') {
+      restartMockN4Run();
+      return contractError(409, 'INVALID_STATE', 'job is not in failed N4');
+    }
+    if (jobState.currentStep !== 'N4' || jobState.status !== 'failed' || step === 'invalid-state') {
+      return contractError(409, 'INVALID_STATE', 'job is not in failed N4');
+    }
+    if (typeof step === 'object') {
+      return HttpResponse.json(
+        { error: { code: 'RETRY_NOT_ALLOWED', message: 'job retry is blocked', retryable: false, details: { blocking: step.blocking }, traceId: 'mock-trace' } },
+        { status: 409 },
+      );
+    }
+    (globalThis as Record<string, unknown>)[MOCK_N4_JOB_RETRY_FLAG] = undefined;
+    if (step === 'fallback') {
+      const flags = globalThis as Record<string, unknown>;
+      flags[MOCK_N4_SCRIPT_FLAG] = undefined;
+      flags[MOCK_N4_FAIL_FLAG] = undefined;
+      n4PollIndex = 0;
+      jobState = { ...jobState, currentStep: N4_NEXT_STEP, status: 'review', userFacingStatus: N4_NEXT_USER_FACING_STATUS };
+      return HttpResponse.json(
+        { jobId: Number(jobState.id), status: jobState.status, currentStep: jobState.currentStep, retriedTaskIds: [], fallbackSectionIds: [501] },
+        { status: 202 },
+      );
+    }
+    restartMockN4Run();
+    if (step === 'drop-after-commit') return HttpResponse.error();
+    return HttpResponse.json(
+      { jobId: Number(jobState.id), status: jobState.status, currentStep: jobState.currentStep, retriedTaskIds: [9002], fallbackSectionIds: [] },
+      { status: 202 },
+    );
   }),
 
   // ──────────────────────────────────────────

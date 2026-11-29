@@ -9,7 +9,7 @@ import { useJobExitGuard, type ExitGuardStatus } from '@/app/jobs/_components/jo
 import { S0Rail } from '@/app/jobs/_components/s0-rail';
 import type { StepNavStep } from '@/app/jobs/_components/step-nav';
 import { isJobNotFoundError } from '@/lib/api/pixlate';
-import { useJobAbort, useJobCancellationRecheck, useJobQuery, useJobTasksQuery } from '@/lib/queries/pixlate';
+import { useJobAbort, useJobCancellationRecheck, useJobQuery, useJobResume, useJobTasksQuery } from '@/lib/queries/pixlate';
 import { isCancelledJob } from '@/lib/api/job-status';
 import type { ApiJobTaskStatus } from '@/lib/api/job-schema';
 import { COMPLETION_PRESENTATION_MS } from '@/lib/processing/displayed-progress';
@@ -70,16 +70,31 @@ export default function Page({
   // 요청 중에는 2초 polling 을 멈춘다 — 중단 처리 전 상태를 담은 늦은 응답이 복귀한 화면을 처리 단계로 되돌리지 않게(재조회는 hook 이 한다).
   // 처리 완료와 경합하면 서버 정본을 따른다(409 → 재조회 결과가 N3·N5 등이면 그 화면)
   const jobAbort = useJobAbort(jobId);
-  const tasksQuery = useJobTasksQuery(jobId, { polling: !jobAbort.pending });
+  // N4 전체 실패 [다시 시도](JOB-08 — BE PR #157 · lib/processing/release-scope.ts). 중단과 같은 방식으로 요청 중 polling 을 멈추고,
+  // 재조회한 currentStep · jobStatus 가 화면을 정한다(N4 처리 중 → 진행 화면 · N5 → 검수 화면)
+  const jobResume = useJobResume(jobId);
+  const requestPending = jobAbort.pending || jobResume.pending;
+  const tasksQuery = useJobTasksQuery(jobId, { polling: !requestPending });
   const currentStep = tasksQuery.data?.currentStep;
+  const isJobFailed = tasksQuery.data?.jobStatus === 'failed';
 
   // 완료 표시(위 COMPLETION_TRANSITIONS 주석) — 렌더 중 조건부 setState("이전 값에서 state 조정" 패턴)로
   // 전환 순간을 잡고, 시간이 지나면 effect 의 timer 로 푼다.
+  // 실패 화면에서 바로 다음 단계가 된 경우(N4 [다시 시도]가 모두 대체 진행으로 끝나 같은 요청에서 N5 가 됨)는 완료 표시를 하지 않는다 —
+  // 처리 화면을 본 적이 없으니 100% 를 채워 보일 진행이 없다(BE 계약: 진행 화면 없이 N5 로)
   const [shownStep, setShownStep] = useState(currentStep);
+  const [shownFailed, setShownFailed] = useState(isJobFailed);
   const [completion, setCompletion] = useState<{ step: 'N2' | 'N4'; status: ApiJobTaskStatus } | null>(null);
-  if (currentStep !== shownStep) {
+  if (currentStep !== shownStep || isJobFailed !== shownFailed) {
     setShownStep(currentStep);
-    if ((shownStep === 'N2' || shownStep === 'N4') && COMPLETION_TRANSITIONS[shownStep] === currentStep && tasksQuery.data) {
+    setShownFailed(isJobFailed);
+    if (
+      currentStep !== shownStep &&
+      !shownFailed &&
+      (shownStep === 'N2' || shownStep === 'N4') &&
+      COMPLETION_TRANSITIONS[shownStep] === currentStep &&
+      tasksQuery.data
+    ) {
       setCompletion({ step: shownStep, status: tasksQuery.data });
     }
   }
@@ -128,8 +143,8 @@ export default function Page({
     if (isCancelledJob(job.data)) return 'not-found';
     return job.data.isSaved ? 'saved' : 'active';
   };
-  // 중단 요청 중에는 나가기(작업 취소 DELETE)를 잡아 둔다 — 같은 작업에 중단과 취소가 겹쳐 나가지 않게
-  const exitGuard = useJobExitGuard({ jobId, status: exitStatus, recheck: recheckExitStatus, locked: jobAbort.pending });
+  // 중단·재시도 요청 중에는 나가기(작업 취소 DELETE)를 잡아 둔다 — 같은 작업에 중단·재시도와 취소가 겹쳐 나가지 않게
+  const exitGuard = useJobExitGuard({ jobId, status: exitStatus, recheck: recheckExitStatus, locked: requestPending });
   // 서버 currentStep=N1(draft) — N2 중단 복귀 등. N1 화면은 /jobs/new 하나라, 같은 작업 id 로 그 화면을 열어 서버 값으로 복원한다
   // (새 작업을 만들지 않는다). 취소된 작업은 옮기지 않고 아래 종료 안내를 둔다
   const router = useRouter();
@@ -212,11 +227,27 @@ export default function Page({
               {displayStep === 'N3' && <N3View jobId={jobId} />}
               {displayStep === 'N4' && (
                 <N4ProcessingView
+                  // [다시 시도]로 N4 새 실행이 시작되면 화면을 새로 그린다 — 이전 실행의 표시 % · 멈춘 상태를 이어받지 않는다
+                  key={jobResume.runKey}
                   jobId={jobId}
                   status={completion?.status ?? tasksQuery.data}
                   isCompleted={completion?.step === 'N4'}
                   isFailed={isN4Failed}
-                  abort={{ onAbort: () => void jobAbort.abort('N4'), abortPending: jobAbort.pending, abortNotice: jobAbort.notice }}
+                  abort={{
+                    onAbort: () => {
+                      if (!jobResume.pending) void jobAbort.abort('N4');
+                    },
+                    abortPending: jobAbort.pending,
+                    abortNotice: jobAbort.notice,
+                  }}
+                  resume={{
+                    onResume: () => {
+                      if (!jobAbort.pending) void jobResume.resume();
+                    },
+                    resumePending: jobResume.pending,
+                    resumeNotice: jobResume.notice,
+                    rejectedBlocking: jobResume.rejectedBlocking,
+                  }}
                 />
               )}
               {displayStep === 'N5' && <N5View jobId={jobId} />}
