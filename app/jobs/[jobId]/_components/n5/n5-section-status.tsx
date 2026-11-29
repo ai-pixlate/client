@@ -1,6 +1,6 @@
 'use client';
 
-import { SHOW_INPAINT_RESIDUAL_BADGE, getSignalTone } from '@/lib/n5/adapter';
+import { SHOW_INPAINT_RESIDUAL_BADGE, getSignalTone, toEvidenceHref } from '@/lib/n5/adapter';
 import type { SectionStatusViewModel, SignalBadge, SignalTone } from '@/lib/n5/adapter';
 import { TaskRetryButton } from './n5-task-retry';
 
@@ -55,6 +55,7 @@ export function SignalRows({ badges, testIdPrefix }: { badges: SignalBadge[]; te
     <div className="flex flex-col gap-1">
       {badges.map((badge, i) => {
         const tone = getSignalTone(badge.code);
+        const evidenceHref = toEvidenceHref(badge.evidenceUrl);
         return (
           // key 는 code 만이 아니라 순서·판정 유형을 함께 쓴다 — 같은 code 의 금지·조건부 칩이 서로를 덮지 않는다
           <div
@@ -64,10 +65,28 @@ export function SignalRows({ badges, testIdPrefix }: { badges: SignalBadge[]; te
             className="flex items-start gap-2"
           >
             <StatusTag tone={tone} fixedWidth>{badge.label}</StatusTag>
-            {badge.reason && (
+            {/* 사유가 없어도 서버가 준 조문·근거 주소가 있으면 그 근거만 보인다(문장을 지어내지 않는다) */}
+            {(badge.reason || badge.basisArticle || evidenceHref) && (
               <p className={`min-w-0 flex-1 py-1.5 text-[12px] leading-[normal] font-light break-words ${TONE_REASON_CLASS[tone]}`}>
                 {badge.reason}
-                {badge.basisArticle ? ` (${badge.basisArticle})` : ''}
+                {badge.basisArticle ? (badge.reason ? ` (${badge.basisArticle})` : badge.basisArticle) : ''}
+                {/* 근거 [보기] — Figma 1860:41892(번역근거 줄의 [보기]: 12 Regular · #999 · 밑줄). 서버 evidenceUrl 이 있을 때만 새 탭으로 연다(N3 판정 카드와 같은 규칙) */}
+                {evidenceHref && (
+                  <>
+                    {' '}
+                    <a
+                      href={evidenceHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="n5-signal-evidence-link"
+                      aria-label={badge.basisArticle ? `${badge.basisArticle} 근거 보기(새 창)` : '근거 보기(새 창)'}
+                      onClick={(event) => event.stopPropagation()}
+                      className="font-normal tracking-[-0.12px] whitespace-nowrap text-[#999] underline hover:text-[#171717] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
+                    >
+                      [보기]
+                    </a>
+                  </>
+                )}
               </p>
             )}
           </div>

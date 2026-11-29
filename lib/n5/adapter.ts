@@ -113,6 +113,21 @@ export function toSignalBadges(signals: ApiReviewSignal[] | undefined): SignalBa
 }
 
 /**
+ * 규제 근거 [보기] 링크 주소 — 서버가 준 evidenceUrl(ReviewSignal · presigned, 만료 5분)만 쓴다. http(s) 주소가 아니면 링크를 만들지 않는다
+ * (null·빈 값·형식 밖 값에 가짜 링크를 두지 않고, basisArticle 로 주소를 만들지 않는다).
+ * 만료 대응은 기존 조회 계약 그대로다 — /blocks 를 다시 받으면(화면 복귀 때 useN5SnapshotFocusRefresh 등) 새 주소로 바뀐다.
+ */
+export function toEvidenceHref(url: string | null | undefined): string | null {
+  if (typeof url !== 'string' || url.trim() === '') return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 화면 표시용 톤(Figma Tag/Status Warning·Neutral). 서버 계약이 아니라 시각 매핑일 뿐이다 — 차단·확정 여부와 무관하다.
  * 계약에 severity가 없어, 금지 표현만 Warning으로 두고 나머지는 Neutral로 표시한다.
  */
