@@ -6,6 +6,7 @@ import { getAuthMode } from '@/lib/auth/capability';
 import { getAccessToken, setAccessToken } from '@/lib/auth/session-store';
 import type { ApiBlockPatch, ApiBlockPatchResponse, ApiConfirmRequest, ApiJob, ApiJobAsyncTaskItem, ApiJobTaskStatus, ApiReviewPreview, ApiTextBlock } from '@/lib/api/n5-schema';
 import type { ApiAbortResponse, ApiAcceptedTask, ApiJobPatch, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
+import { toConfirmResult, type ConfirmResult } from '@/lib/n5/confirm-response';
 import type { ApiSection, ApiSectionList, ApiSectionPatch, ApiSourceImage } from '@/lib/api/n3-schema';
 import type {
   ApiRenderResponse,
@@ -388,8 +389,10 @@ export function isJobNotFoundError(error: unknown): boolean {
  * ALL_SECTIONS_EXCLUDED, acknowledgedWarnings가 서버의 현재 미해결 경고
  * 집합과 다르면 409 INVALID_STATE(+현재 경고 목록) — 둘 다 ApiRequestError로
  * 던져 error.code로 분기할 수 있게 한다(patchN5Block과 같은 패턴).
+ * 200 본문은 실제 서버의 세 필드({ jobId, status, currentStep })와 명세의 전체 Job 을 함께 받아 같은 세 값으로 줄인다
+ * (lib/n5/confirm-response.ts). 전체 Job 으로 다루지 않는다.
  */
-export async function confirmN5(jobId: string, payload: ApiConfirmRequest): Promise<ApiJob> {
+export async function confirmN5(jobId: string, payload: ApiConfirmRequest): Promise<ConfirmResult> {
   const res = await authorizedFetch(`/jobs/${jobId}/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -397,7 +400,7 @@ export async function confirmN5(jobId: string, payload: ApiConfirmRequest): Prom
   });
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new ApiRequestError(res.status, body);
-  return body as ApiJob;
+  return toConfirmResult(body);
 }
 
 // ─────────────────────────────────────────────

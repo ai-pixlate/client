@@ -35,6 +35,7 @@ import {
 } from '@/lib/n5/confirm-preview-barrier';
 import { buildN5ReviewIssues, formatN5ReviewIssueLocation, groupN5ReviewIssues, type N5ReviewIssue } from '@/lib/n5/review-issues';
 import type { N5ViewMode } from '@/lib/n5/viewport';
+import { isUnexpectedConfirmStep } from '@/lib/n5/confirm-response';
 import {
   editTranslationDraft,
   type TranslationDraft,
@@ -1177,15 +1178,13 @@ export function N5Panel({
         // 최신 서버 정본의 경고 집합(클릭 시점 closure 가 아니다)
         acknowledgedWarnings: buildAcknowledgedWarnings(readLatestBlocks()),
       });
-      // 성공(200)이어도 응답이 실제로 N6를 가리킬 때만 성공으로 다룬다 —
-      // 200이라는 이유만으로 N6 이동을 낙관적으로 가정하지 않는다.
-      if (response.currentStep !== 'N6') {
+      // 200 은 확정 요청을 받았다는 뜻일 뿐이다 — 응답(세 필드 { jobId, status, currentStep } · 전체 Job 호환)의 status 가
+      // processing·failed 여도 여기서 렌더 완료·실패를 정하지 않는다. 화면은 useConfirmN5Mutation 이 다시 받는 JOB-05 의
+      // currentStep 으로 page.tsx 가 고르고(N6 면 N6 화면이 렌더 진행·실패를 JOB-05 로 판단), 여기서 navigate 하지 않는다.
+      // 응답이 N6 가 아닌 단계를 분명히 말할 때만 안내한다(currentStep 이 없으면 재조회 결과를 따른다).
+      if (isUnexpectedConfirmStep(response)) {
         setConfirmError('확정은 됐지만 예상과 다른 응답입니다. 새로고침 후 다시 확인해 주세요.');
       }
-      // currentStep==='N6'이면 별도 navigate가 필요 없다 — useConfirmN5Mutation의
-      // onSuccess가 이미 pixlateKeys.status를 invalidate했고, page.tsx가 그
-      // 결과(currentStep)로 N6 화면을 고른다(기존 useAdvanceJobStepMutation과
-      // 같은 라우팅 메커니즘 재사용).
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
         const parsed = parseApiError(err.body);

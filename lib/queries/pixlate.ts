@@ -69,7 +69,7 @@ function retryTasksQuery(failureCount: number, error: unknown): boolean {
   return shouldRetryQuery(failureCount, error);
 }
 import type { ApiSection } from '@/lib/api/n3-schema';
-import { isN6RenderStatusUnknown, resolveN6RenderPhase } from './n6-render-task';
+import { isN6RenderStatusUnknown, resetN6RenderStatusTracking, resolveN6RenderPhase } from './n6-render-task';
 import { isCancelledJob } from '@/lib/api/job-status';
 import { subscribeJobStateConflict } from '@/lib/api/job-state-conflict';
 
@@ -701,15 +701,13 @@ export function useN5SectionStatusQuery(jobId: string): ReadonlyMap<number, ApiS
 }
 
 // ─────────────────────────────────────────────
-// N5 — 검수 확정 = N5→N6 (실제 계약 v3.4.2, POST /jobs/:jobId/confirm)
+// N5 — 검수 확정 = N5→N6 (POST /jobs/:jobId/confirm)
 //
-// 6단계: 성공(200)이면 서버가 준 최신 Job으로 job 캐시를 갱신하고, 화면
-// 전환을 구동하는 tasks 캐시(pixlateKeys.tasks, 오늘부터 status 대신 이 키를
-// 쓴다)도 함께 invalidate한다 — page.tsx가 currentStep으로 N5/N6 뷰를 고르는
-// 라우팅 메커니즘(useSectionProceedMutation과 동일 패턴)을 그대로 재사용하기
-// 위함이다. 409(ALL_SECTIONS_EXCLUDED/INVALID_STATE)는 여기서 삼키지 않는다 —
-// mutateAsync가 던지는 ApiRequestError를 호출부(N5Panel)가 lib/n5/adapter.ts의
-// isAllSectionsExcludedError/isInvalidStateError로 판별한다.
+// 200 본문은 실제 서버의 세 필드 { jobId, status, currentStep }(명세의 전체 Job 도 호환)이다 — lib/n5/confirm-response.ts.
+// 이 값으로 전체 Job 캐시를 덮어쓰지 않고 JOB-03(job)·JOB-05(tasks)를 다시 받는다. page.tsx 가 재조회한 currentStep 으로
+// N5/N6 화면을 고른다. 200 의 status 가 processing·failed 여도 여기서 완료·성공으로 보지 않는다(N6 화면이 JOB-05 로 정한다).
+// 409(ALL_SECTIONS_EXCLUDED/INVALID_STATE)는 여기서 삼키지 않는다 — mutateAsync가 던지는 ApiRequestError를 호출부(N5Panel)가
+// lib/n5/adapter.ts의 isAllSectionsExcludedError/isInvalidStateError로 판별한다.
 // ─────────────────────────────────────────────
 
 export function useConfirmN5Mutation(jobId: string) {
@@ -717,12 +715,16 @@ export function useConfirmN5Mutation(jobId: string) {
 
   return useMutation({
     mutationFn: (payload: ApiConfirmRequest) => confirmN5(jobId, payload),
-    onSuccess: (job) => {
-      // 새 최종 렌더가 시작됐다 — 이전 렌더의 산출물·검증 결과를 완료 결과처럼 다시 쓰지 않도록 버리고 tasks 를 새로 읽는다
+    onSuccess: () => {
+      // 새 최종 렌더 실행이다 — 이전 실행의 산출물·규격 검사·렌더 중 미리보기를 이번 결과처럼 다시 쓰지 않도록 버린다
       queryClient.removeQueries({ queryKey: pixlateKeys.deliverables(jobId) });
       queryClient.removeQueries({ queryKey: pixlateKeys.validation(jobId) });
-      queryClient.setQueryData(pixlateKeys.job(jobId), job);
-      // 이전 tasks 응답(이전 최종 렌더 done 포함)을 잠깐이라도 N6 완료로 보지 않게 비우고 다시 읽는다
+      queryClient.removeQueries({ queryKey: pixlateKeys.n6InterimPreview(jobId) });
+      // 이전 실행에서 센 「현재 렌더 확인 불가」 기준도 이어받지 않는다
+      resetN6RenderStatusTracking(jobId);
+      // JOB-03 은 다시 받는다(세 필드 응답을 Job 으로 넣지 않는다)
+      void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
+      // 이전 tasks 응답(이전 최종 렌더 done·failed 포함)을 잠깐이라도 이번 결과로 보지 않게 비우고 다시 읽는다
       void queryClient.resetQueries({ queryKey: pixlateKeys.tasks(jobId) });
     },
   });
