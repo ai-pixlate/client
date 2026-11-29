@@ -13,3 +13,23 @@ export const N6_ABORT_SERVER_RELEASED = false;
 export function isN6AbortEnabled(): boolean {
   return N6_ABORT_SERVER_RELEASED || isApiMockingEnabled();
 }
+
+/**
+ * N6 첫 다운로드 완료 기록(POST /jobs/{jobId}/exports/{artifactId}/download) 릴리스 범위 — BE PR #160(4b1f18e) 계약 · 미병합 · dev 미확인.
+ * - 실제 API 모드: 기존 GET 다운로드 그대로(완료 기록 없음 · 버튼 문구 「선택 항목 내보내기」).
+ * - Mock 모드: 기존 E2E(GET 흐름 · 임시 문구)를 그대로 두기 위해 기본은 꺼 두고, 검증용 sessionStorage 스위치로만 켠다
+ *   (lib/n5/release-scope.ts 의 일반 실행 취소 스위치와 같은 방식 · e2e/helpers 에서 켠다).
+ * 서버 배포를 확인하면 N6_FIRST_DOWNLOAD_SERVER_RELEASED 만 true 로 바꾼다.
+ */
+export const N6_FIRST_DOWNLOAD_SERVER_RELEASED = false;
+export const N6_FIRST_DOWNLOAD_MOCK_FLAG_KEY = 'pixlate:test:n6-first-download';
+
+export function isN6FirstDownloadEnabled(): boolean {
+  if (N6_FIRST_DOWNLOAD_SERVER_RELEASED) return true;
+  if (!isApiMockingEnabled() || typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(N6_FIRST_DOWNLOAD_MOCK_FLAG_KEY) === 'enabled';
+  } catch {
+    return false;
+  }
+}

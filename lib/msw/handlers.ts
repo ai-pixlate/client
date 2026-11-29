@@ -1203,6 +1203,41 @@ function restartMockN4Run() {
   jobState = { ...jobState, currentStep: 'N4', status: 'processing', userFacingStatus: 'translating' };
 }
 
+/**
+ * e2e 전용 — 첫 다운로드 POST(/exports/{artifactId}/download · BE #160 계약 · 미배포). 값(배열)이 있으면 POST 마다 앞에서 하나씩 꺼낸다.
+ * - 'drop-after-commit': 완료 기록까지 하고 응답을 네트워크 오류로 잃는다 · 'drop-before-commit': 아무것도 바꾸지 않고 네트워크 오류
+ * - 'server-error': 상태 그대로 500 · 'conflict': 상태 그대로 409 INVALID_STATE(사유 없음)
+ * 완료 전이 횟수는 __pixlateMockFirstDownloadCompletions 에 센다(반복 다운로드가 다시 완료하지 않는지 확인용).
+ */
+const MOCK_FIRST_DOWNLOAD_SCRIPT_FLAG = '__pixlateMockFirstDownloadScript';
+const MOCK_FIRST_DOWNLOAD_COMPLETIONS_FLAG = '__pixlateMockFirstDownloadCompletions';
+type MockFirstDownloadStep = 'drop-after-commit' | 'drop-before-commit' | 'server-error' | 'conflict';
+
+function takeFirstDownloadStep(): MockFirstDownloadStep | null {
+  const script = (globalThis as Record<string, unknown>)[MOCK_FIRST_DOWNLOAD_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return null;
+  return script.shift() as MockFirstDownloadStep;
+}
+
+/**
+ * e2e 전용 — 서버가 작업을 취소한 상태(자동 취소 등)를 흉내 낸다. BE 제안 cancelReason(공개 명세 미반영 · 미배포)을 싣는다.
+ * 값: { reason?: 'inactive_24h' | 'user' | 'unknown' | null, in?: 'tasks' | 'job' | 'both' } — reason 을 빼면 cancelReason 키를 싣지 않는다(구 서버).
+ * in 은 cancelReason 을 실을 응답(기본 both). 취소 상태 자체는 GET /tasks · GET /jobs/{id} 모두 cancelled 다.
+ */
+const MOCK_SERVER_CANCEL_FLAG = '__pixlateMockServerCancel';
+type MockServerCancel = { reason?: string | null; in?: 'tasks' | 'job' | 'both' };
+
+function mockServerCancel(): MockServerCancel | null {
+  const value = (globalThis as Record<string, unknown>)[MOCK_SERVER_CANCEL_FLAG];
+  return value && typeof value === 'object' ? (value as MockServerCancel) : null;
+}
+
+function cancelReasonField(cancel: MockServerCancel, where: 'tasks' | 'job'): Record<string, unknown> {
+  if (!('reason' in cancel)) return {};
+  const target = cancel.in ?? 'both';
+  return target === 'both' || target === where ? { cancelReason: cancel.reason } : {};
+}
+
 function takeAbortScriptStep(): MockAbortScriptStep | null {
   const script = (globalThis as Record<string, unknown>)[MOCK_ABORT_SCRIPT_FLAG];
   if (!Array.isArray(script) || script.length === 0) return null;
@@ -1757,6 +1792,8 @@ export const handlers = [
 
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    const serverCancel = mockServerCancel();
+    if (serverCancel) return HttpResponse.json({ ...jobState, status: 'cancelled', userFacingStatus: 'cancelled', ...cancelReasonField(serverCancel, 'job') });
     // N1(draft) — PATCH 로 저장한 N1 값을 함께 돌려준다(N2 중단 뒤 N1 복원)
     if (jobState.currentStep === 'N1' && n1Draft) {
       const { productName, productCode, targetCountry, regulatoryClass, targetLanguage, specType, categoryId, keywords, imageType } = n1Draft.patch;
@@ -1881,6 +1918,22 @@ export const handlers = [
   http.get('/jobs/:jobId/tasks', ({ params, request }) => {
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+
+    const serverCancel = mockServerCancel();
+    if (serverCancel) {
+      return HttpResponse.json({
+        jobStatus: 'cancelled',
+        currentStep: jobState.currentStep,
+        userFacingStatus: 'cancelled',
+        progress: 0,
+        total: 0,
+        done: 0,
+        failedCount: 0,
+        stages: [],
+        items: [],
+        ...cancelReasonField(serverCancel, 'tasks'),
+      });
+    }
 
     // ?scenario=n2-error·n4-error — 단계를 진행시키지 않고 전체 실패 화면에 고정한다
     const errorScenarioStep = processingErrorScenarioAborted ? null : getProcessingErrorScenarioStep(request.referrer);
@@ -2303,6 +2356,42 @@ export const handlers = [
     if (takeMockFlag(MOCK_EXPORT_DOWNLOAD_NOT_FOUND_ONCE_FLAG)) return notFound(`Export artifact '${artifactId}' not found`);
 
     const fileName = artifact.artifactType === 'csv' ? 'export.csv' : 'export.zip'; // images 단독도 zip 묶음(BE 와 같음)
+    return HttpResponse.json({
+      url: `/mock/download/${fileName}?token=mock-presigned-${artifactId}`,
+      fileName,
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    });
+  }),
+
+  // ──────────────────────────────────────────
+  // N6 — 첫 다운로드 = 다운로드 링크 + 완료 기록 (API-FIN-05 POST · BE PR #160 4b1f18e 계약 · 미병합 · dev 미확인).
+  // 순서: 취소 409 → 완료할 수 없는 상태(최종 렌더 미완료) 409 → 산출물 검증 404 → (저장 대기면) 완료 기록 → 링크.
+  // 이미 완료(isSaved)면 상태 · savedAt 을 바꾸지 않고 링크만 준다 — 반복 · 응답 유실 뒤 재요청에도 완료 전이는 한 번이다.
+  // ──────────────────────────────────────────
+  http.post('/jobs/:jobId/exports/:artifactId/download', ({ params }) => {
+    const jobId = params.jobId as string;
+    if (jobId !== MOCK_JOB_ID || mockJobCancelled) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
+    if (mockServerCancel()) return contractError(409, 'INVALID_STATE', '취소된 작업');
+
+    const step = takeFirstDownloadStep();
+    if (step === 'drop-before-commit') return HttpResponse.error();
+    if (step === 'server-error') return contractError(500, 'INTERNAL_ERROR', '다운로드 처리 중 오류가 발생했습니다');
+    if (step === 'conflict') return contractError(409, 'INVALID_STATE', '지금 상태에서는 다운로드할 수 없습니다');
+
+    if (jobState.currentStep !== 'N6' || !isN6RenderDone()) return contractError(409, 'INVALID_STATE', '최종 렌더가 성공하지 않았다');
+    const artifactId = Number(params.artifactId);
+    const artifact = n6ExportArtifactState.get(artifactId);
+    if (!artifact) return contractError(404, 'NOT_FOUND', 'artifact not found');
+
+    if (!jobState.isSaved) {
+      jobState = { ...jobState, isSaved: true, status: 'done', userFacingStatus: 'done' };
+      mockJobSavedAt = new Date().toISOString();
+      const flags = globalThis as Record<string, unknown>;
+      flags[MOCK_FIRST_DOWNLOAD_COMPLETIONS_FLAG] = (Number(flags[MOCK_FIRST_DOWNLOAD_COMPLETIONS_FLAG]) || 0) + 1;
+    }
+    if (step === 'drop-after-commit') return HttpResponse.error();
+
+    const fileName = artifact.artifactType === 'csv' ? 'export.csv' : 'export.zip';
     return HttpResponse.json({
       url: `/mock/download/${fileName}?token=mock-presigned-${artifactId}`,
       fileName,

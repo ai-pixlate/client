@@ -9,8 +9,9 @@ import { useJobExitGuard, type ExitGuardStatus } from '@/app/jobs/_components/jo
 import { S0Rail } from '@/app/jobs/_components/s0-rail';
 import type { StepNavStep } from '@/app/jobs/_components/step-nav';
 import { isJobNotFoundError } from '@/lib/api/pixlate';
-import { useJobAbort, useJobCancellationRecheck, useJobQuery, useJobResume, useJobTasksQuery } from '@/lib/queries/pixlate';
-import { isCancelledJob } from '@/lib/api/job-status';
+import { useIsMutating } from '@tanstack/react-query';
+import { n6DownloadMutationKey, useJobAbort, useJobCancellationRecheck, useJobQuery, useJobResume, useJobTasksQuery } from '@/lib/queries/pixlate';
+import { cancelReasonOf, isCancelledJob, jobCancelledNotice } from '@/lib/api/job-status';
 import type { ApiJobTaskStatus } from '@/lib/api/job-schema';
 import { COMPLETION_PRESENTATION_MS } from '@/lib/processing/displayed-progress';
 import { N2AnalysisView } from './_components/n2-analysis-view';
@@ -114,7 +115,8 @@ export default function Page({
   // 발급 뒤에는 job 을 다시 받기만 한다(다운로드가 is_saved 를 바꾸는지는 계약에 없다 — FE 가 isSaved 를 만들지 않는다).
   // 실패·false 는 완료로 추정하지 않는다(작업 취소 확인 유지).
   const isN6 = displayStep === 'N6';
-  const jobQuery = useJobQuery(jobId, { enabled: isN6 });
+  // N6 에서만 받고, 그 밖의 단계는 JOB-05 가 취소를 알린 때만 받는다(취소 사유 cancelReason 을 JOB-03 에서도 확인 — 요청을 늘리지 않는다)
+  const jobQuery = useJobQuery(jobId, { enabled: isN6 || isCancelledJob(tasksQuery.data) });
   // 나가기 판단용 조회 상태(useJobExitGuard) — 서버 응답이 있는 값부터 본다(재조회 실패에도 받아 둔 값은 남는다).
   // 단계를 모르거나 N6 완료 여부를 아직 모르면 loading(나가기를 잡아 두고 기다린다), N6 isSaved=true 는 saved(묻지 않음),
   // 없는 작업(404)은 not-found, 첫 조회가 실패해 완료 여부를 모르면 error(취소하지 않고 「상태를 확인하지 못함」 창으로 묻는다)다.
@@ -123,6 +125,8 @@ export default function Page({
   // 404 는 위 없는 작업 화면, 취소는 편집 화면을 다시 그리지 않고 종료 안내만 둔다(지킬 작업이 없다 — 나가기도 DELETE 없이 통과).
   // N6 에서는 GET /jobs/{id} 의 status 도 본다(서버 응답이 취소라고 말할 때만 — 조회 실패·없음은 취소로 추정하지 않는다)
   const isCancelled = isCancelledJob(tasksQuery.data) || (isN6 && isCancelledJob(jobQuery.data));
+  // 취소 사유(BE 제안 cancelReason · 미배포) — 취소로 확인된 응답에서만 읽는다. 자동 취소(inactive_24h)만 별도 문구, 그 밖은 기존 안내
+  const cancelNotice = jobCancelledNotice(cancelReasonOf(tasksQuery.data, jobQuery.data));
   // 변경 요청이 409 INVALID_STATE · RETRY_NOT_ALLOWED 로 끝나면 /tasks 를 다시 받아 위 판단에 넣는다(취소일 때만 안내로 바뀜)
   useJobCancellationRecheck(jobId);
   let exitStatus: ExitGuardStatus = 'loading';
@@ -143,8 +147,9 @@ export default function Page({
     if (isCancelledJob(job.data)) return 'not-found';
     return job.data.isSaved ? 'saved' : 'active';
   };
-  // 중단·재시도 요청 중에는 나가기(작업 취소 DELETE)를 잡아 둔다 — 같은 작업에 중단·재시도와 취소가 겹쳐 나가지 않게
-  const exitGuard = useJobExitGuard({ jobId, status: exitStatus, recheck: recheckExitStatus, locked: requestPending });
+  // 중단·재시도·N6 다운로드(첫 다운로드 완료 기록) 요청 중에는 나가기(작업 취소 DELETE)를 잡아 둔다 — 같은 작업에 두 요청이 겹쳐 나가지 않게
+  const downloadPending = useIsMutating({ mutationKey: n6DownloadMutationKey(jobId) }) > 0;
+  const exitGuard = useJobExitGuard({ jobId, status: exitStatus, recheck: recheckExitStatus, locked: requestPending || downloadPending });
   // 서버 currentStep=N1(draft) — N2 중단 복귀 등. N1 화면은 /jobs/new 하나라, 같은 작업 id 로 그 화면을 열어 서버 값으로 복원한다
   // (새 작업을 만들지 않는다). 취소된 작업은 옮기지 않고 아래 종료 안내를 둔다
   const router = useRouter();
@@ -202,7 +207,9 @@ export default function Page({
 
           {isCancelled && (
             <div data-testid="job-archived" role="alert" className="flex flex-1 flex-col items-center justify-center gap-4">
-              <p className="text-sm text-[#171717]">취소된 작업입니다.</p>
+              <p data-testid="job-archived-message" className="text-sm text-[#171717]">
+                {cancelNotice}
+              </p>
               <Link
                 href="/"
                 data-testid="job-archived-library"

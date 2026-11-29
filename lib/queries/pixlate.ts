@@ -32,6 +32,7 @@ import {
   getValidation,
   createExport,
   getExportDownload,
+  completeExportDownload,
   saveJob,
   getLibrary,
   getMasterCountries,
@@ -53,7 +54,7 @@ import {
 } from '@/lib/processing/displayed-progress-storage';
 import type { ApiBlockPatch, ApiConfirmRequest, ApiJob, ApiJobTaskStatus, ApiTextBlock } from '@/lib/api/n5-schema';
 import { IDEMPOTENT_PATCH_TIMEOUT_MS, type IdempotentPatchRequest } from '@/lib/api/idempotent-patch';
-import type { ApiExportRequest, ApiExportArtifactType } from '@/lib/api/n6-schema';
+import type { ApiDownloadResponse } from '@/lib/api/n6-schema';
 import { sectionBucketMutationOptions } from '@/lib/queries/section-bucket-mutation';
 import { shouldRetryQuery } from '@/lib/auth/query-retry';
 import {
@@ -81,6 +82,8 @@ function retryTasksQuery(failureCount: number, error: unknown): boolean {
 import type { ApiSection } from '@/lib/api/n3-schema';
 import { isN6RenderStatusUnknown, resetN6RenderStatusTracking, resolveN6RenderPhase } from './n6-render-task';
 import { isCancelledJob } from '@/lib/api/job-status';
+import { artifactKeyOf, canReuseArtifact, mayHaveCompleted, n6DownloadFailureOf, needsStatusRecheck, type N6DownloadFailure } from '@/lib/n6/first-download';
+import { isN6FirstDownloadEnabled } from '@/lib/n6/release-scope';
 import { subscribeJobStateConflict } from '@/lib/api/job-state-conflict';
 
 // ─────────────────────────────────────────────
@@ -900,64 +903,98 @@ export function useValidationQuery(jobId: string, options: { enabled?: boolean }
 // N6 — 산출물 묶음 생성 (API-FIN-04)
 // ─────────────────────────────────────────────
 
-export function useExportMutation(jobId: string) {
-  return useMutation({
-    mutationFn: async (payload: ApiExportRequest) => {
-      const created = await createExport(jobId, payload);
-      // 다운로드 조회(FIN-05)에 쓸 artifactId 가 없으면 내보내기가 끝난 것으로 보지 않는다
-      if (created.artifactId == null) throw new Error('내보내기 산출물이 만들어지지 않았습니다');
-      return created;
-    },
-  });
+/**
+ * N6 다운로드 오류 — 어느 단계(export: POST /export · download: 다운로드 링크)에서 어떻게 끝났는지(lib/n6/first-download.ts).
+ * 화면은 이 값으로만 안내를 고른다. 원래 오류는 cause 에 둔다.
+ */
+export class N6DownloadError extends Error {
+  stage: 'export' | 'download';
+  failure: N6DownloadFailure;
+  constructor(stage: 'export' | 'download', failure: N6DownloadFailure, cause?: unknown) {
+    super(`N6 download ${stage} failed: ${failure}`);
+    this.name = 'N6DownloadError';
+    this.stage = stage;
+    this.failure = failure;
+    this.cause = cause;
+  }
 }
 
-/** presigned URL 이 없는 다운로드 응답은 실패로 본다 — 빈 링크로 다운로드를 시작하지 않는다 */
-async function getExportDownloadWithUrl(jobId: string, artifactId: number) {
-  const download = await getExportDownload(jobId, artifactId);
-  if (!download.url) throw new Error('다운로드 주소가 없습니다');
-  return download;
+function toN6DownloadError(stage: 'export' | 'download', error: unknown): N6DownloadError {
+  if (error instanceof N6DownloadError) return error;
+  return new N6DownloadError(
+    stage,
+    n6DownloadFailureOf({ sessionChanged: error instanceof AuthSessionChangedError, status: error instanceof ApiRequestError ? error.status : null }),
+    error,
+  );
 }
+
+/** 다운로드 진행 중 표시 — page.tsx 가 이 key 의 mutation 이 도는 동안 나가기(작업 취소)를 잡아 둔다 */
+export const n6DownloadMutationKey = (jobId: string) => ['pixlate', 'job', jobId, 'n6-download'] as const;
 
 // ─────────────────────────────────────────────
-// N6 — 산출물 presigned 다운로드 조회 (API-FIN-05)
+// N6 — 묶음 · 행별 다운로드 (API-FIN-04 POST /export → API-FIN-05 /exports/{artifactId}/download)
 //
-// 클릭 시점에 바로 조회해야 하는 값(5분 만료 presigned URL)이라 query가 아니라
-// mutation으로 감싼다 — 영구 식별자처럼 캐시해 두지 않는다.
+// 두 동선이 같은 흐름이다(행별은 components 하나). presigned URL(5분)은 클릭 때 받는 값이라 query 가 아니라 mutation 이다.
+// - 첫 다운로드가 켜진 경우(lib/n6/release-scope.ts): 링크는 POST(완료 기록 · BE #160)로 받는다. 성공하면 JOB-03 · JOB-05 · 보관함을 다시 받는다 —
+//   isSaved · savedAt 은 FE 가 만들지 않는다. 실패해도 GET 으로 대신하지 않고, 결과를 모르는 실패(응답 유실 · 5xx)는 같은 상태 재조회로 정한다.
+//   다시 누르면 같은 묶음의 artifactId 로 POST 만 다시 보낸다(404 는 새로 내보낸다).
+// - 꺼진 경우(실제 API 모드 · 스위치 꺼진 Mock): 기존대로 GET 으로 링크를 받고 job 만 다시 받는다.
+// - 계정이 바뀌면(AuthSessionChangedError · mutation 세대 확인) 안내 · 재조회 없이 버린다.
+// - 연속 클릭은 호출부가 inFlight ref 로 막는다. 진행 중에는 page 가 나가기(DELETE)를 잡아 둔다(n6DownloadMutationKey).
 // ─────────────────────────────────────────────
 
-/**
- * 다운로드 URL 을 받은 뒤 job 을 다시 받는다 — PRD F-FIN-03 은 [저장]과 첫 다운로드 중 먼저 일어난 것을 완료로 본다. 완료 여부는
- * FE 가 정하지 않고 서버 job.isSaved 를 다시 읽는다(작업 나가기 확인 여부 — useJobExitGuard). URL 발급은 실제 파일 저장 완료가 아니며,
- * 다운로드가 is_saved 를 바꾸는지는 API 계약(3.5.10)에 적혀 있지 않다 — 서버가 false 를 주면 계속 진행 중 작업으로 본다.
- */
-function refetchJobAfterDownload(queryClient: ReturnType<typeof useQueryClient>, jobId: string) {
-  void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
-}
-
-export function useExportDownloadMutation(jobId: string) {
+export function useN6DownloadMutation(jobId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (artifactId: number) => getExportDownloadWithUrl(jobId, artifactId),
-    onSuccess: () => refetchJobAfterDownload(queryClient, jobId),
-  });
-}
+  /** 결과를 모르는 실패 뒤 다시 쓸 산출물 — 같은 구성요소 묶음일 때만 */
+  const reusableRef = useRef<{ key: string; artifactId: number } | null>(null);
 
-/**
- * N6 행별 개별 다운로드 — 계약상 타입별 다운로드(GET /export/download)는 "이미 만든
- * 구성요소"만 돌려준다(미생성 404). 그래서 먼저 POST /export 로 그 구성요소 하나를 만들고
- * 응답 artifactId 로 GET /exports/{artifactId}/download 를 부른다. 생성이 실패하거나
- * 응답에 artifactId 가 없으면 예외로 끝나 다운로드 조회는 하지 않는다.
- * psd는 호출부가 애초에 disabled라 이 mutation을 쓰지 않는다.
- */
-export function useExportComponentDownloadMutation(jobId: string) {
-  const queryClient = useQueryClient();
+  const recheckStatus = (withLibrary: boolean) => {
+    void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
+    void queryClient.invalidateQueries({ queryKey: pixlateKeys.tasks(jobId), exact: true });
+    if (withLibrary) void queryClient.invalidateQueries({ queryKey: pixlateKeys.library() });
+  };
+
   return useMutation({
-    mutationFn: async (artifactType: ApiExportArtifactType) => {
-      const created = await createExport(jobId, { components: [artifactType as string] });
-      if (created.artifactId == null) throw new Error('내보내기 산출물이 만들어지지 않았습니다');
-      return getExportDownloadWithUrl(jobId, created.artifactId);
+    mutationKey: n6DownloadMutationKey(jobId),
+    mutationFn: async (components: string[]): Promise<ApiDownloadResponse & { firstDownload: boolean }> => {
+      const firstDownload = isN6FirstDownloadEnabled();
+      const key = artifactKeyOf(components);
+      const reusable = firstDownload && reusableRef.current?.key === key ? reusableRef.current.artifactId : null;
+      let artifactId = reusable;
+      if (artifactId == null) {
+        let created: Awaited<ReturnType<typeof createExport>>;
+        try {
+          created = await createExport(jobId, { components });
+        } catch (error) {
+          throw toN6DownloadError('export', error);
+        }
+        // 다운로드 링크(FIN-05)에 쓸 artifactId 가 없으면 내보내기가 끝난 것으로 보지 않는다
+        if (created.artifactId == null) throw new N6DownloadError('export', 'server');
+        artifactId = created.artifactId;
+      }
+      let download: ApiDownloadResponse;
+      try {
+        download = firstDownload ? await completeExportDownload(jobId, artifactId) : await getExportDownload(jobId, artifactId);
+      } catch (error) {
+        const failure = toN6DownloadError('download', error);
+        reusableRef.current = firstDownload && canReuseArtifact(failure.failure) ? { key, artifactId } : null;
+        throw failure;
+      }
+      // 주소 없는 응답으로 다운로드를 시작하지 않는다(서버 완료 기록은 되돌리지 않는다 — 재조회로 서버 값을 본다)
+      if (!download.url) {
+        reusableRef.current = firstDownload ? { key, artifactId } : null;
+        throw new N6DownloadError('download', 'no-url');
+      }
+      reusableRef.current = null;
+      return { ...download, firstDownload };
     },
-    onSuccess: () => refetchJobAfterDownload(queryClient, jobId),
+    onSuccess: (result) => recheckStatus(result.firstDownload),
+    onError: (error) => {
+      const failure = error instanceof N6DownloadError ? error.failure : 'unknown';
+      if (!needsStatusRecheck(failure)) return;
+      // 실패도 서버 상태로 정한다 — 409(취소 등) · 404(접근 불가) · 결과 모름은 JOB-03 · JOB-05 재조회가 화면을 정한다
+      recheckStatus(isN6FirstDownloadEnabled() && mayHaveCompleted(failure));
+    },
   });
 }
 

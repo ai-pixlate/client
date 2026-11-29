@@ -47,3 +47,33 @@ export function jobStatusOf(data: { jobStatus?: string | null } | null | undefin
 export function userFacingStatusOf(data: { userFacingStatus?: string | null } | null | undefined): UserFacingStatusCompat | undefined {
   return (data?.userFacingStatus ?? undefined) as UserFacingStatusCompat | undefined;
 }
+
+/**
+ * 취소 사유 — BE 가 제안한 cancelReason(공개 명세 미반영 · 서버 미배포). 값 4가지만 받는다:
+ * inactive_24h(24시간 움직임 없음 자동 취소) · user(사용자 취소) · unknown · null/누락.
+ * 실제 취소 상태(isCancelledJob)가 확인된 응답에서만 읽는다 — 404 · 일반 409 · 네트워크 오류로 자동 취소를 추정하지 않는다.
+ * 모르는 값은 unknown 으로 본다(일반 취소 안내).
+ */
+export type JobCancelReason = 'inactive_24h' | 'user' | 'unknown';
+
+type CancelReasonCarrier = (JobStatusCarrier & { cancelReason?: unknown }) | null | undefined;
+
+export function cancelReasonOf(...carriers: CancelReasonCarrier[]): JobCancelReason | null {
+  for (const data of carriers) {
+    if (!data || !isCancelledJob(data)) continue;
+    const raw = data.cancelReason;
+    if (raw == null) continue;
+    return raw === 'inactive_24h' || raw === 'user' ? raw : 'unknown';
+  }
+  return null;
+}
+
+/** 취소 안내 문구 — 자동 취소(inactive_24h)만 PM 지정 문구, 그 밖(사용자 · 사유 불명 · 없음)은 기존 일반 안내 */
+export const JOB_CANCELLED_NOTICE = {
+  inactive_24h: '24시간 동안 움직임이 없어 작업이 취소되었습니다.',
+  general: '취소된 작업입니다.',
+} as const;
+
+export function jobCancelledNotice(reason: JobCancelReason | null): string {
+  return reason === 'inactive_24h' ? JOB_CANCELLED_NOTICE.inactive_24h : JOB_CANCELLED_NOTICE.general;
+}

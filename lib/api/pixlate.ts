@@ -459,6 +459,19 @@ export function getExportDownload(jobId: string, artifactId: number): Promise<Ap
 }
 
 /**
+ * 첫 다운로드 = 다운로드 링크 + 완료 기록 (API-FIN-05 POST, exportDownloadComplete) — BE PR #160(4b1f18e) 계약 · 미병합 · dev 미확인.
+ * 본문 없음. 저장 대기면 서버가 완료(done/N6 · is_saved · saved_at)를 기록한 뒤 링크를 주고, 이미 완료면 savedAt 을 바꾸지 않고 링크만 준다.
+ * 404(산출물·작업 없음) · 409 INVALID_STATE(취소·완료할 수 없는 상태, 사유 없음)는 raw body 를 보존해 던진다 — 호출부가 GET 으로 대신하지 않는다.
+ * 켜는 조건은 lib/n6/release-scope.ts(isN6FirstDownloadEnabled).
+ */
+export async function completeExportDownload(jobId: string, artifactId: number): Promise<ApiDownloadResponse> {
+  const res = await authorizedFetch(`/jobs/${jobId}/exports/${artifactId}/download`, { method: 'POST' });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiRequestError(res.status, body);
+  return (body ?? {}) as ApiDownloadResponse;
+}
+
+/**
  * N6 행별 개별 다운로드 — 타입별 presigned (API-FIN-05, exportDownloadByType).
  * export 묶음 생성(POST /export) 없이 구성요소 하나만 바로 받는다. artifactType
  * 생략 시 서버 기본값은 zip이지만, 이 화면에서는 항상 images|csv|html 중

@@ -11,15 +11,15 @@ import {
   useN6RenderMutation,
   useDeliverablesQuery,
   useValidationQuery,
-  useExportMutation,
-  useExportDownloadMutation,
-  useExportComponentDownloadMutation,
+  N6DownloadError,
+  useN6DownloadMutation,
   useSaveJobMutation,
   useN6InterimPreviewQuery,
 } from '@/lib/queries/pixlate';
 import { toN6InterimPreview, type N6InterimPreview } from '@/lib/n6/interim-preview';
-import { isN6AbortEnabled } from '@/lib/n6/release-scope';
-import type { ApiDeliverableComponent, ApiExportArtifactType } from '@/lib/api/n6-schema';
+import { isN6AbortEnabled, isN6FirstDownloadEnabled } from '@/lib/n6/release-scope';
+import { n6DownloadErrorText, n6ExportButtonLabel } from '@/lib/n6/first-download';
+import type { ApiDeliverableComponent } from '@/lib/api/n6-schema';
 import { startBrowserDownload } from '@/lib/n6/browser-download';
 import { useModalDialog } from '@/app/_components/use-modal-dialog';
 import { ZoomControls } from './n5/n5-toolbar';
@@ -649,10 +649,9 @@ function ComingSoonLabel() {
 }
 
 /**
- * 행별 개별 다운로드 — POST /jobs/{jobId}/export {components:[type]} 로 그 구성요소를
- * 만든 뒤 응답 artifactId 로 GET /jobs/{jobId}/exports/{artifactId}/download 를 부른다
- * (계약상 타입별 다운로드는 이미 만든 구성요소만 돌려줘서, 내보내기 전에는 404였다).
- * 아래 "선택 항목 내보내기"(묶음)와 별개 흐름이라, 행마다 독립된 mutation을 갖는다.
+ * 행별 개별 다운로드 — POST /jobs/{jobId}/export {components:[type]} 로 그 구성요소를 만든 뒤 응답 artifactId 로
+ * 다운로드 링크를 받는다(첫 다운로드가 켜졌으면 POST — 완료 기록 · 꺼졌으면 기존 GET, useN6DownloadMutation).
+ * 아래 "선택 항목 내보내기"(묶음)와 별개 흐름이라, 행마다 독립된 mutation을 갖는다(체크박스 선택과 무관).
  * HTML/PSD는 이 컨트롤 자체를 렌더하지 않는다(항상 disabled, 호출 자체가 없다).
  */
 function ArtifactRow({
@@ -674,14 +673,15 @@ function ArtifactRow({
   const label = ARTIFACT_LABEL[type] ?? type;
   const desc = ARTIFACT_DESC[type] ?? '';
 
-  const downloadMutation = useExportComponentDownloadMutation(jobId);
+  const downloadMutation = useN6DownloadMutation(jobId);
+  const rowError = downloadMutation.error instanceof N6DownloadError ? n6DownloadErrorText(downloadMutation.error.failure, isN6FirstDownloadEnabled()) : null;
   // 빠른 연속 클릭은 isPending 이 화면에 반영되기 전에 두 번 들어올 수 있어, 생성 요청(POST /export)이
   // 한 번만 나가도록 진행 중 표시를 ref 로도 막는다.
   const inFlightRef = useRef(false);
   const startDownload = () => {
     if (inFlightRef.current || downloadMutation.isPending) return;
     inFlightRef.current = true;
-    downloadMutation.mutate(type as ApiExportArtifactType, {
+    downloadMutation.mutate([type], {
       onSettled: () => {
         inFlightRef.current = false;
       },
@@ -735,9 +735,9 @@ function ArtifactRow({
         </div>
       </div>
 
-      {downloadMutation.isError && (
+      {rowError && (
         <p className="text-[11px] text-red-500" data-testid={`n6-download-row-error-${type}`}>
-          다운로드 링크를 가져오지 못했습니다.
+          {rowError}
         </p>
       )}
 
@@ -837,8 +837,8 @@ function PendingExportPanel({ selected, onToggle }: { selected: Set<string>; onT
             data-testid="n6-pending-export"
             className="flex h-[45px] w-full cursor-not-allowed items-center justify-center rounded-[6px] bg-[#f5f5f5] px-8 text-[14px] font-medium tracking-[-0.42px] text-[#999]"
           >
-            {/* 임시 문구 — 완료 패널의 묶음 버튼과 같은 이유(아래 ExportPanel 참고). #160 연동 뒤 「저장하고 선택 항목 내보내기」로 되돌린다 */}
-            선택 항목 내보내기
+            {/* 렌더 중에는 누를 수 없다(다운로드 · 저장 차단 유지). 문구는 완료 패널의 묶음 버튼과 같은 규칙(아래 ExportPanel 참고) */}
+            {n6ExportButtonLabel(isN6FirstDownloadEnabled())}
           </button>
           <button
             type="button"
@@ -881,13 +881,18 @@ function ExportPanel({
       .map((c) => c.type as string),
   );
 
-  const exportMutation = useExportMutation(jobId);
-  const downloadMutation = useExportDownloadMutation(jobId);
+  const downloadMutation = useN6DownloadMutation(jobId);
   const saveMutation = useSaveJobMutation(jobId);
+  const firstDownload = isN6FirstDownloadEnabled();
+  const downloadError = downloadMutation.error instanceof N6DownloadError ? downloadMutation.error : null;
+  const exportErrorShown = downloadError?.stage === 'export' && downloadError.failure !== 'session-changed';
+  const downloadErrorText = downloadError?.stage === 'download' ? n6DownloadErrorText(downloadError.failure, firstDownload) : null;
+  // 빠른 연속 클릭 — isPending 이 화면에 반영되기 전에 두 번 들어와도 요청은 한 번이다
+  const exportInFlightRef = useRef(false);
 
   const hasSelection = selected.size > 0;
 
-  const isExporting = exportMutation.isPending || downloadMutation.isPending;
+  const isExporting = downloadMutation.isPending;
 
   const router = useRouter();
   const handleSave = () => {
@@ -895,22 +900,18 @@ function ExportPanel({
     saveMutation.mutate(undefined, { onSuccess: () => router.push('/') });
   };
 
-  // [선택 항목 내보내기] — 선택한 components 로 POST /export → artifactId → GET /exports/{artifactId}/download
-  // → presigned URL 로 브라우저 기본 다운로드. 로컬 폴더를 고르게 하지 않는다(File System Access API 를 쓰지 않는다).
-  // 한 번으로 끝난다 — Figma 에 없는 두 번째 [다운로드] 버튼을 띄우지 않는다. 생성 실패와 다운로드 주소 조회 실패는 각 mutation 의 오류로 나눠 보인다.
+  // [선택 항목 내보내기] — 선택한 components 로 POST /export → artifactId → 다운로드 링크(첫 다운로드면 POST — 완료 기록 · 아니면 GET)
+  // → presigned URL 로 브라우저 기본 다운로드(서버가 준 fileName 그대로). 로컬 폴더를 고르게 하지 않는다(File System Access API 를 쓰지 않는다).
+  // 한 번으로 끝난다 — Figma 에 없는 두 번째 [다운로드] 버튼을 띄우지 않는다. 생성 실패와 다운로드 링크 실패는 단계별로 나눠 보인다.
   const handleExport = () => {
-    if (!hasSelection || isExporting) return;
-    downloadMutation.reset();
-    exportMutation.mutate(
-      { components: [...selected] },
-      {
-        onSuccess: (created) => {
-          downloadMutation.mutate(created.artifactId!, {
-            onSuccess: (download) => startBrowserDownload(download.url, download.fileName),
-          });
-        },
+    if (!hasSelection || isExporting || exportInFlightRef.current) return;
+    exportInFlightRef.current = true;
+    downloadMutation.mutate([...selected], {
+      onSuccess: (download) => startBrowserDownload(download.url!, download.fileName),
+      onSettled: () => {
+        exportInFlightRef.current = false;
       },
-    );
+    });
   };
 
   return (
@@ -969,9 +970,8 @@ function ExportPanel({
         </div>
       </div>
         <div className="flex w-full shrink-0 flex-col gap-2">
-          {/* 임시 문구 「선택 항목 내보내기」 — Figma 문구는 「저장하고 선택 항목 내보내기」다. 지금 이 버튼은 내보내기(POST /export → 다운로드)만 하고
-              저장하지 않는다. 첫 다운로드를 서버가 완료로 기록하는 다운로드 POST(BE #160)가 배포되면 그 POST 로 바꾸고 문구를 Figma 대로 되돌린다.
-              완료를 흉내 내려고 저장 API 를 먼저 부르지 않는다 */}
+          {/* 문구 — 첫 다운로드가 완료를 기록할 때(BE #160 · lib/n6/release-scope.ts)만 Figma 「저장하고 선택 항목 내보내기」. 꺼져 있으면 저장하지 않으므로
+              임시 문구 「선택 항목 내보내기」. 완료를 흉내 내려고 저장 API 를 먼저 부르지 않는다 */}
           <button
             type="button"
             data-testid="n6-export-button"
@@ -979,20 +979,17 @@ function ExportPanel({
             disabled={!hasSelection || isExporting}
             className="flex h-[45px] w-full items-center justify-center rounded-[6px] bg-[#171717] px-8 text-[14px] font-medium tracking-[-0.42px] text-white disabled:cursor-not-allowed disabled:bg-[#f5f5f5] disabled:text-[#999]"
           >
-            {exportMutation.isPending ? '내보내는 중...' : '선택 항목 내보내기'}
+            {downloadMutation.isPending ? '내보내는 중...' : n6ExportButtonLabel(firstDownload)}
           </button>
 
-          {exportMutation.isError && (
+          {exportErrorShown && (
             <p className="text-[12px] text-red-500" data-testid="n6-export-error">
               내보내기에 실패했습니다. 다시 시도해주세요.
             </p>
           )}
-          {downloadMutation.isPending && (
-            <p className="text-[12px] text-[#999]">다운로드 준비 중...</p>
-          )}
-          {downloadMutation.isError && (
+          {downloadErrorText && (
             <p className="text-[12px] text-red-500" data-testid="n6-download-error">
-              다운로드 링크를 가져오지 못했습니다.
+              {downloadErrorText}
             </p>
           )}
 
