@@ -18,8 +18,9 @@ import { useBrandLogosQuery } from '@/lib/queries/pixlate';
 // 로고는 GET /brands/{brandId}/logos 의 첫 로고(서버 순서)를 비율 그대로(contain) 보인다. Figma 표본 로고 칸 최대치(269×84)를 상자로 쓴다.
 // presigned URL 은 만료되므로 이미지가 깨지면 워드마크로 바꿔 보인다(빈 칸·깨진 아이콘 금지).
 //
-// 카드 본문은 이동하지 않는다 — 「브랜드 카드 → 그 브랜드의 M1」(F-ACC-02)은 브랜드별 보관함 조회 계약이 없어 대기 중이다(GET /library 에 브랜드 조건 없음).
-// N1 로도 보내지 않는다(작업 생성은 M1 새 작업에서만).
+// H0 카드는 카드 전체가 그 브랜드의 M1(/archive?brandId=)로 가는 링크다(F-ACC-02 브랜드 선택 — 2026-11-30 사용자 확정, href 를 넘길 때만).
+//   M1 은 브랜드별 보관함 조회 계약(GET /library 브랜드 조건) 전이라 그 브랜드 맥락·새 작업만 이어받고 목록은 「조회 준비 중」이다.
+// M0 카드 본문은 이동하지 않는다(선택 checkbox · [정보 수정]과 클릭이 섞이지 않게). N1 로도 보내지 않는다(작업 생성은 M1 새 작업에서만).
 // 선택(시각 상태)은 checkbox 로만 바뀌고 진입 동작과 섞지 않는다. [정보 수정]은 그 브랜드의 M2(/brand?brandId=)다.
 // ─────────────────────────────────────────────────────────────────
 
@@ -27,19 +28,23 @@ export function BrandCard({
   brand,
   selection,
   showEdit = true,
+  href,
 }: {
   brand: M0Brand;
   /** M0 — 선택 checkbox. H 홈 카드는 넘기지 않는다(Figma H 카드에는 선택이 없다) */
   selection?: { selected: boolean; onToggle: () => void };
   /** H 홈 카드는 [정보 수정]을 숨긴다(Figma hidden) */
   showEdit?: boolean;
+  /** 카드 전체 이동 목적지(H0 → 그 브랜드 M1). 선택·정보 수정이 있는 카드에는 쓰지 않는다(링크 안 컨트롤 중첩 금지) */
+  href?: string;
 }) {
   const name = getBrandDisplayName(brand);
   const logosQuery = useBrandLogosQuery(brand.id);
   const logoUrl = pickBrandLogoUrl(logosQuery.data);
   const selected = selection?.selected ?? false;
+  const linked = href != null && !selection && !showEdit;
 
-  return (
+  const card = (
     <article
       data-testid={`brand-card-${brand.id}`}
       data-selected={selected}
@@ -76,6 +81,17 @@ export function BrandCard({
         )}
       </div>
     </article>
+  );
+  if (!linked) return card;
+  return (
+    <Link
+      href={href}
+      aria-label={`${name} 보관함으로 이동`}
+      data-testid={`brand-card-link-${brand.id}`}
+      className="block rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
+    >
+      {card}
+    </Link>
   );
 }
 

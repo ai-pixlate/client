@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { toLibraryCardViewModels } from '@/lib/library/adapter';
@@ -20,6 +21,9 @@ import {
   toNameMap,
 } from '@/lib/library/view';
 import { resolveNewJobEntry } from '@/lib/brand/m2-adapter';
+import { getBrandDisplayName, toM0Brands } from '@/lib/brand/m0-view';
+import { BRAND_SELECT_PATH, parseArchiveBrandId } from '@/lib/routes';
+import { useSearchParams } from 'next/navigation';
 import { useBrandsQuery, useLibraryQuery, useMasterCountriesQuery } from '@/lib/queries/pixlate';
 
 import { AppHeader } from '../app-header/app-header';
@@ -32,8 +36,8 @@ import { LibraryPagination } from './library-pagination';
 // ─────────────────────────────────────────────────────────────────
 // M1 보관함 (Figma 719:7428, 기준 frame 1920×1080 — 2026-11 최신본)
 //
-//   공통 헤더(1806:32280)    0/0/1920/72 — AppHeader work 변형. 화면명은 「보관함」 고정이다(Figma 자리의 브랜드명은 예시 —
-//                           GET /library 가 모든 브랜드 결과를 함께 주므로 브랜드명을 쓰면 실제 데이터와 어긋난다).
+//   공통 헤더(1806:32280)    0/0/1920/72 — AppHeader work 변형. 화면명 자리는 현재 브랜드 이름(/archive?brandId=)이고,
+//                           브랜드 맥락이 없으면(/archive) 「보관함」이다. 브랜드 보관함은 GET /library 에 브랜드 조건이 없어 목록 대신 「조회 준비 중」.
 //   필터1 (1069:11738)       x120 y96, 높이 39, 좌(검색 404·국가 124·정렬 124, gap 16) ↔ 우(gap 12)
 //   카드 grid (1843:30258)   x120 y147, 4열, column gap 27, row gap 40(행 y 0·304·608), 카드 400×264
 //   이전 Figma 의 큰 제목·설명(753:6374)과 좌측 back 버튼은 최신본에 없어 그리지 않는다. 화면 제목(h1)은 보조기기·모달 포커스 복귀용으로만 남긴다.
@@ -65,10 +69,29 @@ import { LibraryPagination } from './library-pagination';
 const SORT_NEWEST = 'newest';
 
 export default function LibraryView() {
-  const libraryQuery = useLibraryQuery();
   // 「이미지 추가 생성」의 brandId — GET /brands 로만 정한다(0개 등록 · 1개 N1 · 2개 이상 고르지 않음)
   const brandsQuery = useBrandsQuery(true);
-  const newJobEntry = brandsQuery.isError ? 'error' : brandsQuery.data ? resolveNewJobEntry(brandsQuery.data) : 'loading';
+  // 브랜드 맥락(F-ACC-02) — 주소 ?brandId= 에만 둔다(새로고침 유지 · 탭마다 독립).
+  const searchParams = useSearchParams();
+  const contextBrandId = parseArchiveBrandId(searchParams.get('brandId'));
+  const contextBrand = useMemo(
+    () => (contextBrandId != null && brandsQuery.data ? (toM0Brands(brandsQuery.data).find((b) => b.id === contextBrandId) ?? null) : null),
+    [contextBrandId, brandsQuery.data],
+  );
+  // 보관함 범위 — 'all'(브랜드 맥락 없음 · 전체 보관함) / 'brand'(그 브랜드의 보관함) / 'brand-missing'(내 브랜드 목록에 없는 id)
+  // GET /library(OpenAPI v3.5.10)는 파라미터가 없고 LibraryCard 에 brandId 도 없다 — 브랜드별로 거를 수 없다.
+  // 그래서 브랜드 보관함에서는 전체 브랜드의 카드를 그 브랜드 결과물처럼 보이지 않도록 목록을 부르지도 그리지도 않고 「조회 준비 중」을 보인다.
+  // brandName 문자열로 거르지 않는다(이름은 바뀌거나 겹칠 수 있고 null 일 수 있다). 브랜드별 조회 계약이 오면 이 분기를 바꾼다.
+  const scope: 'all' | 'brand' | 'brand-missing' | 'checking' =
+    contextBrandId == null ? 'all' : brandsQuery.isSuccess ? (contextBrand ? 'brand' : 'brand-missing') : 'checking';
+  const libraryQuery = useLibraryQuery(scope === 'all');
+  const newJobEntry = brandsQuery.isError
+    ? 'error'
+    : brandsQuery.data
+      ? scope === 'brand' && contextBrand
+        ? ({ kind: 'n1', href: `/jobs/new?brandId=${contextBrand.id}` } as const)
+        : resolveNewJobEntry(brandsQuery.data)
+      : 'loading';
   const countriesQuery = useMasterCountriesQuery();
 
   const [query, setQuery] = useState('');
@@ -117,7 +140,18 @@ export default function LibraryView() {
   return (
     <div className="relative flex min-h-screen flex-col bg-white">
       {/* 로그아웃(정식·로컬 인증 시험용 임시)은 공통 헤더의 같은 자리에 있다 — 두 버튼은 노출 조건이 겹치지 않는다 */}
-      <AppHeader variant="work" title="보관함" scope="M1" />
+      {/* Figma 1806:32280 화면명 자리 = 현재 브랜드(F-ACC-02 「현재 브랜드 컨텍스트(상단 표시)」). 맥락이 없으면 「보관함」 */}
+      {/* [브랜드 정보](03_화면정의서 M1) → 그 브랜드의 M2. 브랜드 맥락이 있을 때만 둔다(목록 차단과 무관하게 브랜드 정보는 열 수 있다) */}
+      <AppHeader
+        variant="work"
+        title={contextBrand ? getBrandDisplayName(contextBrand) : '보관함'}
+        scope="M1"
+        titleAction={
+          contextBrand
+            ? { href: `/brand?brandId=${contextBrand.id}`, label: '브랜드 정보', testId: 'library-brand-info', ariaLabel: `${getBrandDisplayName(contextBrand)} 브랜드 정보` }
+            : undefined
+        }
+      />
 
       <main className="flex flex-1 flex-col pb-[60px]">
         <div className="ml-[120px] w-[calc(100%-239px)] max-w-[1681px] pt-6">
@@ -258,7 +292,33 @@ export default function LibraryView() {
             </div>
           </div>
 
-          {libraryQuery.isError ? (
+          {scope !== 'all' ? (
+            // 브랜드 보관함 — 추가 생성 카드(그 브랜드 N1)는 그대로 첫 칸에 두고, 결과물 자리는 조회 불가 안내로 둔다(Figma 미정 fallback ·
+            // 검색 결과 0건과 같은 문구 스타일). 전체 목록을 대신 보여 주지 않는다.
+            <div data-testid="library-grid" data-scope={scope} className="mt-3 grid grid-cols-4 gap-x-[27px] gap-y-10">
+              {/* 없는 브랜드면 새 작업을 어느 브랜드로 시작할지 모른다 — 추가 생성 카드를 두지 않는다 */}
+              {scope !== 'brand-missing' && <LibraryAddCard entry={scope === 'checking' ? 'loading' : newJobEntry} />}
+              <div
+                role="status"
+                data-testid="library-brand-scope-unavailable"
+                className={`${scope === 'brand-missing' ? 'col-span-4' : 'col-span-3'} flex h-[264px] flex-col items-center justify-center gap-2 text-center leading-[normal]`}
+              >
+                {scope === 'brand-missing' ? (
+                  <>
+                    <p className="text-[16px] font-medium tracking-[-0.48px] text-[#171717]">브랜드를 찾을 수 없습니다.</p>
+                    <Link href={BRAND_SELECT_PATH} className="text-[12px] tracking-[-0.12px] text-[#707070] underline underline-offset-2">
+                      브랜드 관리에서 브랜드를 선택해 주세요.
+                    </Link>
+                  </>
+                ) : scope === 'brand' ? (
+                  <>
+                    <p className="text-[16px] font-medium tracking-[-0.48px] text-[#171717]">이 브랜드의 결과물 목록은 준비 중입니다.</p>
+                    <p className="text-[12px] tracking-[-0.12px] text-[#707070]">브랜드별 보관함 조회가 연결되면 이곳에 표시됩니다.</p>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          ) : libraryQuery.isError ? (
             // Figma 미정 fallback — 오류 상태 디자인이 없고 공용 error 컴포넌트도 없다. 실패를 빈
             // 보관함처럼 보이지 않게, 다른 화면(N3·N5·N6)과 같은 text-red-500 한 줄 문구만 둔다.
             <p role="alert" className="mt-3 text-[12px] text-red-500">

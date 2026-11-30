@@ -1021,10 +1021,11 @@ export function useSaveJobMutation(jobId: string) {
 // 맡고 이 hook은 원본 LibraryCard[]만 캐시한다(N5의 blocks/preview query와 같은 방식).
 // ─────────────────────────────────────────────
 
-export function useLibraryQuery() {
+export function useLibraryQuery(enabled = true) {
   return useQuery({
     queryKey: pixlateKeys.library(),
     queryFn: getLibrary,
+    enabled,
   });
 }
 

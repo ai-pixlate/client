@@ -15,7 +15,7 @@ import { getAuthMode } from '@/lib/auth/capability';
 import { probeSessionForPublicEntry } from '@/lib/auth/runtime';
 import { useBrandsQuery, useLibraryQuery, useMasterCountriesQuery, useMasterLanguagesQuery } from '@/lib/queries/pixlate';
 import { AUTH_LOGIN_PATH } from '@/lib/auth/constants';
-import { HOME_PATH } from '@/lib/routes';
+import { HOME_PATH, archivePath } from '@/lib/routes';
 
 import { HomeHeroMedia } from './home-hero-media';
 
@@ -33,7 +33,8 @@ import { HomeHeroMedia } from './home-hero-media';
 //   브랜드 목록: GET /brands(최신순 — updatedAt). 「최근 작업 순」 정렬 근거(브랜드별 최근 작업)는 계약에 없다.
 //   최근 작업: GET /library 의 저장 완료 카드(lib/home/view.ts). 상태는 모두 「완료」, 최근 변경 = savedAt.
 //     BE 회신(2026-11-30): H0 최근 작업(진행 중 포함)은 /library 가 아니라 신규 작업 목록 API 가 필요하다 — 계약 전이라 지금은 /library 를 그대로 쓴다.
-//   이동: 브랜드 카드 → 그 브랜드의 M1 은 계약 대기라 연결하지 않는다(GET /library 에 브랜드 조건 없음). 최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
+//   이동: 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=, 2026-11-30 확정). M1 목록은 브랜드별 조회 계약 전이라 「조회 준비 중」이다.
+//     최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
 //     [모든 브랜드 보기] → M0 · [새 브랜드 등록] → M2 신규 등록(셀러 1:N — F-ACC-02).
 //     최근 작업 목록은 표시 전용이다(F-ACC-09) — Figma 에 없는 [전체 보관함 보기]는 두지 않는다.
 //   푸터 링크(이용약관 등)는 목적지 페이지가 없어 글자로만 둔다.
@@ -264,7 +265,7 @@ function HomeBrandList({ brands }: { brands: M0Brand[] }) {
         >
           {sorted.map((brand) => (
             <div key={brand.id} className="w-[400px] shrink-0">
-              <BrandCard brand={brand} showEdit={false} />
+              <BrandCard brand={brand} showEdit={false} href={archivePath(brand.id)} />
             </div>
           ))}
           <NewBrandCard />
