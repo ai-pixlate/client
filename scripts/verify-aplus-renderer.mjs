@@ -6,7 +6,9 @@
  */
 
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { aplusCharCounts, aplusCharDiagnostics, aplusImageDiagnostics, aplusVisualDiagnostics } from '../lib/aplus/diagnostics.ts';
 import { APLUS_CANVAS, NO_APLUS_IMAGES, aplusTextElements, buildAplusModule, fitAplusRect, resolveAplusImageFit } from '../lib/aplus/layout.ts';
@@ -634,6 +636,73 @@ console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) �
     check('유형명은 렌더 모듈 값에 들어가지 않는다(결과물·내부 렌더 이미지와 분리)', !JSON.stringify(g2.module).includes(spec.slots['2'].name_ko));
   }
   check('AI fixture adapter 는 그대로(origin_block_keys 를 서버 ID 로 쓰지 않음)', plans['GS-02'].slots[0].module.headline.originBlockKeys[0].startsWith('GS-02_') && !v1.modules.some((m) => m.fields.some((f) => f.sources.some((x) => String(x.blockKey).startsWith('GS-')))));
+}
+
+console.log('\n[27] A+ B안 디자인 후보(candidates/ · 활성 판 아님) — 바꾼 값만 · 나머지는 .2 와 같음');
+{
+  const CAND_PATH = '../lib/aplus/design/candidates/aplus-design-candidate-b.json';
+  const cand = JSON.parse(read(CAND_PATH).toString('utf8'));
+  const cur = JSON.parse(findAplusDesignFile('aplus-design@2026-11-30.2').text);
+  check('후보는 활성 판이 아니다 — 렌더러 판은 .2 그대로 · 생성물(내부 경로)에 후보 없음', APLUS_DESIGN_VERSION === 'aplus-design@2026-11-30.2' && cand.status === 'candidate' && !APLUS_DESIGN_FILES.some((f) => f.designVersion === cand.designVersion || f.path.includes('candidates/')));
+  check('.2 파일 바이트 그대로(sha256 969b5d78…)', APLUS_DESIGN_SOURCE.sha256 === '969b5d78f030b243f726d9cc5ef838458e064beab0608e40a569394542b12db7');
+  check('굵기 — 제목·항목 제목·라벨·번호·전후 라벨 700 · 본문·항목 설명 500 · 400·600·100·300·900 없음', JSON.stringify(cand.weight) === JSON.stringify({ headline: 700, item: 700, body: 500, pill: 700, number: 700, label: 700 }), JSON.stringify(cand.weight));
+  // 자간 — 모든 글 스타일 자리: 메인 제목 −0.02 · 그 밖 −0.01 · 라벨(+0.16)·전후 비교 라벨(pill +0.08)은 기존 값
+  const spacing = [];
+  const walk = (v, path) => {
+    if (v && typeof v === 'object') {
+      if ('fontSize' in v) return spacing.push([path, v.letterSpacingEm]);
+      for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k);
+    }
+  };
+  walk(cand.templates, '');
+  const strRef = Object.entries(cand.textStyles).filter(([k]) => k !== 'label');
+  const badSpacing = [
+    ...spacing.filter(([p, ls]) => (p === '4B.beforeAfter.label' ? ls !== undefined : ls !== (p.endsWith('.headline') ? -0.02 : -0.01))),
+    ...strRef.filter(([, v]) => v.letterSpacingEm !== -0.02),
+  ];
+  check(`자간 — 글 스타일 ${spacing.length + strRef.length}곳: 제목 −0.02em · 부제·본문·항목 −0.01em`, badSpacing.length === 0, JSON.stringify(badSpacing));
+  check('라벨 +0.16em · 전후 비교 라벨(pill) +0.08em 기존 값 유지', cand.textStyles.label.letterSpacingEm === 0.16 && cand.elements.pill.letterSpacingEm === 0.08 && cand.templates['4B'].beforeAfter.label.letterSpacingEm === undefined);
+  check('6A·6B 번호 원 모두 24(단계 30→24 · 6A timeline 36→24) · 6A 단계 원 중심 = 사진 모서리 +15(기존 30 원 중심)', cand.templates['6A'].steps.numberSize === 24 && cand.templates['6B'].steps.numberSize === 24 && cand.templates['6A'].timeline.numberSize === 24 && cand.templates['6A'].steps.numberCenterOffset === 15 && cur.templates['6A'].steps.numberSize === 30 && cur.templates['6A'].steps.numberCenterOffset === undefined);
+  // 실측 표(.2 = 표 대조 일치)와 같은 값 — 글자 크기·행간·정렬·최대 줄 수·누끼 배치 수치·테마
+  const strip = (d) => JSON.parse(JSON.stringify(d.templates, (k, v) => (['letterSpacingEm', 'numberSize', 'numberCenterOffset', 'overlayPanel'].includes(k) ? undefined : v)));
+  check('글자 크기·행간·정렬·최대 줄 수·간격 등 템플릿 나머지 값은 .2 와 같음', JSON.stringify(strip(cand)) === JSON.stringify(strip(cur)));
+  check('행간 표 · 캔버스 · 장식 요소(번호 숫자 14 · 체크 · 화살표)는 .2 와 같음', JSON.stringify([cand.lineHeight, cand.canvas, cand.shape, cand.elements]) === JSON.stringify([cur.lineHeight, cur.canvas, cur.shape, cur.elements]));
+  // 무채색 기본 테마(개발용 후보값) — 상품별 색이 없을 때. 초록 accent·서비스 주황 없음
+  const th = cand.theme;
+  check('무채색 후보 테마 — 배경 FFF · 보조 F5F5F5 · 텍스트 222 · 강조 666666 · 구분선 8C8C8C', th.bg === '#FFFFFF' && th.photoBg === '#F5F5F5' && th.cardBg === '#F5F5F5' && th.text === '#222222' && th.accent === '#666666' && th.accentText === '#666666' && th.timelineLine === '#8C8C8C' && th.onAccent === '#FFFFFF');
+  const hexes = JSON.stringify(th).match(/#[0-9A-Fa-f]{6}/g) ?? [];
+  check('테마에 유채색 없음(초록 #5B8C6A · 서비스 주황 없음)', hexes.every((h) => h.slice(1, 3) === h.slice(3, 5) && h.slice(3, 5) === h.slice(5, 7)), hexes.join());
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  // 흰 배경과 보조 배경(#F5F5F5 — 카드·사진 바탕) 양쪽에서 본다
+  const textPairs = [[th.text, th.bg], [th.text, th.cardBg], [th.accentText, th.bg], [th.accentText, th.cardBg], [th.onAccent, th.accent]];
+  check('대비 — 텍스트·라벨(강조)이 흰색·F5F5F5 위에서, 번호 숫자가 원 위에서 모두 4.5:1 이상', textPairs.every(([a, b]) => cr(a, b) >= 4.5), textPairs.map(([a, b]) => cr(a, b).toFixed(2)).join(' / '));
+  check('timeline 연결선(비텍스트) — 흰색·F5F5F5 위에서 3:1 이상(WCAG 1.4.11)', cr(th.timelineLine, th.bg) >= 3 && cr(th.timelineLine, th.cardBg) >= 3, [cr(th.timelineLine, th.bg), cr(th.timelineLine, th.cardBg)].map((v) => v.toFixed(2)).join(' / '));
+  const cd = cand.imagePlacement.cutoutDone;
+  check('누끼 성공 contain · 투명 여백 유지 · 추가 패딩 0 · 가운데 — 크롭·누끼 실패는 appliedFit 그대로', cd.appliedFit === 'contain' && cd.keepTransparentMargin === true && cd.insetRatio === 0 && cd.objectPosition === '50% 50%' && cand.imagePlacement.crop.appliedFit === 'aiFit' && cand.imagePlacement.cutoutFailed.appliedFit === 'aiFit' && cand.imagePlacement.mirror === 'layoutOnly');
+  // 1B 글 얹기 상자 — 후보 판에만 값(.1·.2 는 없음 → 활성 판 출력 그대로)
+  check('1B 글 얹기 상자 값은 후보에만(규격 구역 · 모서리 6 · 배경 84%) · .2 에는 없음', JSON.stringify(cand.templates['1B'].overlayPanel) === JSON.stringify({ region: '글 얹기 상자', radius: 6, bgOpacityPercent: 84 }) && cur.templates['1B'].overlayPanel === undefined);
+  const b1 = buildAplusModule(spec, { template: '1B', layout: 'default', mode: null, mirror: false, label: null, headline: { text: 'H', originBlockKeys: [] }, subheadline: null, body: { text: 'B', originBlockKeys: [] }, image: { sectionKey: 's', bbox: { x: 0, y: 0, w: 400, h: 400 }, fit: 'cover', cutoutRequested: false }, mark: null, items: [] });
+  check('활성 판(.2) 1B 는 상자를 그리지 않는다(기존 출력 유지)', b1.status === 'ok' && !b1.model.elements.some((e) => e.kind === 'panel'), b1.status === 'ok' ? '' : `${b1.status}: ${b1.reason}`);
+  // 후보 렌더 검증은 렌더러를 후보로 다시 불러와야 해서 별도 프로세스로 돈다(이 프로세스의 활성 판에는 영향 없음)
+  let candidateRun = '';
+  let candidateOk = false;
+  try {
+    candidateRun = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', fileURLToPath(new URL('./verify-aplus-design-candidate.mjs', import.meta.url))], { encoding: 'utf8' });
+    candidateOk = /FAIL 0/.test(candidateRun);
+  } catch (e) {
+    candidateRun = String(e.stdout ?? e);
+  }
+  check(`후보 렌더 검증(verify-aplus-design-candidate.mjs) ${/결과: PASS \d+ \/ FAIL \d+/.exec(candidateRun)?.[0] ?? ''}`, candidateOk, candidateRun.split('\n').filter((l) => l.includes('FAIL ')).join(' | '));
+  check('글꼴 500·700 만 · sha256 미확보는 null(추측 없음) · 서버 고정본 아님', JSON.stringify(cand.fonts.weightsUsed) === '[500,700]' && cand.fonts.files.length === 2 && cand.fonts.files.every((f) => f.sha256 === null && f.pinnedOnServer === false));
+  check('후보의 모든 글 스타일 자리가 해석된다(굵기·줄 높이 이름)', (() => {
+    try {
+      const all = [];
+      const w2 = (v) => { if (v && typeof v === 'object') { if ('fontSize' in v) all.push(v); else Object.values(v).forEach(w2); } else if (typeof v === 'string' && cand.textStyles[v]) all.push(v); };
+      w2(cand.templates);
+      return all.every((r) => resolveAplusDesignText(cand, r).fontSize > 0);
+    } catch { return false; }
+  })());
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

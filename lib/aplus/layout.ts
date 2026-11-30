@@ -100,6 +100,8 @@ export type AplusElement =
   | { kind: 'flow'; id: string; box: AplusBox; vcenter: boolean; slots: AplusFlowSlot[] }
   | { kind: 'swatch'; id: string; field: string; box: AplusBox; color: string | null; image: AplusImageValue | null; objectFit: AplusFit; chip: boolean }
   | { kind: 'card'; id: string; box: AplusBox }
+  /** 1B 글 얹기 상자 — 사진 위 · 글 아래의 고정 디자인 요소(글 칸 아님 · 검사·편집 대상 아님). 디자인 판에 값이 있을 때만 있다 */
+  | { kind: 'panel'; id: string; box: AplusBox; radius: number; background: string }
   | { kind: 'check'; id: string; box: AplusBox }
   | { kind: 'number'; id: string; box: AplusBox; n: number }
   | { kind: 'arrow'; id: string; box: AplusBox }
@@ -314,11 +316,22 @@ const buildS1: Builder = (f, m) => {
 // ---------------------------------------------------------------- 1B
 /** 사진 970×300 전체 + 글(제목 36·1줄, 본문 16·2줄). mirror 는 글 상자 위치만 반대편으로 */
 const build1B: Builder = (f, m) => {
-  const T = tpl<{ headline: TextRef; body: TextRef }>('1B');
+  // overlayPanel — 「글 얹기 상자」(규격 regions 56,70,420,140) 스타일. 디자인 판에 있을 때만 그린다(.1·.2 는 없음 → 기존 출력 그대로).
+  // AI 확정(2026-11-30): AI 는 사용 여부를 판단·전달하지 않는다 — 데이터 조건 없이 1B 에 항상 그린다
+  const T = tpl<{ headline: TextRef; body: TextRef; overlayPanel?: { region: string; radius: number; bgOpacityPercent: number } }>('1B');
   f.image('image', m.image, f.take('Add Image - 970×300'));
+  const panel = T.overlayPanel;
+  if (panel) {
+    // 사진 다음 · 글 앞에 넣어 그리는 순서로 사진 위 · 글 아래가 된다. 위치 반전은 다른 글 칸과 같은 기존 규칙(take)을 그대로 쓴다
+    f.add({ kind: 'panel', id: 'panel', box: f.take(panel.region), radius: panel.radius, background: `color-mix(in srgb, ${D.theme.bg} ${panel.bgOpacityPercent}%, transparent)` });
+  }
   f.text('headline', m.headline?.text, f.take('Headline - Main'), ts(T.headline), { overlay: true });
   f.text('body', m.body?.text, f.take('Body Text - Main'), ts(T.body), { overlay: true });
-  f.notes.push('글은 사진 위에 얹는 설계(겹침 진단 제외). 「글 얹기 상자」 반투명 배경은 켜는 값이 AI 데이터에 없어 그리지 않음 — 사진 위 글 대비는 실제 사진으로 확인 필요');
+  f.notes.push(
+    panel
+      ? `글은 사진 위에 얹는 설계(겹침 진단 제외). 「글 얹기 상자」는 항상 그림(AI 필드 없음 · 디자인 판 값: 모서리 ${panel.radius} · 배경 ${panel.bgOpacityPercent}% — 시제품 기준 잠정)`
+      : '글은 사진 위에 얹는 설계(겹침 진단 제외). 「글 얹기 상자」 반투명 배경은 켜는 값이 AI 데이터에 없어 그리지 않음 — 사진 위 글 대비는 실제 사진으로 확인 필요',
+  );
 };
 
 // ---------------------------------------------------------------- 2A
@@ -522,7 +535,8 @@ const build7B = buildColumns({ imageArea: 'Add Image 1~4 (아이콘)', titleRegi
 const build6A: Builder = (f, m) => {
   const T = tpl<{
     headline: TextRef;
-    steps: { imageSize: number; numberSize: number; arrowSize: number; zigzagOffsetY: number; textInsetX: number; title: TextRef; body: TextRef };
+    // numberCenterOffset = 사진 왼쪽 위 모서리 → 번호 원 중심 거리. 없으면 numberSize / 2(원의 왼쪽 위가 사진 모서리 — 기존 배치)
+    steps: { imageSize: number; numberSize: number; numberCenterOffset?: number; arrowSize: number; zigzagOffsetY: number; textInsetX: number; title: TextRef; body: TextRef };
     timeline: { lineY: number; numberSize: number; titleY: number; bodyY: number };
   }>('6A');
   const st = T.steps;
@@ -547,7 +561,7 @@ const build6A: Builder = (f, m) => {
       f.text(`items[${i}].body`, it.body?.text, { x: x + inset, y: tl.bodyY, w: w - inset * 2, h: rb.h }, ts(st.body));
       if (it.image) f.omitted.push({ field: `items[${i}].image`, reason: '타임라인 배치는 단계 사진을 그리지 않음(참고 렌더러·참고 이미지 기준 잠정) — 규격 regions 에는 사진 칸이 있어 AI·데이터 담당 확인 필요' });
     });
-    f.notes.push('타임라인 선 y150 · 단계 이름 y180 · 설명 y204 · 번호 점 36px 는 규격에 없는 참고 렌더러 잠정값. 단계 사진 미표시는 운영 정책이 아님(확인 전 잠정)');
+    f.notes.push(`타임라인 선 y150 · 단계 이름 y180 · 설명 y204 · 번호 점 ${tl.numberSize}px 는 규격에 없는 참고 렌더러 잠정값. 단계 사진 미표시는 운영 정책이 아님(확인 전 잠정)`);
     return;
   }
   const zig = m.layout === 'zigzag';
@@ -555,17 +569,20 @@ const build6A: Builder = (f, m) => {
   const dys = cols.map((_, i) => (zig ? (i % 2 === 0 ? -zy : zy) : 0));
   const is = st.imageSize;
   const ar = st.arrowSize;
+  // 번호 원은 중심 기준 — 크기를 바꿔도 원 중심은 사진 모서리에서 numberCenterOffset 만큼 떨어진 자리 그대로
+  const ns = st.numberSize;
+  const nc = st.numberCenterOffset ?? ns / 2;
   m.items.forEach((it, i) => {
     const { x, w } = cols[i];
     const ix = x + (w - is) / 2;
     const dy = dys[i];
     f.image(`items[${i}].image`, it.image, { x: ix, y: ri.y + dy, w: is, h: is });
-    f.add({ kind: 'number', id: `number:${i}`, box: { x: ix, y: ri.y + dy, w: st.numberSize, h: st.numberSize }, n: i + 1 });
+    f.add({ kind: 'number', id: `number:${i}`, box: { x: ix + nc - ns / 2, y: ri.y + dy + nc - ns / 2, w: ns, h: ns }, n: i + 1 });
     if (i < n - 1) f.add({ kind: 'arrow', id: `arrow:${i}`, box: { x: x + w - ar / 2, y: ri.y + is / 2 - ar / 2 + (dy + dys[i + 1]) / 2, w: ar, h: ar } });
     f.text(`items[${i}].title`, it.title?.text, { x: x + inset, y: rt.y + dy, w: w - inset * 2, h: rt.h }, ts(st.title));
     f.text(`items[${i}].body`, it.body?.text, { x: x + inset, y: rb.y + dy, w: w - inset * 2, h: rb.h }, ts(st.body));
   });
-  f.notes.push('단계 칸 = 이미지 구역 ÷ 개수, 사진 120 가운데 · 번호 원 30 은 사진 왼쪽 위 · 칸 사이 화살표 22(규격 메모 + 참고 렌더러 잠정). 항목 사진이 없으면 사진 자리를 비움');
+  f.notes.push(`단계 칸 = 이미지 구역 ÷ 개수, 사진 ${is} 가운데 · 번호 원 ${ns}(중심 = 사진 왼쪽 위에서 ${nc}) · 칸 사이 화살표 ${ar}(규격 메모 + 참고 렌더러 잠정). 항목 사진이 없으면 사진 자리를 비움`);
   if (zig) f.notes.push('지그재그: 단계 칸을 위아래 번갈아 ±20px(참고 렌더러 잠정)');
 };
 
@@ -596,7 +613,8 @@ const build6B: Builder = (f, m) => {
     const top = area.y + i * rowH;
     const gh = th + (it.body ? gap + bodyLines * bl : 0);
     const gy = top + Math.max(0, (rowH - gh) / 2);
-    const num = f.m({ x: nums.x, y: gy + (th - ns) / 2, w: ns, h: ns });
+    // 가로는 규격 번호 원 구역(폭 30)의 가운데, 세로는 단계 제목 줄의 가운데 — 원 크기와 무관하게 중심이 같다
+    const num = f.m({ x: nums.x + (nums.w - ns) / 2, y: gy + (th - ns) / 2, w: ns, h: ns });
     nums2.push(num);
     f.add({ kind: 'number', id: `number:${i}`, box: num, n: i + 1 });
     f.text(`items[${i}].title`, it.title?.text, f.m({ x: area.x, y: gy, w: area.w, h: th }), stepTitle);

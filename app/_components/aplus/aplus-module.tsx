@@ -198,6 +198,9 @@ function Element({ e, resolve, placeholder }: { e: AplusElement; resolve: AplusI
         />
       );
     }
+    case 'panel':
+      // 1B 글 얹기 상자 — 모델에 실린 모서리·배경 그대로(디자인 판 값). 글이 아니라 장식이다
+      return <div data-aplus-el={e.id} style={{ ...boxStyle(e.box), borderRadius: e.radius, background: e.background }} />;
     case 'card':
       return <div data-aplus-el={e.id} style={{ ...boxStyle(e.box), borderRadius: SHAPE.cardRadius, background: THEME.cardBg }} />;
     case 'arrow':
