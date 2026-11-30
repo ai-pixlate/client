@@ -16,6 +16,7 @@ import { probeSessionForPublicEntry } from '@/lib/auth/runtime';
 import { useBrandsQuery, useLibraryQuery, useMasterCountriesQuery, useMasterLanguagesQuery } from '@/lib/queries/pixlate';
 import { AUTH_LOGIN_PATH } from '@/lib/auth/constants';
 import { HOME_PATH, archivePath } from '@/lib/routes';
+import { LEGAL_LINK_TARGET, LEGAL_PRIVACY_URL, LEGAL_TERMS_URL } from '@/lib/legal-links';
 
 import { HomeHeroMedia } from './home-hero-media';
 
@@ -37,7 +38,7 @@ import { HomeHeroMedia } from './home-hero-media';
 //     최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
 //     [모든 브랜드 보기] → M0 · [새 브랜드 등록] → M2 신규 등록(셀러 1:N — F-ACC-02).
 //     최근 작업 목록은 표시 전용이다(F-ACC-09) — Figma 에 없는 [전체 보관함 보기]는 두지 않는다.
-//   푸터 링크(이용약관 등)는 목적지 페이지가 없어 글자로만 둔다.
+//   푸터: 이용약관·개인정보처리방침은 문서 링크(새 탭, lib/legal-links.ts), AI·데이터 이용 안내·고객지원은 주소가 없어 글자로만 둔다.
 // ─────────────────────────────────────────────────────────────────
 
 /**
@@ -459,14 +460,28 @@ function RecentRow({
 }
 
 /* 푸터(1786:16056) — px 20 · pb 40, 14 Regular #171717: 링크 4개(불투명도 62%, gap 20) ↔ © 2026 pix/ate(52%) ---- *
- * 이용약관 등 목적지 페이지가 아직 없어 링크로 만들지 않는다(빈 링크 금지). 대비 확보를 위해 글자색은 그대로 두고 불투명도만 Figma 값이다. */
+ * 이용약관·개인정보처리방침은 문서(lib/legal-links.ts — G1 가입 고지와 같은 주소)로 새 탭에서 연다. 글자 크기·색·불투명도·간격은 그대로다.
+ * AI·데이터 이용 안내와 고객지원은 아직 주소가 없어 링크로 만들지 않는다(빈 링크 금지). 대비 확보를 위해 글자색은 그대로 두고 불투명도만 Figma 값이다. */
+const FOOTER_LINKS: { label: string; href: string | null; testId: string }[] = [
+  { label: '이용약관', href: LEGAL_TERMS_URL, testId: 'home-footer-terms' },
+  { label: '개인정보처리방침', href: LEGAL_PRIVACY_URL, testId: 'home-footer-privacy' },
+  { label: 'AI·데이터 이용 안내', href: null, testId: 'home-footer-ai-data' },
+  { label: '고객지원', href: null, testId: 'home-footer-support' },
+];
+
 function HomeFooter() {
   return (
     <footer data-testid="home-footer" className="mt-[100px] flex items-center justify-between gap-4 px-20 pb-10 text-[14px] leading-[17px] tracking-[-0.14px] whitespace-nowrap text-[#171717]">
       <ul className="flex items-center gap-5">
-        {['이용약관', '개인정보처리방침', 'AI·데이터 이용 안내', '고객지원'].map((label) => (
+        {FOOTER_LINKS.map(({ label, href, testId }) => (
           <li key={label} className="opacity-[0.62]">
-            {label}
+            {href ? (
+              <a href={href} {...LEGAL_LINK_TARGET} data-testid={testId} className="rounded-[2px] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]">
+                {label}
+              </a>
+            ) : (
+              label
+            )}
           </li>
         ))}
       </ul>

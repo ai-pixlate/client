@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
+import { LEGAL_PRIVACY_URL, LEGAL_TERMS_URL } from '@/lib/legal-links';
+
 // ─────────────────────────────────────────────────────────────────
 // H 홈 (/home) — 한 컴포넌트의 사용자 상태별 뷰. MSW mock 기준.
 //   landing   Home / landing page 1492:10051 — 이 탭이 로그아웃 상태를 알 때(헤더 [로그아웃] 뒤 앱 안 이동)
@@ -454,4 +456,32 @@ test('서비스 첫 주소 — 로그인 유지 중이면 / 에서 H0 로, 로�
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByTestId('home-workspace')).toBeVisible();
   await expect(page.getByTestId('app-header-home')).toHaveAttribute('href', '/home');
+});
+
+test('푸터 — 이용약관·개인정보처리방침은 G1 과 같은 문서 주소로 새 탭, AI·데이터 이용 안내·고객지원은 링크 없음', async ({ page }) => {
+  await page.goto('/home');
+  const footer = page.getByTestId('home-footer');
+  await expect(footer).toBeVisible();
+  await expect(footer.getByRole('link')).toHaveCount(2);
+  for (const [testId, name, url] of [
+    ['home-footer-terms', '이용약관', LEGAL_TERMS_URL],
+    ['home-footer-privacy', '개인정보처리방침', LEGAL_PRIVACY_URL],
+  ] as const) {
+    const link = page.getByTestId(testId);
+    await expect(link).toHaveText(name);
+    await expect(link).toHaveAttribute('href', url);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    // 기존 푸터 글자 그대로(14 · #171717 · 항목 불투명도 0.62)
+    await expect(link).toHaveCSS('font-size', '14px');
+    await expect(link).toHaveCSS('color', 'rgb(23, 23, 23)');
+    await expect(link.locator('xpath=..')).toHaveCSS('opacity', '0.62');
+  }
+  for (const label of ['AI·데이터 이용 안내', '고객지원']) {
+    await expect(footer.getByText(label, { exact: true })).toBeVisible();
+    await expect(footer.getByRole('link', { name: label })).toHaveCount(0);
+  }
+  // 푸터 위치·크기는 그대로(Figma 1786:16056)
+  const f = (await footer.boundingBox())!;
+  expect([f.y, f.height]).toEqual([1555, 57]);
 });
