@@ -766,7 +766,41 @@ function SelectionSummary({ selectedTypes }: { selectedTypes: string[] }) {
   );
 }
 
-const EXPORT_PANEL_CLASS = 'mt-6 flex min-h-0 w-[456px] shrink-0 flex-col justify-between gap-5 self-stretch';
+const EXPORT_PANEL_CLASS = 'flex min-h-0 w-[456px] shrink-0 flex-col justify-between gap-5 self-stretch';
+
+/**
+ * 패널 위쪽(배너·산출물 목록·요약) 스크롤 영역 — 화면이 낮아(1440×900 등) 내용이 남으면 이 영역 안에서만 스크롤한다.
+ * 아래에 더 볼 내용이 남아 있을 때만 하단 경계에 흰 페이드(72 — N5 패널 Figma 1069:10284 와 같은 표현)를 얹어, 잘린 줄이
+ * CTA 에 가려진 것처럼 보이지 않게 경계를 드러낸다. 끝까지 내리면 페이드가 사라진다. 페이드는 누르기를 가로채지 않는다(2026-11-30 로컬 검수).
+ */
+function ExportScrollArea({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const update = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    setMoreBelow(el.scrollHeight - el.clientHeight - el.scrollTop > 1);
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    for (const child of Array.from(el.children)) observer.observe(child);
+    return () => observer.disconnect();
+  }, [update]);
+  return (
+    <div className="relative flex min-h-0 flex-col">
+      <div ref={ref} onScroll={update} data-testid="n6-export-scroll" className={EXPORT_SCROLL_CLASS}>
+        {children}
+      </div>
+      {moreBelow && (
+        <div aria-hidden="true" data-testid="n6-export-scroll-fade" className="pointer-events-none absolute right-0 bottom-0 left-0 h-[72px] bg-gradient-to-b from-white/0 to-white" />
+      )}
+    </div>
+  );
+}
 const EXPORT_SCROLL_CLASS =
   'flex min-h-0 flex-col gap-7 overflow-x-hidden overflow-y-auto [scrollbar-width:thin] [scrollbar-color:transparent_transparent] hover:[scrollbar-color:#eaeaea_transparent] [&::-webkit-scrollbar]:w-[3px] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-[2px] [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-[#eaeaea]';
 
@@ -777,7 +811,7 @@ const EXPORT_SCROLL_CLASS =
 function PendingExportPanel({ selected, onToggle }: { selected: Set<string>; onToggle: (type: string) => void }) {
   return (
     <div data-testid="n6-export-panel-pending" className={EXPORT_PANEL_CLASS}>
-      <div className={EXPORT_SCROLL_CLASS}>
+      <ExportScrollArea>
       <PreparingBanner />
       <div className="flex w-full shrink-0 flex-col gap-5">
         <div className="flex w-full flex-col gap-5">
@@ -831,7 +865,7 @@ function PendingExportPanel({ selected, onToggle }: { selected: Set<string>; onT
         </div>
         <SelectionSummary selectedTypes={ARTIFACT_DISPLAY_ORDER.filter((type) => !COMING_SOON_TYPES.has(type) && selected.has(type))} />
         </div>
-      </div>
+      </ExportScrollArea>
         <div className="flex w-full shrink-0 flex-col gap-2">
           <button
             type="button"
@@ -936,7 +970,7 @@ function ExportPanel({
       // 있는 px-5 wrapper, 아래 참고).
       className={EXPORT_PANEL_CLASS}
     >
-      <div className={EXPORT_SCROLL_CLASS}>
+      <ExportScrollArea>
       <CompletionBanner />
 
       {/* 9/23 — Completion Banner 아래 나머지 블록(산출물 목록/선택 요약/버튼)을
@@ -972,7 +1006,7 @@ function ExportPanel({
         <SelectionSummary selectedTypes={[...selected]} />
 
         </div>
-      </div>
+      </ExportScrollArea>
         <div className="flex w-full shrink-0 flex-col gap-2">
           {/* 문구 — 첫 다운로드가 완료를 기록할 때(BE #160 · lib/n6/release-scope.ts)만 Figma 「저장하고 선택 항목 내보내기」. 꺼져 있으면 저장하지 않으므로
               임시 문구 「선택 항목 내보내기」. 완료를 흉내 내려고 저장 API 를 먼저 부르지 않는다 */}
@@ -1211,7 +1245,7 @@ export function N6ResultView({ jobId, abort }: { jobId: string; abort: N6RenderA
           목표 x=140/1920=7.2917vw를 쓰면 1920에서 정확히 140-80=60px가
           나온다(그래서 상한도 40→60으로 바꿨다) — pr(3.125vw, 60px 상한)과
           gap(3.594vw, 69px 상한) 쪽은 원래도 N6 자체 실측값이라 그대로 둔다. */}
-      {/* 최신 Figma(643:5523): 뷰어 x120 y72(헤더 바로 아래) 1215×948 · 패널 x1404 y96(뷰어보다 24 아래, ExportPanel mt-6) · 아래 60 ·
+      {/* 최신 Figma(643:5523): 뷰어 x120 y72(헤더 바로 아래) 1215×948 · 패널 x1404 y72 456×948(뷰어와 같은 높이에서 시작 — 2026-11-30 디자인 결정으로 헤더 아래 24 여백 제거) · 아래 60 ·
           뷰어↔패널 69. 렌더 중·오류 시안의 x140 은 상태마다 화면이 움직일 이유가 없어 쓰지 않는다(기본 화면 x120 으로 통일).
           왼쪽은 S0 rail(80) 을 먼저 빼는 N5 와 같은 공식(1920 에서 40). 화면명은 공통 작업 헤더가 보이고 h1 은 화면 읽기·포커스 복귀용이다 */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-[72px] pr-[clamp(45px,3.125vw,60px)] pb-[clamp(32px,5.56vh,60px)] pl-[clamp(0px,calc(6.25vw_-_80px),40px)]">

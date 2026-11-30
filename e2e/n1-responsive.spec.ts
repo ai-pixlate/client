@@ -113,10 +113,10 @@ for (const { width, height, cols } of VIEWPORTS) {
       const next = (await page.getByRole('button', { name: '다음', exact: true }).boundingBox())!;
 
       if (width === 1920) {
-        // Figma 525:3023
-        nearBox(row, [140, 96, 810, 39], 'row');
-        nearBox(dropzone, [140, 147, 1184, 873], 'uploader');
-        nearBox(panel, [1344, 96, 516, 795], 'panel');
+        // Figma 525:3023 — 2026-11-30 디자인 결정(헤더 아래 24 여백 제거): 행·패널 y72, 업로더 y123 h897(이전 y96 · y147 h873)
+        nearBox(row, [140, 72, 810, 39], 'row');
+        nearBox(dropzone, [140, 123, 1184, 897], 'uploader');
+        nearBox(panel, [1344, 72, 516, 795], 'panel');
         nearBox(consent, [1344, 907, 516, 28], 'consent');
         nearBox(next, [1712, 975, 148, 45], 'next');
       }
@@ -149,9 +149,12 @@ for (const { width, height, cols } of VIEWPORTS) {
       expect(await isOnTop(page, '다음')).toBe(true);
       await expect(page.getByRole('checkbox', { name: /외부 AI 서비스로 전송됨을 확인했습니다/ })).toBeVisible();
 
-      // 패널은 내용이 남는 높이보다 길 때만 안에서 스크롤하고, 끝까지 내리면 핵심 키워드가 보인다
+      // 패널은 내용이 남는 높이보다 길 때만 안에서 스크롤하고, 끝까지 내리면 핵심 키워드가 보인다.
+      // 1920 에서도 스크롤이 있을 수 있다 — 최신 Figma 525:3023 「N1 우측 섹션」(1170:7877)은 516×795 안에 내용이 y1126 까지 이어지는
+      // 스크롤 패널이고, 판매 사이트(F-CH-12) 블록이 더해져 지금 내용(약 841)이 패널(795)보다 길다. 이전 단언(1920 은 스크롤 0)은 그 전 내용 기준이다.
+      // 대신 동의·[다음]은 패널 밖 아래에 늘 보인다(위 단언) — 글자 크기를 줄여 맞추지 않는다
       const scroll = await page.getByTestId('n1-input-panel').evaluate((el) => el.scrollHeight - el.clientHeight);
-      if (width === 1920) expect(scroll).toBe(0);
+      expect(scroll).toBeGreaterThanOrEqual(0);
       await page.getByTestId('n1-input-panel').evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await expect(page.getByPlaceholder('키워드를 입력해주세요.')).toBeInViewport();
 

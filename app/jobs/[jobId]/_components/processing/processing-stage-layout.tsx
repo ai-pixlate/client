@@ -156,13 +156,14 @@ export function ProcessingStageLayout({
         {/* 화면명은 공통 작업 헤더(JobHeader)가 보여 준다 — 여기서는 화면 읽기용 h1 만 둔다(빈 제목 행을 두지 않는다). */}
         <h1 className="sr-only">{header.title}</h1>
 
-        {/* 화면 shell — 회색 패널의 바깥 여백(Figma 1821:46419 · 1821:48003, 1920×1080 에서 패널 x120 y96 1740×924).
-            - 위·아래: 헤더(72)는 본문 위에 겹쳐 있으므로 문서 흐름에 다시 더하지 않는다. S0 단계 rail 과 같은 위 96 · 아래 60 이라
-              어느 창 높이에서도 패널 위아래 끝이 rail 과 맞는다.
+        {/* 화면 shell — 회색 패널의 바깥 여백(Figma 1821:46419 · 1821:48003 · 오류 793:4890, 1920×1080 에서 패널 x120 y72 1740×948 —
+            2026-11-30 디자인 결정으로 헤더 아래 24 여백 제거).
+            - 위·아래: 헤더(72)는 본문 위에 겹쳐 있으므로 문서 흐름에 다시 더하지 않는다. 위 72(헤더 바로 아래) · 아래 60.
+              S0 단계 rail 은 위 96 그대로라 패널이 rail 보다 24 위에서 시작한다(Figma 그대로).
             - 왼쪽: S0 rail 자리(80) 뒤에 더하는 값이다 — 1920 에서 40(패널 x120), 창이 좁아지면 줄되 rail 단계 원·글자(x92 까지)에
               패널이 붙지 않도록 20 아래로는 내려가지 않는다.
             - 오른쪽: 1920 에서 60, 좁은 창에서 45 까지 준다. */}
-        <div className="min-h-0 flex-1 pt-[96px] pr-[clamp(45px,3.125vw,60px)] pb-[60px] pl-[clamp(20px,calc(6.25vw_-_80px),40px)]">
+        <div className="min-h-0 flex-1 pt-[72px] pr-[clamp(45px,3.125vw,60px)] pb-[60px] pl-[clamp(20px,calc(6.25vw_-_80px),40px)]">
           {/* 회색 processing panel. [container-type:size] — 안쪽 크기는 이 패널의 content-box(1920 에서 1612×876) 기준 cqw/cqh 다.
               cq 단위는 컨테이너 자신의 padding 에는 쓸 수 없어 패널 padding 은 vw 로 둔다.
               좌우 padding 은 Figma 68/60(1920). 위아래 24 는 Figma 수치가 아니라 낮은 창에서의 최소 여백이다 — 1920 에서 비주얼·로그는
@@ -181,8 +182,9 @@ export function ProcessingStageLayout({
                 {/* 왼쪽 — 분석 비주얼(Figma 「N2 / Analysis Visual」 1044×589). 남는 폭을 모두 받고(flex-1) 높이는 비율로 정한다.
                     오른쪽 margin 은 비주얼 ↔ 구분선(1920 에서 84) + 구분선 1 + 구분선 ↔ 로그(80)를 한 번에 비워 둔다 —
                     구분선은 비주얼과 같은 높이·위치여야 해서(Figma 589, y 동일) 비주얼 상자 안에 절대 위치로 그린다.
-                    pt 5 는 Figma 에서 비주얼 중심이 로그 중심보다 2px 아래인 만큼(가운데 정렬 기준)이다. */}
-                <div className="mr-[calc(clamp(48px,4.375vw,84px)_+_1px_+_clamp(48px,4.17vw,80px))] flex min-h-0 min-w-0 flex-1 flex-col justify-center pt-[5px]">
+                    pb 19 는 최신 Figma(2026-11-30 · 패널 948)에서 비주얼(패널 y170 · 589)의 중심이 패널 가운데보다 9.5 위인 만큼이다
+                    (이전 패널 924 에서는 2.5 아래 — pt 5). 로그는 그대로 세로 가운데다. */}
+                <div className="mr-[calc(clamp(48px,4.375vw,84px)_+_1px_+_clamp(48px,4.17vw,80px))] flex min-h-0 min-w-0 flex-1 flex-col justify-center pb-[19px]">
                   {/* 비율 1044:589(GIF 원본 1920×1080 과 거의 같다). 창이 낮아 남는 높이가 부족하면 max-h-full 로 높이만 줄고
                       GIF 는 object-contain 이라 잘리지 않는다(남는 자리는 GIF 와 같은 검정 배경). */}
                   <div className="relative aspect-[1044/589] max-h-full w-full">

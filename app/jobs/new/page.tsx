@@ -874,11 +874,12 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
       <S0Rail currentStep="N1" />
       {exitGuard.dialog}
 
-      {/* Figma(525:3023) 실측 — rail(x36·w44) 뒤 본문 좌우 여백 60(업로더 x140 · 패널 오른쪽 끝 1860), 위 96 · 아래 60.
-          좌측 열: 국가·언어 행 top 96(h39) → gap 12 → 업로더 top 147 ~ bottom 1020.
-          우측 열(x1344 w516): 필드 패널 top 96 ~ 891 → 동의 체크 907 → [다음] 975~1020.
+      {/* Figma(525:3023 · 2026-11-30 재확인 — 헤더 아래 24 여백 제거) 실측 — rail(x36·w44) 뒤 본문 좌우 여백 60(업로더 x140 · 패널 오른쪽 끝 1860),
+          위 72(헤더 바로 아래) · 아래 60. 좌측 진행 단계는 y96 그대로다(s0-rail).
+          좌측 열: 국가·언어 행 top 72(h39) → gap 12 → 업로더 top 123 ~ bottom 1020(h897).
+          우측 열(x1344 w516): 필드 패널 top 72 ~ 867 → 동의 체크 907 → [다음] 975~1020.
           예전 제목·설명 행(이미지 입력)은 최신 Figma 에서 빠졌다 — 작업용 헤더의 화면명이 대신한다. */}
-      <div className="flex min-h-0 min-w-0 flex-1 gap-5 px-[60px] pt-[96px] pb-[60px]">
+      <div className="flex min-h-0 min-w-0 flex-1 gap-5 px-[60px] pt-[72px] pb-[60px]">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
           {/* 국가선택 / 언어선택 — Figma(525:3023, node 787:6016) 두 필드를 한 줄에 배치. 1920 에서 각 그룹 385 · 사이 gap 40 ·
               행 810 이다(넓어져도 더 퍼지지 않는다 — 최대 810). 좌측 열이 810 보다 좁은 창(1512 이하)에서는 행이 열 폭을 따르고
@@ -1433,9 +1434,10 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
               </p>
             )}
 
-            {/* 책임 동의 — PRD F-ACC-04, Figma Checkbox(1170:6002): 패널 아래 16(y907) · [다음] 위 40.
+            {/* 책임 동의 — PRD F-ACC-04, Figma Checkbox(1170:6002): 패널(72~867) 아래 40(y907) · [다음] 위 40.
+                2026-11-30 디자인 결정으로 패널이 y72 에서 시작하고 높이 795 는 그대로라 패널 ↔ 동의 간격이 16 → 40 이 됐다.
                 Checkbox / Compact(1063:5156) 18px 박스, Checked는 orange border + check. */}
-            <label className="mt-4 flex shrink-0 cursor-pointer items-center gap-3" data-testid="n1-consent">
+            <label className="mt-10 flex shrink-0 cursor-pointer items-center gap-3" data-testid="n1-consent">
               {/* 필수 * — Figma(525:3023): Checkbox x1344·y913, * x1363·y909(8×19, Pretendard Regular 16 · -3%). checkbox ↔ 문구 gap 12. 체크박스 바로 오른쪽 위의 별도 표시다.
                   별표는 시각 보조라 aria-hidden이고, 필수 여부는 input의 aria-required와 sr-only 문구로 전달한다. */}
               <span className="relative flex size-5 shrink-0 items-center justify-center">

@@ -26,9 +26,10 @@ const TITLES: Record<Step, string> = {
 
 /** 헤더 추가 전(dd1707f) 실측 본문 위치 — 이번 변경으로 움직이면 안 된다 */
 const BODY: Partial<Record<Step, { testId: string; box: [number, number, number, number] }[]>> = {
+  // N1·N2·N4·N6 은 2026-11-30 디자인 결정(헤더 아래 24 여백 제거) — 최신 Figma 525:3023 · 1821:46419 · 1821:48003 · 643:5523 값(헤더 바로 아래 y72)
   N1: [
-    { testId: 'n1-image-dropzone', box: [140, 147, 1184, 873] },
-    { testId: 'n1-input-panel', box: [1344, 96, 516, 795] },
+    { testId: 'n1-image-dropzone', box: [140, 123, 1184, 897] },
+    { testId: 'n1-input-panel', box: [1344, 72, 516, 795] },
   ],
   // N3 는 헤더 도입 뒤 Figma 1759:11529 가 다시 그려져(목록이 헤더 바로 아래 y72) 새 실측으로 맞췄다 — e2e/n3-responsive.spec.ts
   N3: [
@@ -41,11 +42,11 @@ const BODY: Partial<Record<Step, { testId: string; box: [number, number, number,
     { testId: 'n5-panel', box: [1427, 0, 433, 1080] },
   ],
   // N6 도 헤더 도입 뒤 Figma 643:5523 이 다시 그려졌다(2026-11-30 metadata 재확인): Final Preview 643:5526 = 120/72/1215×948,
-  // 우측 패널 Frame 992(1815:35554) = 1404/96/456×924. 예전 값 [140,86,1195,962]·[1404,86,456,962] 은 dd1707f 헤더 추가 전 실측이라
+  // 우측 패널 Frame 992(1815:35554) = 1404/72/456×948(2026-11-30 — 이전 1404/96/456×924). 예전 값 [140,86,1195,962]·[1404,86,456,962] 은 dd1707f 헤더 추가 전 실측이라
   // 최신 Figma·소스(n6-result-view.tsx 「최신 Figma(643:5523): 뷰어 x120 y72 …」)와 맞지 않았다
   N6: [
     { testId: 'n6-final-preview', box: [120, 72, 1215, 948] },
-    { testId: 'n6-export-panel', box: [1404, 96, 456, 924] },
+    { testId: 'n6-export-panel', box: [1404, 72, 456, 948] },
   ],
 };
 
@@ -159,11 +160,11 @@ test.describe('1920×1080 — header 1809:42006 작업용', () => {
         nearBox(actual, expected, testId);
       }
       if (step === 'N2' || step === 'N4') {
-        // 처리 화면 단계 목록 — Figma 1821:46419 · 1821:48003 로그(「Frame 300」) y + 122(N2 273 · N4 243.5). 로그는 패널 세로 가운데다
+        // 처리 화면 단계 목록 — Figma 1821:46419 · 1821:48003 로그(「Frame 300」) y + 122(N2 261 · N4 231.5 — 2026-11-30 패널 y72 기준). 로그는 패널 세로 가운데다
         const list = await box(page, 'processing-step-list');
         console.log(`[${step}] processing-step-list`, JSON.stringify(list));
         near(list.x, 1397, 'step list x');
-        near(list.y, step === 'N2' ? 273 + 122 : 243.5 + 122, 'step list y');
+        near(list.y, step === 'N2' ? 261 + 122 : 231.5 + 122, 'step list y');
       }
 
       for (const text of REMOVED_DESCRIPTIONS) await expect(page.getByText(text)).toHaveCount(0);
@@ -172,18 +173,18 @@ test.describe('1920×1080 — header 1809:42006 작업용', () => {
     });
   }
 
-  test('N1 — 최신 Figma 525:3023 국가·언어 행 y96 · 업로드 y147 · 우측 패널 y96, 예전 제목·설명 없음', async ({ page }) => {
+  test('N1 — 최신 Figma 525:3023 국가·언어 행 y72 · 업로드 y123 · 우측 패널 y72, 예전 제목·설명 없음', async ({ page }) => {
     await openStep(page, 'N1');
     const row = await box(page, 'n1-target-row');
     console.log('[N1] target row', JSON.stringify(row));
     near(row.x, 141, 'row x');
-    near(row.y, 96, 'row y');
+    near(row.y, 72, 'row y');
     near(row.width, 810, 'row w');
     near(row.height, 39, 'row h');
-    nearBox(await box(page, 'n1-image-dropzone'), [140, 147, 1184, 873], 'uploader');
+    nearBox(await box(page, 'n1-image-dropzone'), [140, 123, 1184, 897], 'uploader');
     const panel = await box(page, 'n1-input-panel');
     near(panel.x, 1344, 'panel x');
-    near(panel.y, 96, 'panel y');
+    near(panel.y, 72, 'panel y');
     near(panel.width, 516, 'panel w');
     await expect(page.getByText('이미지 입력', { exact: true })).toHaveCount(0);
     await expect(page.getByText('번역할 원본 이미지를 등록하고 작업 조건을 설정합니다.')).toHaveCount(0);

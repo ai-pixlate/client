@@ -55,7 +55,8 @@ export function ProcessingErrorContent({
       data-testid="processing-error"
       className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_1px_max(300px,25.13cqw)] grid-rows-[1fr_auto_1fr] gap-x-[clamp(60px,4.17vw,80px)]"
     >
-      <div data-testid="processing-error-divider" className="col-start-2 row-span-3 row-start-1 mb-[clamp(0px,3.7vh,40px)] bg-[#eaeaea]" />
+      {/* 구분선 — Figma 793:4890(2026-11-30 패널 948): 패널 위 60 에서 764 · 아래 끝 여백 124(= 패널 padding 60 + 64). 이전 패널 924 에서는 아래 40 */}
+      <div data-testid="processing-error-divider" className="col-start-2 row-span-3 row-start-1 mb-[clamp(0px,5.93vh,64px)] bg-[#eaeaea]" />
 
       <div className="relative col-start-1 row-start-2 aspect-[1044/589] w-full max-w-[1044px] overflow-hidden rounded-[8px]">
         <img src="/process/ai-processing-error.jpg" alt="" aria-hidden="true" className="absolute inset-0 size-full object-cover opacity-[0.97]" />

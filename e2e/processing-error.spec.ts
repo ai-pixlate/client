@@ -100,22 +100,24 @@ for (const c of CASES) {
     // 1920 위치
     const box = async (loc: ReturnType<Page['locator']>) => (await loc.boundingBox())!;
     const panelBox = await box(errorPanel(page).locator('xpath=..'));
-    expect([panelBox.x, panelBox.y, panelBox.width, panelBox.height]).toEqual([120, 96, 1740, 924]);
+    // 2026-11-30 디자인 결정(헤더 아래 24 여백 제거) — Figma 793:4890 패널 120/72/1740×948(이전 y96·924)
+    expect([panelBox.x, panelBox.y, panelBox.width, panelBox.height]).toEqual([120, 72, 1740, 948]);
     const near = (actual: number, expected: number, label: string) => expect(Math.abs(actual - expected), `${label}: ${actual} ≈ ${expected}`).toBeLessThanOrEqual(1);
     const nearBox = (b: { x: number; y: number; width: number; height: number }, e: readonly number[], label: string) =>
       [b.x, b.y, b.width, b.height].forEach((v, i) => near(v, e[i], `${label}[${i}]`));
-    // Figma 793:4890 — 비주얼 188/264/1044/589 · 구분선 1314/156/1/764 · 오른쪽 열 1395/264/405/589
+    // Figma 793:4890(2026-11-30 패널 y72) — 비주얼 188/252/1044/589 · 구분선 1314/132/1/764 · 오른쪽 열 1395/252/405/589(이전 y264 · 구분선 156)
+    const TOP = 252;
     const image = await box(errorPanel(page).locator('img').first());
-    nearBox(image, [188, 264, 1044, 589], 'image');
-    nearBox(await box(page.getByTestId('processing-error-divider')), [1314, 156, 1, 764], 'divider');
+    nearBox(image, [188, TOP, 1044, 589], 'image');
+    nearBox(await box(page.getByTestId('processing-error-divider')), [1314, 132, 1, 764], 'divider');
     const title = await box(errorPanel(page).getByText('ERROR!'));
-    near(title.y, 264, 'ERROR! y');
+    near(title.y, TOP, 'ERROR! y');
     // 오른쪽 열 안 — ERROR! 64 · 4 · 진행율 · 24 · 막대(y+106) / 상태 블록(y+432, 68) · 52 · 버튼(y+552)
-    near((await box(errorPanel(page).getByRole('progressbar'))).y, 264 + 106, 'bar y');
-    nearBox(await box(errorPanel(page).getByRole('alert')), [1395, 264 + 432, 405, 68], 'status block');
+    near((await box(errorPanel(page).getByRole('progressbar'))).y, TOP + 106, 'bar y');
+    nearBox(await box(errorPanel(page).getByRole('alert')), [1395, TOP + 432, 405, 68], 'status block');
     const retryBox = await box(retry(page));
     const abortBox = await box(abort(page));
-    near(retryBox.y, 264 + 552, 'buttons y');
+    near(retryBox.y, TOP + 552, 'buttons y');
     expect(Math.abs(retryBox.x - 1395)).toBeLessThanOrEqual(1);
     expect(Math.abs(abortBox.x + abortBox.width - 1800)).toBeLessThanOrEqual(1);
     expect(abortBox.x - (retryBox.x + retryBox.width)).toBe(20);
