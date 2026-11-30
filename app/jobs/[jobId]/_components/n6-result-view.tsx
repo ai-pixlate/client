@@ -848,7 +848,7 @@ function PendingExportPanel({ selected, onToggle }: { selected: Set<string>; onT
             data-testid="n6-pending-save"
             className="flex h-[45px] w-full cursor-not-allowed items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white px-8 text-[14px] font-medium tracking-[-0.42px] text-[#999]"
           >
-            저장하고 보관함으로 이동
+            저장하고 보관함으로 가기
           </button>
         </div>
     </div>
@@ -1006,7 +1006,7 @@ function ExportPanel({
             disabled={saveMutation.isPending || saveMutation.isSuccess}
             className="flex h-[45px] w-full items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white px-8 text-[14px] font-medium tracking-[-0.42px] text-[#171717] disabled:cursor-not-allowed disabled:text-[#999]"
           >
-            {saveMutation.isPending || saveMutation.isSuccess ? '저장하는 중…' : '저장하고 보관함으로 이동'}
+            {saveMutation.isPending || saveMutation.isSuccess ? '저장하는 중…' : '저장하고 보관함으로 가기'}
           </button>
           {saveMutation.isError && (
             <p className="text-[12px] text-red-500" data-testid="n6-save-error">
