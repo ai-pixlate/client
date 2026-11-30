@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 
-import { REGULATORY_CLASS_LABELS } from '@/lib/job/regulatory-class-labels';
+import { INSPECTION_BASIS_LABELS } from '@/lib/job/regulatory-class-labels';
 import {
   useJobQuery,
   useMasterCategoriesQuery,
@@ -313,7 +313,7 @@ export function N5View({ jobId }: { jobId: string }) {
     .filter((block) => block.isExcluded === true && block.role === 'product_label')
     .map(toBlockViewModel);
 
-  const jobMeta = toJobMetaViewModel(jobQuery.data, countriesQuery.data ?? [], categoriesQuery.data ?? [], REGULATORY_CLASS_LABELS, channelSpecsQuery.data ?? []);
+  const jobMeta = toJobMetaViewModel(jobQuery.data, countriesQuery.data ?? [], categoriesQuery.data ?? [], INSPECTION_BASIS_LABELS, channelSpecsQuery.data ?? []);
 
   const taskItems = reviewTasksQuery.data?.items ?? [];
   const sectionStatusById = new Map(

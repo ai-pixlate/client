@@ -10,7 +10,7 @@ import { getAuthEpoch } from '@/lib/auth/session-store';
 import type { UncertainRefetchResult } from '@/lib/n5/uncertain-save';
 import { sectionActionOf } from '@/lib/queries/section-bucket-mutation';
 import { useSaveRecovery } from '@/lib/queries/use-save-recovery';
-import { REGULATORY_CLASS_LABELS } from '@/lib/job/regulatory-class-labels';
+import { INSPECTION_BASIS_LABELS } from '@/lib/job/regulatory-class-labels';
 import { toJobMetaViewModel } from '@/lib/n5/adapter';
 import {
   pixlateKeys,
@@ -136,7 +136,7 @@ export function N3View({ jobId }: { jobId: string }) {
   // 채널 목록을 받지 못해도(실패·조회 중) N3 는 그대로 — 채널 글자만 생략된다
   const channelSpecsQuery = useMasterChannelSpecsQuery();
   const jobMeta = jobQuery.data
-    ? toJobMetaViewModel(jobQuery.data, countriesQuery.data ?? [], categoriesQuery.data ?? [], REGULATORY_CLASS_LABELS, channelSpecsQuery.data ?? [])
+    ? toJobMetaViewModel(jobQuery.data, countriesQuery.data ?? [], categoriesQuery.data ?? [], INSPECTION_BASIS_LABELS, channelSpecsQuery.data ?? [])
     : null;
 
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
