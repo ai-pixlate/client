@@ -91,9 +91,11 @@ function TextElement({ e, inFlow = false }: { e: AplusTextElement; inFlow?: bool
 function ImageElement({
   e,
   resolve,
+  placeholder,
 }: {
   e: { id: string; field: string; box: AplusBox; image: AplusImageValue; objectFit: 'contain' | 'cover'; radius?: number | string };
   resolve: AplusImageResolver;
+  placeholder: boolean;
 }) {
   const src = resolve(e.field, e.image);
   if (src.kind === 'resolved') {
@@ -110,12 +112,15 @@ function ImageElement({
         {/* eslint-disable-next-line @next/next/no-img-element -- 렌더 결과물 좌표 그대로 그려야 해서 next/image 최적화를 쓰지 않는다 */}
         <img
           src={src.url}
+          data-aplus-image={e.field}
           alt=""
           style={{ display: 'block', width: '100%', height: '100%', objectFit: e.objectFit, objectPosition: isCutout ? CUTOUT.objectPosition : undefined }}
         />
       </div>
     );
   }
+  // 운영 렌더(내부 렌더 경로) — 개발용 placeholder 를 결과물에 넣지 않는다. 표시 없이 자리만 남기고 호출자가 실패로 처리한다
+  if (!placeholder) return <div data-aplus-el={e.id} data-field={e.field} data-image-missing="true" style={boxStyle(e.box)} />;
   // 실제 크롭 없음 — 자를 자리(bbox)의 비율로 fit 결과 자리만 보여 준다
   const local = { x: 0, y: 0, w: e.box.w, h: e.box.h };
   const fitted = fitAplusRect(local, e.image.bbox.w, e.image.bbox.h, e.objectFit);
@@ -159,12 +164,12 @@ function ImageElement({
   );
 }
 
-function Element({ e, resolve }: { e: AplusElement; resolve: AplusImageResolver }) {
+function Element({ e, resolve, placeholder }: { e: AplusElement; resolve: AplusImageResolver; placeholder: boolean }) {
   switch (e.kind) {
     case 'zone':
       return <div data-aplus-el={e.id} style={{ ...boxStyle(e.box), background: THEME.photoBg }} />;
     case 'image':
-      return <ImageElement e={{ ...e, radius: e.shape === 'circle' ? '50%' : undefined }} resolve={resolve} />;
+      return <ImageElement e={{ ...e, radius: e.shape === 'circle' ? '50%' : undefined }} resolve={resolve} placeholder={placeholder} />;
     case 'text':
       return <TextElement e={e} />;
     case 'flow':
@@ -183,7 +188,7 @@ function Element({ e, resolve }: { e: AplusElement; resolve: AplusImageResolver 
       );
     case 'swatch': {
       const radius = e.chip ? SHAPE.chipRadius : '50%';
-      if (e.image) return <ImageElement e={{ id: e.id, field: `${e.field}.image`, box: e.box, image: e.image, objectFit: e.objectFit, radius }} resolve={resolve} />;
+      if (e.image) return <ImageElement e={{ id: e.id, field: `${e.field}.image`, box: e.box, image: e.image, objectFit: e.objectFit, radius }} resolve={resolve} placeholder={placeholder} />;
       return (
         <div
           data-aplus-el={e.id}
@@ -294,18 +299,21 @@ function measureText(root: HTMLElement, scale: number, boxes: Map<string, AplusB
  * @param scale 화면 표시 배율(렌더 좌표에는 영향 없음)
  * @param clip true 면 970×300 밖을 자른다(최종 출력과 같음). 개발 화면에서는 false 로 넘침을 보이게 할 수 있다
  * @param onMeasured 폰트 준비 뒤 글 요소 상자를 렌더 좌표로 넘긴다(안정된 참조로 넘긴다)
+ * @param placeholder 이미지가 없을 때 개발용 placeholder 를 그릴지. 운영 렌더(내부 렌더 경로)는 false — 결과물에 넣지 않는다
  */
 export function AplusModule({
   model,
   resolve = NO_APLUS_IMAGES,
   scale = 1,
   clip = true,
+  placeholder = true,
   onMeasured,
 }: {
   model: AplusRenderModel;
   resolve?: AplusImageResolver;
   scale?: number;
   clip?: boolean;
+  placeholder?: boolean;
   onMeasured?: (measured: Record<string, AplusBox | null>) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -347,7 +355,7 @@ export function AplusModule({
         }}
       >
         {model.elements.map((e) => (
-          <Element key={e.id} e={e} resolve={resolve} />
+          <Element key={e.id} e={e} resolve={resolve} placeholder={placeholder} />
         ))}
       </div>
     </div>

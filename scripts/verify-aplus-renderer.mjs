@@ -31,6 +31,7 @@ import { APLUS_SPEC_VERSION, countAplusChars, getAplusTemplate, resolveAplusChar
 import { resolveAplusDesignText } from '../lib/aplus/design.ts';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_DESIGN_VERSION, APLUS_RENDERER_VERSION, findAplusDesignFile } from '../lib/aplus/design-source.ts';
 import { APLUS_DESIGN_FILES } from '../lib/aplus/design/design-files.generated.ts';
+import { aplusBundleId, collectAplusInternalRenderResult, prepareAplusInternalRender } from '../lib/aplus/internal-render.ts';
 import { APLUS_PLACEHOLDER, APLUS_PROVISIONAL_LINE_HEIGHT, APLUS_PROVISIONAL_THEME, APLUS_PROVISIONAL_WEIGHT } from '../lib/aplus/provisional-style.ts';
 
 let pass = 0;
@@ -442,6 +443,79 @@ console.log('\n[24] 공통 디자인 JSON(판 고정 · 참조 · 산출물/개�
   check('provisional-style 의 테마·굵기·줄 높이는 디자인 JSON 값 그대로(값 두 벌 없음)', APLUS_PROVISIONAL_THEME.accent === APLUS_DESIGN.theme.accent && APLUS_PROVISIONAL_WEIGHT.headline === APLUS_DESIGN.weight.headline && APLUS_PROVISIONAL_LINE_HEIGHT.prose === APLUS_DESIGN.lineHeight.prose);
   check('누끼 배치·다운로드 패딩은 미확정으로 표시, mirror 는 배치만', APLUS_DESIGN.imagePlacement.cutoutDone.status === 'undecided' && APLUS_DESIGN.imagePlacement.downloadPadding.status === 'undecided' && APLUS_DESIGN.imagePlacement.mirror === 'layoutOnly');
   check('개발 화면 placeholder 색은 디자인 JSON(산출물 데이터)에 없음', !raw.toString('utf8').includes(APLUS_PLACEHOLDER.stripe) && !raw.toString('utf8').includes(APLUS_PLACEHOLDER.border));
+}
+
+console.log('\n[25] 내부 렌더 입력·판 대조·결과(FE 제안 형식 — BE 확인 전 · ID·URL·sha 는 가상값)');
+{
+  const specSha = createHash('sha256').update(read(SPEC_PATH)).digest('hex');
+  const BUNDLE = {
+    specVersion: APLUS_SPEC_VERSION,
+    specSha256: specSha,
+    designVersion: APLUS_DESIGN_SOURCE.version,
+    designSha256: APLUS_DESIGN_SOURCE.sha256,
+    compatibleSpecVersions: APLUS_DESIGN.compatibleSpecVersions,
+    rendererVersion: APLUS_RENDERER_VERSION,
+    canvas: APLUS_DESIGN.canvas,
+  };
+  const FAKE_SHA = '0'.repeat(64);
+  // 렌더러 모듈 값 → 내부 렌더 요청(텍스트·이미지 칸마다 가상 slotId)
+  const toRequest = (m, opts = {}) => {
+    let n = 0;
+    const texts = [];
+    const images = [];
+    const img = (field, itemIndex, v) => images.push({ imageSlotId: `img-${++n}`, field, itemIndex, url: `https://example.invalid/${n}.png`, sha256: FAKE_SHA, width: Math.round(v.bbox.w), height: Math.round(v.bbox.h), appliedFit: v.fit, cutout: 'none' });
+    for (const f of ['label', 'headline', 'subheadline', 'body']) if (m[f]) texts.push({ textSlotId: `txt-${++n}`, field: f, itemIndex: null, text: m[f].text, layoutAdjust: null });
+    if (m.image) img('image', null, m.image);
+    if (m.mark) img('mark', null, m.mark);
+    m.items.forEach((it, i) => {
+      for (const f of ['title', 'body']) if (it[f]) texts.push({ textSlotId: `txt-${++n}`, field: f, itemIndex: i, text: it[f].text, layoutAdjust: null });
+      if (it.image) img('image', i, it.image);
+    });
+    return { moduleId: 'mod-1', canvas: { width: 970, height: 300 }, specVersion: BUNDLE.specVersion, specSha256: specSha, designVersion: BUNDLE.designVersion, designSha256: BUNDLE.designSha256, rendererVersion: BUNDLE.rendererVersion, template: m.template, layout: m.layout, mode: m.mode, mirror: m.mirror, texts, images, ...opts };
+  };
+  const gs2a = mod('GS-02', 2);
+  const req = toRequest(gs2a);
+  const ok = prepareAplusInternalRender(req, BUNDLE);
+  check('정상 요청 → 모듈 값(글·이미지 칸이 렌더 칸 경로로 연결)', ok.ok && ok.prepared.textSlots.size === req.texts.length && ok.prepared.imageSlots.size === req.images.length);
+  const built = buildAplusModule(spec, ok.prepared.module, ok.prepared.resolve);
+  const orig = buildAplusModule(spec, gs2a, NO_APLUS_IMAGES);
+  const boxes = (model) => JSON.stringify(model.elements.filter((e) => e.kind === 'text').map((e) => [e.field, e.box, e.style]));
+  check('내부 렌더 모듈의 글 상자·스타일이 개발 화면(같은 데이터)과 같음', built.status === 'ok' && boxes(built.model) === boxes(orig.model));
+  const reject = (name, patch, reason) => {
+    const r = prepareAplusInternalRender({ ...req, ...patch }, BUNDLE);
+    check(name, !r.ok && r.reason === reason, JSON.stringify(r));
+  };
+  reject('다른 디자인 판 → version-mismatch(대체 없음)', { designVersion: 'aplus-design@2026-11-30.1' }, 'version-mismatch');
+  reject('디자인 sha256 다름 → version-mismatch', { designSha256: FAKE_SHA }, 'version-mismatch');
+  reject('규격 sha256 다름 → version-mismatch', { specSha256: FAKE_SHA }, 'version-mismatch');
+  reject('rendererVersion 다름 → version-mismatch', { rendererVersion: 'aplus-renderer@fe-1999-01-01.1' }, 'version-mismatch');
+  reject('canvas 970×300 아님 → version-mismatch', { canvas: { width: 1940, height: 600 } }, 'version-mismatch');
+  reject('layoutAdjust(미확정 계약) → unsupported-input', { texts: req.texts.map((t, i) => (i === 0 ? { ...t, layoutAdjust: { fontScale: 0.9 } } : t)) }, 'unsupported-input');
+  reject('5A(color 전달 미확정) → unsupported-variant', { template: '5A' }, 'unsupported-variant');
+  reject('textSlotId 중복 → invalid-input', { texts: [req.texts[0], { ...req.texts[1], textSlotId: req.texts[0].textSlotId }] }, 'invalid-input');
+  reject('빈 글 → invalid-input', { texts: req.texts.map((t, i) => (i === 0 ? { ...t, text: '  ' } : t)) }, 'invalid-input');
+  reject('appliedFit 값 이상 → invalid-input', { images: req.images.map((im) => ({ ...im, appliedFit: 'fill' })) }, 'invalid-input');
+  reject('cutout 상태 문자열이 아님(공개 /aplus 객체) → invalid-input', { images: req.images.map((im) => ({ ...im, cutout: { status: 'done' } })) }, 'invalid-input');
+  // 필수 이미지 누락은 규격 검사(spec_error), 선택 이미지가 없으면 정상
+  const noMain = prepareAplusInternalRender({ ...req, images: req.images.filter((im) => im.field !== 'image' || im.itemIndex !== null) }, BUNDLE);
+  check('필수 이미지(2A 제품 사진) 누락 → 규격 오류(렌더 실패)', noMain.ok && buildAplusModule(spec, noMain.prepared.module, noMain.prepared.resolve).status === 'spec_error');
+  const gs4a = mod('GS-01', 4);
+  const r4a = prepareAplusInternalRender(toRequest({ ...gs4a, mark: null }), BUNDLE);
+  check('선택 이미지(4A 인증 마크) 없음 → 정상 렌더', r4a.ok && buildAplusModule(spec, r4a.prepared.module, r4a.prepared.resolve).status === 'ok');
+  // appliedFit 만 쓴다 — 누끼 성공이어도 서버가 cover 라 하면 cover(FE 재계산 없음)
+  const cut = prepareAplusInternalRender({ ...req, images: req.images.map((im) => ({ ...im, cutout: 'done', appliedFit: 'cover' })) }, BUNDLE);
+  const cutModel = buildAplusModule(spec, cut.prepared.module, cut.prepared.resolve).model;
+  check('appliedFit 만 사용(cutout done + appliedFit cover → cover)', cutModel.elements.filter((e) => e.kind === 'image').every((e) => e.objectFit === 'cover'));
+  // 결과 — textSlotId 별 overflow · 상세 px
+  const text = built.model.elements.filter((e) => e.kind === 'text');
+  const measured = Object.fromEntries(text.map((e) => [e.id, e.field === 'headline' ? { ...e.box, h: e.box.h + 32 } : e.box]));
+  const res = collectAplusInternalRenderResult(ok.prepared, built.model, measured);
+  const headSlot = String(ok.prepared.textSlots.get('headline'));
+  check('결과 overflow 는 textSlotId 별 boolean(제목만 넘침)', res.ok && res.overflow[headSlot] === true && Object.entries(res.overflow).filter(([, v]) => v).length === 1);
+  check('상세 넘침 px(아래 32)와 진단을 함께 돌려줌', res.ok && res.diagnostics.texts.find((t) => String(t.textSlotId) === headSlot).overflowPx.bottom === 32);
+  const unmeasured = collectAplusInternalRenderResult(ok.prepared, built.model, { ...measured, [text[0].id]: null });
+  check('재지 못한 글 칸 → measure-failed(결과를 만들지 않음)', !unmeasured.ok && unmeasured.reason === 'measure-failed');
+  check('bundleId 는 FE 전체 SHA 40자만(fe- 접두) · 그 밖은 null', aplusBundleId('a'.repeat(40)) === `fe-${'a'.repeat(40)}` && aplusBundleId('abc1234') === null && aplusBundleId(undefined) === null);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

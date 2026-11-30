@@ -46,7 +46,15 @@ export interface AplusTextStyle {
 }
 
 /** 원본 이미지 출처 — 실제 크롭·누끼 파일이 없으면 placeholder 로 그린다 */
-export type AplusImageSource = { kind: 'resolved'; url: string; cutout: 'none' | 'succeeded' } | { kind: 'missing' };
+export type AplusImageSource =
+  | {
+      kind: 'resolved';
+      url: string;
+      cutout: 'none' | 'succeeded';
+      /** 서버가 정한 맞춤(내부 렌더 입력 appliedFit). 있으면 FE 가 AI fit·누끼 상태로 다시 계산하지 않는다 */
+      appliedFit?: AplusFit;
+    }
+  | { kind: 'missing' };
 
 export interface AplusTextElement {
   kind: 'text';
@@ -122,10 +130,11 @@ export function aplusTextElements(model: AplusRenderModel): AplusTextElement[] {
 }
 
 /**
- * 이미지 맞춤: 누끼 성공 PNG 는 contain(투명 여백 유지), 그 밖(누끼 요청만 있음·실패·일반 크롭)은 AI fit 그대로.
- * cutout 요청값만으로 성공을 추정하지 않는다.
+ * 이미지 맞춤: 서버가 appliedFit 을 주면 그 값만 쓴다(내부 렌더). 없으면(개발 화면) 누끼 성공 PNG 는 contain(투명 여백 유지),
+ * 그 밖(누끼 요청만 있음·실패·일반 크롭)은 AI fit 그대로. cutout 요청값만으로 성공을 추정하지 않는다.
  */
 export function resolveAplusImageFit(image: AplusImageValue, source: AplusImageSource): AplusFit {
+  if (source.kind === 'resolved' && source.appliedFit) return source.appliedFit;
   return source.kind === 'resolved' && source.cutout === 'succeeded' ? 'contain' : image.fit;
 }
 
