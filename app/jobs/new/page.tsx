@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, Suspense, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 
@@ -19,6 +19,7 @@ import { isApiMockingEnabled } from '@/lib/api/session';
 import { REGULATORY_CLASS_LABELS } from '@/lib/job/regulatory-class-labels';
 import { MOCK_BRAND_ID } from '@/lib/mock-api/fixtures';
 import { RegulatoryClassDropdown, type RegulatoryClassOption } from './_components/regulatory-class-dropdown';
+import { SalesSiteConfirmDialog } from './_components/sales-site-confirm-dialog';
 import { SizeSelection } from './_components/size-selection';
 import { SourceImageUploadStatus } from './_components/source-image-upload-status';
 import {
@@ -33,6 +34,16 @@ import {
 import { isImeComposingKeyEvent } from './_lib/ime';
 import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, resolveN1BrandId, requiresOtcType } from './_lib/n1-readiness';
 import { buildRestoredN1, parseRestoreJobId, type RestoredN1 } from './_lib/n1-restore';
+import {
+  SALES_SITE_OPTIONS,
+  buildSalesSitePatchFields,
+  isSalesSiteSaved,
+  needsSalesSiteConfirm,
+  parseSalesSite,
+  readSalesSiteConfirmSkipped,
+  writeSalesSiteConfirmSkipped,
+  type SalesSite,
+} from './_lib/sales-site';
 import { INITIAL_SIZE_SELECTION, sizeSelectionReducer } from './_lib/size-selection';
 import { useSourceImageUploads } from './_lib/use-source-image-uploads';
 import { JobHeader } from '../_components/job-header';
@@ -604,6 +615,10 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
   // 사이즈 선택 — 화면 상태만 둔다. 서버로는 보내지 않는다(_lib/size-selection.ts)
   const [sizeSelection, dispatchSizeSelection] = useReducer(sizeSelectionReducer, restored?.sizeSelection ?? INITIAL_SIZE_SELECTION);
   const sizeSectionRef = useRef<HTMLDivElement>(null);
+  // 판매 사이트(F-CH-12) — 규격과 독립, 처음은 미선택. 서버 저장 계약이 없어 화면 상태만 둔다(_lib/sales-site.ts)
+  const [salesSite, setSalesSite] = useState<SalesSite | null>(null);
+  const salesSiteSelectRef = useRef<HTMLSelectElement>(null);
+  const [salesSiteConfirmOpen, setSalesSiteConfirmOpen] = useState(false);
   const [keywords, setKeywords] = useState<string[]>(restored?.keywords ?? []);
   const [keywordInput, setKeywordInput] = useState('');
   // 원본 이미지 — 파일별 업로드 상태(idle/uploading/done/failed)와 서버 sourceImageId는 hook이 소유한다.
@@ -768,7 +783,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
     if (draftJobId) router.replace(`/jobs/${draftJobId}`);
   });
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
     if (!isValid) {
       // 막힌 [다음]을 눌렀을 때 비어 있는 필드의 오류 문구를 모두 보여준다
       setTouched({ productName: true, category: true, regulatoryClass: true, size: true });
@@ -776,6 +791,36 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
       if (isSizeChangeSelected) requestAnimationFrame(() => sizeSectionRef.current?.scrollIntoView({ block: 'nearest' }));
       return;
     }
+    if (!canSubmit || submitInFlightRef.current) return;
+    // 다른 필수 조건이 모두 충족된 뒤에만 확인 모달 ①(F-CH-12) — 진행을 막지 않고 한 번 묻는다
+    if (needsSalesSiteConfirm(salesSite, readSalesSiteConfirmSkipped(window.localStorage))) {
+      setSalesSiteConfirmOpen(true);
+      return;
+    }
+    void submitJob();
+  };
+
+  // 모달 ① [사이트 고르기] · Escape — 저장 없이 닫고 판매 사이트 칸으로 돌아간다(포커스 복귀는 useModalDialog)
+  const handlePickSalesSite = useCallback(() => {
+    setSalesSiteConfirmOpen(false);
+    salesSiteSelectRef.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
+
+  // 모달 ① [이대로 진행] — 체크한 채 진행을 확정했을 때만 브라우저에 기억한다
+  const handleProceedWithoutSalesSite = (skipNextTime: boolean) => {
+    if (skipNextTime) writeSalesSiteConfirmSkipped(window.localStorage);
+    setSalesSiteConfirmOpen(false);
+    void submitJob();
+  };
+
+  const handleSalesSiteChange = (value: string) => {
+    const next = parseSalesSite(value);
+    setSalesSite(next);
+    // 고르면 판매처 맞춤의 사이트 칸이 그 사이트로 맞춰진다(F-CH-02 ④). 규격 → 판매 사이트 방향은 없다
+    dispatchSizeSelection({ type: 'applySalesSite', salesSite: next });
+  };
+
+  const submitJob = async () => {
     if (!canSubmit || submitInFlightRef.current) return;
     submitInFlightRef.current = true;
     let isLeaving = false;
@@ -809,6 +854,8 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
           // consentId/channelSpecId는 보내지 않는다(동의는 FE 진행 조건만 · 원본 규격은 채널 규격 없음).
           // OTC 종류도 JobPatch에 필드가 없어 보내지 않는다(BLOCKED — DATA CONTRACT, 화면에 안내).
           keywords,
+          // 판매 사이트 — 저장 계약 확정 전에는 빈 값이다(필드 이름을 짐작해 보내지 않는다 · channelSpecId로 대신하지 않는다)
+          ...buildSalesSitePatchFields(salesSite),
         },
       });
       await syncServerOrder(jobId);
@@ -1304,6 +1351,40 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                 </SizeSelection>
               </div>
 
+              {/* 판매 사이트(PRD v3.6.4 F-CH-12) — 규격과 독립, 원본 유지에서도 보인다. 선택 사항이라 * 없음.
+                  전용 Figma 프레임이 없어 N1 국가·언어 select와 같은 드롭다운과 FieldLabel을 그대로 쓴다 */}
+              <div className="flex flex-col gap-1" data-testid="n1-sales-site">
+                <div className="mb-1">
+                  <label htmlFor="n1-sales-site-select">
+                    <FieldLabel>판매 사이트</FieldLabel>
+                  </label>
+                </div>
+                <div className="relative">
+                  <select
+                    id="n1-sales-site-select"
+                    ref={salesSiteSelectRef}
+                    value={salesSite ?? ''}
+                    onChange={(e) => handleSalesSiteChange(e.target.value)}
+                    aria-describedby={salesSite && !isSalesSiteSaved() ? 'n1-sales-site-unsaved' : undefined}
+                    className="h-[39px] w-full appearance-none truncate rounded-[6px] border border-[#eaeaea] bg-white pr-9 pl-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
+                  >
+                    <option value="">선택 안 함</option>
+                    {SALES_SITE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                  <div className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2">
+                    <ChevronDownIcon />
+                  </div>
+                </div>
+                {/* 서버에 저장되지 않는 동안에는 사이트 규칙 검사를 한 것처럼 보이지 않게 알린다(Figma 없음 — 보완 문구) */}
+                {salesSite && !isSalesSiteSaved() && (
+                  <p id="n1-sales-site-unsaved" data-testid="n1-sales-site-unsaved" className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
+                    판매 사이트는 아직 작업에 저장되지 않아 이번 작업에서는 사이트 규칙을 검사하지 않아요.
+                  </p>
+                )}
+              </div>
+
               <div className="flex flex-col gap-1">
                 <div className="mb-1">
                   <FieldLabel>핵심 키워드</FieldLabel>
@@ -1459,6 +1540,14 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
             </div>
           </div>
       </div>
+
+      {salesSiteConfirmOpen && (
+        <SalesSiteConfirmDialog
+          onPickSite={handlePickSalesSite}
+          onProceed={handleProceedWithoutSalesSite}
+          returnFocusRef={salesSiteSelectRef}
+        />
+      )}
 
       {/* 카테고리 선택 모달 (Figma 381:6293) */}
       {categoryModalOpen && (
