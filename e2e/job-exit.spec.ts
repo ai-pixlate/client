@@ -820,9 +820,11 @@ for (const [width, height] of [[1920, 1080], [1280, 720]] as const) {
       const panel = await box('processing-panel');
       expect([header.x, header.y, header.width, header.height]).toEqual([0, 0, width, 72]);
       expect([steps.x, steps.y, steps.width, steps.height]).toEqual([48, 96, 44, height - 156]);
-      expect(panel.y).toBe(96);
+      // 처리 패널은 헤더 바로 아래 y72 — 2026-11-30 디자인 결정(헤더 아래 24 여백 제거 · Figma 1821:46419 · 1821:48003 · 1002b04). 진행 단계는 y96 그대로
+      expect(panel.y).toBe(72);
+      expect(panel.y).toBeGreaterThanOrEqual(header.y + header.height);
       expect(panel.x).toBeGreaterThanOrEqual(steps.x + steps.width);
-      if (width === 1920) expect([panel.x, panel.width, panel.height]).toEqual([120, 1740, 924]);
+      if (width === 1920) expect([panel.x, panel.width, panel.height]).toEqual([120, 1740, 948]); // Figma 패널 1740×948(이전 924)
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
       await page.screenshot({ path: test.info().outputPath(`${step}-${width}x${height}.png`) });
     });

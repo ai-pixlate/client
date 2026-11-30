@@ -3,7 +3,7 @@ import { type Page, expect, test } from '@playwright/test';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 // ─────────────────────────────────────────────────────────────────
-// N2·N4 전체 실패 화면 (Figma 793:4890 · 795:4820) — Chromium. 위치는 최신 shell(헤더 72 · 패널 y96)인 793:4890 기준이다 —
+// N2·N4 전체 실패 화면 (Figma 793:4890 · 795:4820) — Chromium. 위치는 최신 shell(헤더 72 · 패널 y72 — 2026-11-30 디자인 결정)인 793:4890 기준이다 —
 // 795:4820 은 예전 헤더 92 · 패널 y116 이라 위치값은 쓰지 않고, N4 도 같은 위치를 확인한다.
 // 폴링 응답의 currentStep·jobStatus·items 만 고정한다. [다시 시도]는 재시도 계약 연동 전까지 동작이 없다.
 // [중단](POST /abort → N3·N1 복귀)의 요청·복귀·오류 처리는 e2e/processing-abort.spec.ts 가 맡는다.
