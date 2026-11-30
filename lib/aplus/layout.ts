@@ -2,8 +2,9 @@
  * A+ 모듈 배치 계산 — 규격 원본 좌표계 970×300 에서 요소(구역·이미지·글·장식)의 상자를 정한다.
  *
  * - 좌표는 항상 렌더 좌표(970×300)다. 화면 확대·축소는 렌더러 컴포넌트 바깥에서만 한다(aplus-module.tsx).
- * - 치수는 고정 규격(spec.json regions)에서 읽는다. 규격에 없는 계산(반복 칸 나누기·카드 여백·타임라인 높이 등)은
- *   실험용 참고 렌더러(server docs/ai-experiments/tools/aplus_review/renderer/layout.py)의 값을 「잠정」으로 쓰고 notes 에 남긴다.
+ * - 치수는 고정 규격(spec.json regions)에서 읽는다. 규격에 없는 값(글자 크기·굵기·줄 높이·정렬·칸 여백·카드·번호·타임라인 등)은
+ *   공통 디자인 JSON(design-source.ts APLUS_DESIGN — 참고 렌더러 기본값을 옮긴 시제품 디자인)에서 읽고, 계산 규칙만 여기 둔다.
+ *   notes 의 「잠정」 표기는 그 값이 확정 디자인이 아니라는 뜻이다.
  *   참고 렌더러의 자동 글자 축소(fit.js)는 가져오지 않는다 — 글은 줄이거나 자르지 않고 상자는 고정, 넘친 글은 그대로 보인다.
  * - mirror(배치 반전, 참고 렌더러 Layout 과 같은 규칙):
  *   사진 구역이 한쪽에 있는 템플릿 → 사진 구역·사진은 x → 970 − x − w 로 옮기고, 글 쪽은 사진 구역 너비만큼 통째로 민다.
@@ -17,7 +18,8 @@
  */
 
 import { type AplusFit, type AplusImageValue, type AplusModuleValue, checkAplusModuleAgainstSpec } from './plan-adapter.ts';
-import { APLUS_PROVISIONAL_LINE_HEIGHT as LH, APLUS_PROVISIONAL_WEIGHT as WT } from './provisional-style.ts';
+import { type AplusDesignBox, type AplusDesignTextRef, aplusDesignTemplate, resolveAplusDesignText } from './design.ts';
+import { APLUS_DESIGN } from './design-source.ts';
 import { type AplusSpec, type AplusSpecTemplate, getAplusRegion, getAplusTemplate } from './spec.ts';
 
 export const APLUS_CANVAS = { width: 970, height: 300 } as const;
@@ -147,6 +149,14 @@ class SpecRegionMissing extends Error {
   }
 }
 
+const D = APLUS_DESIGN;
+const WT = D.weight;
+const LH = D.lineHeight;
+/** 디자인 글 스타일 자리 → 렌더러 스타일(덧붙일 값은 extra) */
+const ts = (ref: AplusDesignTextRef, extra: Partial<AplusTextStyle> = {}) => ({ ...resolveAplusDesignText(D, ref), ...extra });
+const tpl = <T>(template: string) => aplusDesignTemplate<T>(D, template);
+type TextRef = AplusDesignTextRef;
+
 const DEFAULT_STYLE: Omit<AplusTextStyle, 'fontSize'> = {
   fontWeight: WT.body,
   lineHeight: LH.body,
@@ -233,17 +243,18 @@ class Frame {
   }
 
   card(i: number, x: number, w: number, top: number, bottom: number) {
-    // 참고 card_box: 칸 안쪽 4px 여백
-    this.add({ kind: 'card', id: `card:${i}`, box: { x: x + 4, y: top, w: w - 8, h: bottom - top } });
+    // 참고 card_box: 칸 안쪽 여백(디자인 elements.card.inset)
+    const inset = D.elements.card.inset;
+    this.add({ kind: 'card', id: `card:${i}`, box: { x: x + inset, y: top, w: w - inset * 2, h: bottom - top } });
   }
 }
 
 type Builder = (f: Frame, m: AplusModuleValue) => void;
 
 const lines = (h: number, size: number, lh: number) => Math.max(1, Math.floor((h + 0.5) / (size * lh)));
-const HEAD30 = { fontSize: 30, fontWeight: WT.headline, lineHeight: LH.headline, maxLines: 1 } as const;
-const CENTER_TITLE30 = { ...HEAD30, align: 'center' } as const;
-const LABEL_STYLE = { fontSize: 12, fontWeight: WT.label, lineHeight: LH.headline, uppercase: true, letterSpacingEm: 0.16, tone: 'accent' } as const;
+/** 레이아웃별 글 정렬(디자인 templates[].alignByLayout) — 없으면 왼쪽 */
+const alignOf = (alignByLayout: Record<string, 'left' | 'center'> | undefined, layout: string): 'left' | 'center' => alignByLayout?.[layout] ?? 'left';
+const box = (b: AplusDesignBox): AplusBox => ({ x: b.x, y: b.y, w: b.w, h: b.h });
 
 /** 고정 라벨(3A·7A, label_source fixed)은 규격 default_label, 브랜드명(1A)은 데이터가 없으면 비운다 */
 function labelText(f: Frame, m: AplusModuleValue): { text: string | null; fromSpec: boolean } {
@@ -266,7 +277,8 @@ const buildS1: Builder = (f, m) => {
   const sub = f.region('한 줄 설명 (추가 요소)');
   const body = f.region('Body Text - Main');
   const col = f.m({ x: lab.x, y: lab.y, w: body.w, h: body.y + body.h - lab.y });
-  const align = m.layout === 'center' ? 'center' : 'left';
+  const T = tpl<{ alignByLayout?: Record<string, 'left' | 'center'>; headline: TextRef; subheadline: TextRef; body: TextRef }>(m.template);
+  const align = alignOf(T.alignByLayout, m.layout);
   const label = labelText(f, m);
   f.add({
     kind: 'flow',
@@ -274,15 +286,15 @@ const buildS1: Builder = (f, m) => {
     box: col,
     vcenter: m.layout === 'vcenter',
     slots: [
-      { key: 'label', marginTop: 0, height: lab.h, text: f.makeText('label', label.text, col, { ...LABEL_STYLE, align }, { fromSpec: label.fromSpec }) },
-      { key: 'headline', marginTop: head.y - (lab.y + lab.h), minHeight: head.h, text: f.makeText('headline', m.headline?.text, col, { fontSize: 32, fontWeight: WT.headline, lineHeight: LH.headline, maxLines: 2, align }) },
+      { key: 'label', marginTop: 0, height: lab.h, text: f.makeText('label', label.text, col, ts('label', { align }), { fromSpec: label.fromSpec }) },
+      { key: 'headline', marginTop: head.y - (lab.y + lab.h), minHeight: head.h, text: f.makeText('headline', m.headline?.text, col, ts(T.headline, { align })) },
       {
         key: 'subheadline',
         marginTop: sub.y - (head.y + head.h),
         minHeight: sub.h,
-        text: f.makeText('subheadline', m.subheadline?.text, col, { fontSize: 18, fontWeight: WT.item, lineHeight: LH.headline, maxLines: 1, align, tone: m.template === '3A' ? 'accent' : 'text' }),
+        text: f.makeText('subheadline', m.subheadline?.text, col, ts(T.subheadline, { align })),
       },
-      { key: 'body', marginTop: body.y - (sub.y + sub.h), text: f.makeText('body', m.body?.text, col, { fontSize: 16, lineHeight: LH.bodyLong, maxLines: 3, align, tone: 'muted' }) },
+      { key: 'body', marginTop: body.y - (sub.y + sub.h), text: f.makeText('body', m.body?.text, col, ts(T.body, { align })) },
     ],
   });
   f.notes.push(`글 칸을 위에서부터 쌓음(제목 2줄이면 아래 글이 내려감) — 묶음 자리 y ${lab.y}~${body.y + body.h}. 칸 간격은 규격 좌표, 글자 크기는 규격 메모`);
@@ -293,37 +305,35 @@ const buildS1: Builder = (f, m) => {
 // ---------------------------------------------------------------- 1B
 /** 사진 970×300 전체 + 글(제목 36·1줄, 본문 16·2줄). mirror 는 글 상자 위치만 반대편으로 */
 const build1B: Builder = (f, m) => {
+  const T = tpl<{ headline: TextRef; body: TextRef }>('1B');
   f.image('image', m.image, f.take('Add Image - 970×300'));
-  f.text('headline', m.headline?.text, f.take('Headline - Main'), { fontSize: 36, fontWeight: WT.headline, lineHeight: LH.headline, maxLines: 1 }, { overlay: true });
-  f.text('body', m.body?.text, f.take('Body Text - Main'), { fontSize: 16, lineHeight: LH.bodyLong, maxLines: 2, tone: 'muted' }, { overlay: true });
+  f.text('headline', m.headline?.text, f.take('Headline - Main'), ts(T.headline), { overlay: true });
+  f.text('body', m.body?.text, f.take('Body Text - Main'), ts(T.body), { overlay: true });
   f.notes.push('글은 사진 위에 얹는 설계(겹침 진단 제외). 「글 얹기 상자」 반투명 배경은 켜는 값이 AI 데이터에 없어 그리지 않음 — 사진 위 글 대비는 실제 사진으로 확인 필요');
 };
 
 // ---------------------------------------------------------------- 2A
 const build2A: Builder = (f, m) => {
+  const T = tpl<{ headline: TextRef; body: TextRef; bullet: TextRef; single: { headlineBox: AplusDesignBox; headline: TextRef; bodyBox: AplusDesignBox; body: TextRef } }>('2A');
   f.zoneAndPhoto('제품 사진 구역', m);
   if (m.layout === 'single') {
-    // 참고 렌더러 대표 하나: 글 쪽(48~548)에 제목 32px 2줄 + 문단 16px 4줄
-    f.text('headline', m.headline?.text, f.m({ x: 48, y: 58, w: 500, h: 80 }), { fontSize: 32, fontWeight: WT.headline, lineHeight: LH.headline, maxLines: 2 });
-    f.text('body', m.body?.text, f.m({ x: 48, y: 150, w: 500, h: 96 }), { fontSize: 16, lineHeight: LH.bodyLong, maxLines: 4, tone: 'muted' });
+    // 참고 렌더러 대표 하나: 글 쪽(48~548)에 제목 2줄 + 문단 4줄(상자·글 스타일은 디자인 templates.2A.single)
+    f.text('headline', m.headline?.text, f.m(box(T.single.headlineBox)), ts(T.single.headline));
+    f.text('body', m.body?.text, f.m(box(T.single.bodyBox)), ts(T.single.body));
     f.notes.push('대표 하나(single): 제목 상자 48,58,500,80 · 본문 상자 48,150,500,96 은 규격에 없는 참고 렌더러 잠정값');
     return;
   }
-  f.text('headline', m.headline?.text, f.take('Headline - Main'), HEAD30);
-  f.text('body', m.body?.text, f.take('Body Text - Main'), { fontSize: 15, lineHeight: LH.body, maxLines: 1, tone: 'muted' });
+  f.text('headline', m.headline?.text, f.take('Headline - Main'), ts(T.headline));
+  f.text('body', m.body?.text, f.take('Body Text - Main'), ts(T.body));
   const area = f.region('Bullet Point 1~3(4)');
   const icons = f.region('체크 아이콘 (추가 요소)');
   const rowH = area.h / m.items.length;
+  const check = D.elements.check;
+  const bullet = ts(T.bullet);
   m.items.forEach((it, i) => {
     const top = area.y + i * rowH;
-    f.add({ kind: 'check', id: `check:${i}`, box: f.m({ x: icons.x + 1, y: top + (rowH - 28) / 2, w: 28, h: 28 }) });
-    f.text(`items[${i}].title`, it.title?.text, f.m({ x: area.x, y: top, w: area.w, h: rowH }), {
-      fontSize: 17,
-      fontWeight: WT.item,
-      lineHeight: LH.bullet,
-      verticalCenter: true,
-      maxLines: lines(rowH, 17, LH.bullet),
-    });
+    f.add({ kind: 'check', id: `check:${i}`, box: f.m({ x: icons.x + check.offsetX, y: top + (rowH - check.size) / 2, w: check.size, h: check.size }) });
+    f.text(`items[${i}].title`, it.title?.text, f.m({ x: area.x, y: top, w: area.w, h: rowH }), { ...bullet, maxLines: lines(rowH, bullet.fontSize, bullet.lineHeight ?? LH.body) });
   });
   f.notes.push('불릿 칸은 「칸 높이 ÷ 개수」로 나눔(규격 메모). 체크 원 28px 를 줄마다 세로 가운데에 둠');
 };
@@ -331,22 +341,25 @@ const build2A: Builder = (f, m) => {
 // ---------------------------------------------------------------- 2B
 /** 왼쪽 줄 2~4개: 아이콘 원 52 + 소제목(20) + 설명(15·1줄). zigzag 는 2·4번째 줄을 48px 들여씀 */
 const build2B: Builder = (f, m) => {
+  const T = tpl<{ iconSize: number; titleBodyGap: number; zigzagIndent: number; title: TextRef; body: TextRef }>('2B');
   f.zoneAndPhoto('사진 구역', m);
   const icons = f.region('아이콘 1~3 (추가 요소)');
   const area = f.region('Subheadline - 1~3');
-  const th = 20 * LH.headline;
-  const bh = 15 * LH.stepBody;
-  const gap = 4;
+  const title = ts(T.title);
+  const bodyStyle = ts(T.body);
+  const th = title.fontSize * (title.lineHeight ?? LH.body);
+  const bh = bodyStyle.fontSize * (bodyStyle.lineHeight ?? LH.body);
+  const gap = T.titleBodyGap;
   const rowH = area.h / m.items.length;
   const zig = m.layout === 'zigzag';
   m.items.forEach((it, i) => {
     const top = area.y + i * rowH;
     const gh = th + (it.body ? gap + bh : 0);
     const gy = top + (rowH - gh) / 2;
-    const ind = zig && i % 2 === 1 ? 48 : 0;
-    f.image(`items[${i}].image`, it.image, f.m({ x: icons.x + ind, y: top + (rowH - 52) / 2, w: 52, h: 52 }), 'circle');
-    f.text(`items[${i}].title`, it.title?.text, f.m({ x: area.x + ind, y: gy, w: area.w - ind, h: th }), { fontSize: 20, fontWeight: WT.headline, lineHeight: LH.headline });
-    f.text(`items[${i}].body`, it.body?.text, f.m({ x: area.x + ind, y: gy + th + gap, w: area.w - ind, h: bh }), { fontSize: 15, lineHeight: LH.stepBody, tone: 'muted' });
+    const ind = zig && i % 2 === 1 ? T.zigzagIndent : 0;
+    f.image(`items[${i}].image`, it.image, f.m({ x: icons.x + ind, y: top + (rowH - T.iconSize) / 2, w: T.iconSize, h: T.iconSize }), 'circle');
+    f.text(`items[${i}].title`, it.title?.text, f.m({ x: area.x + ind, y: gy, w: area.w - ind, h: th }), title);
+    f.text(`items[${i}].body`, it.body?.text, f.m({ x: area.x + ind, y: gy + th + gap, w: area.w - ind, h: bh }), bodyStyle);
   });
   f.notes.push('줄 높이 = 구역 높이 ÷ 개수, 제목·설명 묶음을 줄 안에서 세로 가운데(참고 렌더러 잠정). 항목 이미지가 없으면 아이콘 자리를 비움(뜻 아이콘을 만들지 않음 — AI 항목에 icon 필드 없음)');
   if (zig) f.notes.push('지그재그: 2·4번째 줄을 48px 들여씀(참고 렌더러 잠정) — 글 칸 너비도 48px 줄어듦');
@@ -355,16 +368,18 @@ const build2B: Builder = (f, m) => {
 // ---------------------------------------------------------------- 3B
 /** 왼쪽: 모듈 제목(30) + 가로 2~4칸(아이콘·사진 80×80, 칸 제목 16, 설명 13·2줄, 가운데). 오른쪽 사진 구역 */
 const build3B: Builder = (f, m) => {
+  const T = tpl<{ headline: TextRef; iconSize: number; textInsetX: number; title: TextRef; body: TextRef }>('3B');
   f.zoneAndPhoto('제품 사진 구역', m);
-  f.text('headline', m.headline?.text, f.take('Headline Text - Module'), HEAD30);
+  f.text('headline', m.headline?.text, f.take('Headline Text - Module'), ts(T.headline));
   const yi = f.region('Add Image 1~3 (아이콘)').y;
   const rt = f.region('Headline Text - 1~3');
   const rb = f.region('Body Text - 1~3');
+  const inset = T.textInsetX;
   f.columns('Add Image 1~3 (아이콘)', m.items.length).forEach(({ x, w }, i) => {
     const it = m.items[i];
-    f.image(`items[${i}].image`, it.image, { x: x + (w - 80) / 2, y: yi, w: 80, h: 80 });
-    f.text(`items[${i}].title`, it.title?.text, { x: x + 6, y: rt.y, w: w - 12, h: rt.h }, { fontSize: 16, fontWeight: WT.item, lineHeight: LH.stepTitle, align: 'center' });
-    f.text(`items[${i}].body`, it.body?.text, { x: x + 6, y: rb.y, w: w - 12, h: rb.h }, { fontSize: 13, lineHeight: LH.stepBody, align: 'center', maxLines: 2, tone: 'muted' });
+    f.image(`items[${i}].image`, it.image, { x: x + (w - T.iconSize) / 2, y: yi, w: T.iconSize, h: T.iconSize });
+    f.text(`items[${i}].title`, it.title?.text, { x: x + inset, y: rt.y, w: w - inset * 2, h: rt.h }, ts(T.title));
+    f.text(`items[${i}].body`, it.body?.text, { x: x + inset, y: rb.y, w: w - inset * 2, h: rb.h }, ts(T.body));
   });
   f.notes.push('칸 너비 = 아이콘 구역 ÷ 개수, 아이콘 80 가운데 · 글 칸 좌우 6px 여백(참고 렌더러 잠정). 항목 이미지가 없으면 아이콘 자리를 비움');
 };
@@ -372,42 +387,50 @@ const build3B: Builder = (f, m) => {
 // ---------------------------------------------------------------- 4A
 /** 인증 마크 원 96 · 제목(30·1~2줄, 세로 가운데) · 본문(16·3줄). mark 가 없으면 마크를 그리지 않는다 */
 const build4A: Builder = (f, m) => {
+  const T = tpl<{ alignByLayout?: Record<string, 'left' | 'center'>; headline: TextRef; body: TextRef }>('4A');
   f.zoneAndPhoto('사진 구역', m);
-  const align = m.layout === 'center' ? 'center' : 'left';
+  const align = alignOf(T.alignByLayout, m.layout);
   f.image('mark', m.mark, f.take('인증 마크 (추가 요소)'), 'circle');
   if (!m.mark) f.notes.push('mark 없음 — 인증 마크를 그리지 않음(참고 렌더러의 체크 링 대체 그림을 쓰지 않음)');
-  f.text('headline', m.headline?.text, f.take('Headline - Main'), { ...HEAD30, maxLines: 2, verticalCenter: true, align });
-  f.text('body', m.body?.text, f.take('Body Text - Main'), { fontSize: 16, lineHeight: LH.bodyLong, maxLines: 3, align, tone: 'muted' });
+  f.text('headline', m.headline?.text, f.take('Headline - Main'), ts(T.headline, { align }));
+  f.text('body', m.body?.text, f.take('Body Text - Main'), ts(T.body, { align }));
   if (m.layout === 'center') f.notes.push('가운데 정렬: 글만 가운데 정렬, 상자 위치는 그대로(참고 렌더러)');
 };
 
 // ---------------------------------------------------------------- 4B
 const build4B: Builder = (f, m) => {
-  f.text('headline', m.headline?.text, f.take('모듈 제목 (추가 요소)'), CENTER_TITLE30);
+  const T = tpl<{
+    headline: TextRef;
+    beforeAfter: { imageWidth: number; labelInsetX: number; labelInsetBottom: number; labelWidth: number; labelHeight: number; label: TextRef };
+    columns: { imageSize: number; textInsetX: number; cardTop: number; cardBottom: number; title: TextRef };
+  }>('4B');
+  f.text('headline', m.headline?.text, f.take('모듈 제목 (추가 요소)'), ts(T.headline));
   if (m.mode === 'before_after') {
+    const ba = T.beforeAfter;
     const a = f.take('전후일 때');
-    const xs = [a.x, a.x + a.w - 400];
+    const xs = [a.x, a.x + a.w - ba.imageWidth];
     m.items.forEach((it, i) => {
-      const img = { x: xs[i] ?? a.x, y: a.y, w: 400, h: a.h };
+      const img = { x: xs[i] ?? a.x, y: a.y, w: ba.imageWidth, h: a.h };
       f.image(`items[${i}].image`, it.image, img);
-      f.text(`items[${i}].title`, it.title?.text, { x: img.x + 12, y: img.y + img.h - 12 - 28, w: 376, h: 28 }, {
-        fontSize: 13,
-        fontWeight: WT.pill,
-        lineHeight: LH.pill,
-        tone: 'pill',
-        uppercase: true,
-      }, { overlay: true });
+      f.text(
+        `items[${i}].title`,
+        it.title?.text,
+        { x: img.x + ba.labelInsetX, y: img.y + img.h - ba.labelInsetBottom - ba.labelHeight, w: ba.labelWidth, h: ba.labelHeight },
+        ts(ba.label),
+        { overlay: true },
+      );
     });
     f.notes.push('전후 이미지 2칸 400×172 는 규격 메모, 라벨을 이미지 왼쪽 아래(여백 12 · 높이 28 · 13px 대문자 알약)에 얹는 것은 참고 렌더러 잠정값');
     return;
   }
+  const c = T.columns;
   const ri = f.region('Add Image 1~4');
   const rt = f.region('Headline - 1~4');
   f.columns('Add Image 1~4', m.items.length).forEach(({ x, w }, i) => {
     const it = m.items[i];
-    if (m.layout === 'cards') f.card(i, x, w, ri.y - 10, rt.y + rt.h + 6);
-    f.image(`items[${i}].image`, it.image, { x: x + (w - 120) / 2, y: ri.y, w: 120, h: 120 });
-    f.text(`items[${i}].title`, it.title?.text, { x: x + 8, y: rt.y, w: w - 16, h: rt.h }, { fontSize: 16, fontWeight: WT.item, lineHeight: LH.headline, align: 'center', maxLines: 2 });
+    if (m.layout === 'cards') f.card(i, x, w, ri.y - c.cardTop, rt.y + rt.h + c.cardBottom);
+    f.image(`items[${i}].image`, it.image, { x: x + (w - c.imageSize) / 2, y: ri.y, w: c.imageSize, h: c.imageSize });
+    f.text(`items[${i}].title`, it.title?.text, { x: x + c.textInsetX, y: rt.y, w: w - c.textInsetX * 2, h: rt.h }, ts(c.title));
   });
   f.notes.push('칸 너비 = 이미지 구역 ÷ 개수, 이미지 120 가운데 · 글 칸 좌우 8px(참고 렌더러 잠정)');
   if (m.layout === 'cards') f.notes.push('cards: 칸마다 연한 카드(모서리 12 · 칸 안쪽 4px · 위 10 / 아래 6 여백 — 참고 렌더러 잠정)');
@@ -416,32 +439,36 @@ const build4B: Builder = (f, m) => {
 // ---------------------------------------------------------------- 5A
 /** 제목(선택, 24) + 스와치 2~12개: 6개 이하 지름 96 한 줄 / 7~12개 지름 64 두 줄. chips 는 둥근 사각 */
 const build5A: Builder = (f, m) => {
-  f.text('headline', m.headline?.text, f.take('Headline - Main (선택)'), { fontSize: 24, fontWeight: WT.headline, lineHeight: LH.swatchHeadline });
+  const T = tpl<{ headline: TextRef; caption: TextRef; captionInsetX: number; singleRow: { maxItems: number; diameter: number }; twoRows: { diameter: number; gap: number } }>('5A');
+  f.text('headline', m.headline?.text, f.take('Headline - Main (선택)'), ts(T.headline));
   const sw = f.take('Add Image 1~n (스와치)');
   const cap = f.take('Caption 1~n');
   const n = m.items.length;
-  const ch = 14 * LH.caption;
+  const captionStyle = ts(T.caption);
+  const ch = captionStyle.fontSize * (captionStyle.lineHeight ?? LH.body);
+  const ci = T.captionInsetX;
   const chip = m.layout === 'chips';
   const swatch = (i: number, box: AplusBox) => {
     const it = m.items[i];
     const objectFit = it.image ? resolveAplusImageFit(it.image, f.resolve(`items[${i}].image`, it.image)) : 'cover';
     f.add({ kind: 'swatch', id: `swatch:${i}`, field: `items[${i}]`, box, color: it.color, image: it.image, objectFit, chip });
   };
-  const caption = (i: number, box: AplusBox) => f.text(`items[${i}].title`, m.items[i].title?.text, box, { fontSize: 14, fontWeight: WT.item, lineHeight: LH.caption, align: 'center' });
-  if (n <= 6) {
-    const d = 96;
+  const caption = (i: number, b: AplusBox) => f.text(`items[${i}].title`, m.items[i].title?.text, b, captionStyle);
+  if (n <= T.singleRow.maxItems) {
+    const d = T.singleRow.diameter;
     const cw = sw.w / n;
     for (let i = 0; i < n; i += 1) {
       const x = sw.x + i * cw;
       swatch(i, { x: x + (cw - d) / 2, y: sw.y + sw.h - d, w: d, h: d });
-      caption(i, { x: x + 4, y: cap.y, w: cw - 8, h: ch });
+      caption(i, { x: x + ci, y: cap.y, w: cw - ci * 2, h: ch });
     }
     f.notes.push('스와치 6개 이하: 지름 96 한 줄(규격 메모), 원을 스와치 구역 아래쪽에 붙임(참고 렌더러 잠정)');
   } else {
-    const d = 64;
+    const d = T.twoRows.diameter;
+    const g = T.twoRows.gap;
     const per = Math.ceil(n / 2);
     const cw = sw.w / per;
-    const ys = [sw.y, cap.y - 4 - d];
+    const ys = [sw.y, cap.y - g - d];
     [0, 1].forEach((r) => {
       const start = r * per;
       const count = Math.min(per, n - start);
@@ -449,7 +476,7 @@ const build5A: Builder = (f, m) => {
       for (let k = 0; k < count; k += 1) {
         const x = x0 + k * cw;
         swatch(start + k, { x: x + (cw - d) / 2, y: ys[r], w: d, h: d });
-        caption(start + k, { x: x + 4, y: ys[r] + d + 4, w: cw - 8, h: ch });
+        caption(start + k, { x: x + ci, y: ys[r] + d + g, w: cw - ci * 2, h: ch });
       }
     });
     f.notes.push('스와치 7~12개: 지름 64 두 줄(규격 메모). 색상명을 스와치마다 바로 아래에 둠 · 둘째 줄이 짧으면 가운데(참고 렌더러 잠정)');
@@ -459,9 +486,11 @@ const build5A: Builder = (f, m) => {
 };
 
 // ---------------------------------------------------------------- 5B · 7B
-function buildColumns(opts: { imageArea: string; imageSize: number; titleRegion: string; bodyRegion: string; inset: number; cardTop: number; cardBottom: number; imageShape: 'rect' }): Builder {
+function buildColumns(regions: { imageArea: string; titleRegion: string; bodyRegion: string; imageShape: 'rect' }): Builder {
   return (f, m) => {
-    f.text('headline', m.headline?.text, f.take('모듈 제목 (추가 요소)'), CENTER_TITLE30);
+    const T = tpl<{ headline: TextRef; imageSize: number; textInsetX: number; cardTop: number; cardBottom: number; title: TextRef; body: TextRef }>(m.template);
+    const opts = { ...regions, imageSize: T.imageSize, inset: T.textInsetX, cardTop: T.cardTop, cardBottom: T.cardBottom };
+    f.text('headline', m.headline?.text, f.take('모듈 제목 (추가 요소)'), ts(T.headline));
     const ri = f.region(opts.imageArea);
     const rt = f.region(opts.titleRegion);
     const rb = f.region(opts.bodyRegion);
@@ -469,50 +498,63 @@ function buildColumns(opts: { imageArea: string; imageSize: number; titleRegion:
       const it = m.items[i];
       if (m.layout === 'cards') f.card(i, x, w, ri.y - opts.cardTop, rb.y + rb.h + opts.cardBottom);
       f.image(`items[${i}].image`, it.image, { x: x + (w - opts.imageSize) / 2, y: ri.y, w: opts.imageSize, h: opts.imageSize }, opts.imageShape);
-      f.text(`items[${i}].title`, it.title?.text, { x: x + opts.inset, y: rt.y, w: w - opts.inset * 2, h: rt.h }, { fontSize: 16, fontWeight: WT.item, lineHeight: LH.stepTitle, align: 'center' });
-      f.text(`items[${i}].body`, it.body?.text, { x: x + opts.inset, y: rb.y, w: w - opts.inset * 2, h: rb.h }, { fontSize: 13, lineHeight: LH.stepBody, align: 'center', maxLines: 2, tone: 'muted' });
+      f.text(`items[${i}].title`, it.title?.text, { x: x + opts.inset, y: rt.y, w: w - opts.inset * 2, h: rt.h }, ts(T.title));
+      f.text(`items[${i}].body`, it.body?.text, { x: x + opts.inset, y: rb.y, w: w - opts.inset * 2, h: rb.h }, ts(T.body));
     });
     f.notes.push(`칸 너비 = 이미지 구역 ÷ 개수, 이미지 ${opts.imageSize} 가운데 · 글 칸 좌우 ${opts.inset}px(참고 렌더러 잠정). 항목 이미지가 없으면 그 자리를 비움`);
     if (m.layout === 'cards') f.notes.push(`cards: 칸마다 연한 카드(모서리 12 · 칸 안쪽 4px · 위 ${opts.cardTop} / 아래 ${opts.cardBottom} 여백 — 참고 렌더러 잠정)`);
   };
 }
 
-const build5B = buildColumns({ imageArea: 'Add Image 1~4', imageSize: 140, titleRegion: 'Headline - 1~4', bodyRegion: 'Body Text - 1~4', inset: 6, cardTop: 8, cardBottom: 6, imageShape: 'rect' });
-const build7B = buildColumns({ imageArea: 'Add Image 1~4 (아이콘)', imageSize: 80, titleRegion: 'Headline - 1~4', bodyRegion: 'Body Text - 1~4', inset: 8, cardTop: 10, cardBottom: 8, imageShape: 'rect' });
+const build5B = buildColumns({ imageArea: 'Add Image 1~4', titleRegion: 'Headline - 1~4', bodyRegion: 'Body Text - 1~4', imageShape: 'rect' });
+const build7B = buildColumns({ imageArea: 'Add Image 1~4 (아이콘)', titleRegion: 'Headline - 1~4', bodyRegion: 'Body Text - 1~4', imageShape: 'rect' });
 
 // ---------------------------------------------------------------- 6A
 const build6A: Builder = (f, m) => {
-  f.text('headline', m.headline?.text, f.take('Headline Text - Module'), CENTER_TITLE30);
+  const T = tpl<{
+    headline: TextRef;
+    steps: { imageSize: number; numberSize: number; arrowSize: number; zigzagOffsetY: number; textInsetX: number; title: TextRef; body: TextRef };
+    timeline: { lineY: number; numberSize: number; titleY: number; bodyY: number };
+  }>('6A');
+  const st = T.steps;
+  const inset = st.textInsetX;
+  f.text('headline', m.headline?.text, f.take('Headline Text - Module'), ts(T.headline));
   const ri = f.region('Add Image 1~3');
   const rt = f.region('Headline Text - 1~3');
   const rb = f.region('Body Text - 1~3');
   const cols = f.columns('Add Image 1~3', m.items.length);
   const n = cols.length;
   if (m.layout === 'timeline') {
-    const LINE_Y = 150;
+    const tl = T.timeline;
+    const LINE_Y = tl.lineY;
+    const thick = D.elements.timelineLine.thickness;
+    const half = tl.numberSize / 2;
     const cx = (i: number) => cols[i].x + cols[i].w / 2;
-    if (n > 1) f.add({ kind: 'line', id: 'timeline', box: { x: cx(0), y: LINE_Y - 1, w: cx(n - 1) - cx(0), h: 2 } });
+    if (n > 1) f.add({ kind: 'line', id: 'timeline', box: { x: cx(0), y: LINE_Y - thick / 2, w: cx(n - 1) - cx(0), h: thick } });
     m.items.forEach((it, i) => {
       const { x, w } = cols[i];
-      f.add({ kind: 'number', id: `number:${i}`, box: { x: cx(i) - 18, y: LINE_Y - 18, w: 36, h: 36 }, n: i + 1 });
-      f.text(`items[${i}].title`, it.title?.text, { x: x + 6, y: 180, w: w - 12, h: rt.h }, { fontSize: 16, fontWeight: WT.headline, lineHeight: LH.stepTitle, align: 'center' });
-      f.text(`items[${i}].body`, it.body?.text, { x: x + 6, y: 204, w: w - 12, h: rb.h }, { fontSize: 13, lineHeight: LH.stepBody, align: 'center', maxLines: 2, tone: 'muted' });
+      f.add({ kind: 'number', id: `number:${i}`, box: { x: cx(i) - half, y: LINE_Y - half, w: tl.numberSize, h: tl.numberSize }, n: i + 1 });
+      f.text(`items[${i}].title`, it.title?.text, { x: x + inset, y: tl.titleY, w: w - inset * 2, h: rt.h }, ts(st.title));
+      f.text(`items[${i}].body`, it.body?.text, { x: x + inset, y: tl.bodyY, w: w - inset * 2, h: rb.h }, ts(st.body));
       if (it.image) f.omitted.push({ field: `items[${i}].image`, reason: '타임라인 배치는 단계 사진을 그리지 않음(참고 렌더러·참고 이미지 기준 잠정) — 규격 regions 에는 사진 칸이 있어 AI·데이터 담당 확인 필요' });
     });
     f.notes.push('타임라인 선 y150 · 단계 이름 y180 · 설명 y204 · 번호 점 36px 는 규격에 없는 참고 렌더러 잠정값. 단계 사진 미표시는 운영 정책이 아님(확인 전 잠정)');
     return;
   }
   const zig = m.layout === 'zigzag';
-  const dys = cols.map((_, i) => (zig ? (i % 2 === 0 ? -20 : 20) : 0));
+  const zy = st.zigzagOffsetY;
+  const dys = cols.map((_, i) => (zig ? (i % 2 === 0 ? -zy : zy) : 0));
+  const is = st.imageSize;
+  const ar = st.arrowSize;
   m.items.forEach((it, i) => {
     const { x, w } = cols[i];
-    const ix = x + (w - 120) / 2;
+    const ix = x + (w - is) / 2;
     const dy = dys[i];
-    f.image(`items[${i}].image`, it.image, { x: ix, y: ri.y + dy, w: 120, h: 120 });
-    f.add({ kind: 'number', id: `number:${i}`, box: { x: ix, y: ri.y + dy, w: 30, h: 30 }, n: i + 1 });
-    if (i < n - 1) f.add({ kind: 'arrow', id: `arrow:${i}`, box: { x: x + w - 11, y: ri.y + 60 - 11 + (dy + dys[i + 1]) / 2, w: 22, h: 22 } });
-    f.text(`items[${i}].title`, it.title?.text, { x: x + 6, y: rt.y + dy, w: w - 12, h: rt.h }, { fontSize: 16, fontWeight: WT.headline, lineHeight: LH.stepTitle, align: 'center' });
-    f.text(`items[${i}].body`, it.body?.text, { x: x + 6, y: rb.y + dy, w: w - 12, h: rb.h }, { fontSize: 13, lineHeight: LH.stepBody, align: 'center', maxLines: 2, tone: 'muted' });
+    f.image(`items[${i}].image`, it.image, { x: ix, y: ri.y + dy, w: is, h: is });
+    f.add({ kind: 'number', id: `number:${i}`, box: { x: ix, y: ri.y + dy, w: st.numberSize, h: st.numberSize }, n: i + 1 });
+    if (i < n - 1) f.add({ kind: 'arrow', id: `arrow:${i}`, box: { x: x + w - ar / 2, y: ri.y + is / 2 - ar / 2 + (dy + dys[i + 1]) / 2, w: ar, h: ar } });
+    f.text(`items[${i}].title`, it.title?.text, { x: x + inset, y: rt.y + dy, w: w - inset * 2, h: rt.h }, ts(st.title));
+    f.text(`items[${i}].body`, it.body?.text, { x: x + inset, y: rb.y + dy, w: w - inset * 2, h: rb.h }, ts(st.body));
   });
   f.notes.push('단계 칸 = 이미지 구역 ÷ 개수, 사진 120 가운데 · 번호 원 30 은 사진 왼쪽 위 · 칸 사이 화살표 22(규격 메모 + 참고 렌더러 잠정). 항목 사진이 없으면 사진 자리를 비움');
   if (zig) f.notes.push('지그재그: 단계 칸을 위아래 번갈아 ±20px(참고 렌더러 잠정)');
@@ -520,19 +562,24 @@ const build6A: Builder = (f, m) => {
 
 // ---------------------------------------------------------------- 6B
 const build6B: Builder = (f, m) => {
+  const T = tpl<{ headline: TextRef; prose: { body: TextRef }; steps: { numberSize: number; titleBodyGap: number; title: TextRef; body: TextRef } }>('6B');
   f.zoneAndPhoto('사진 구역', m);
-  f.text('headline', m.headline?.text, f.take('Headline - Main'), HEAD30);
+  f.text('headline', m.headline?.text, f.take('Headline - Main'), ts(T.headline));
   const nums = f.region('번호 원 (추가 요소)');
   const area = f.region('Subheadline·Body Text - Main/2/3');
   if (m.layout === 'prose') {
-    const box = f.m({ x: nums.x, y: area.y, w: area.x + area.w - nums.x, h: area.h });
-    f.text('body', m.body?.text, box, { fontSize: 16, lineHeight: LH.prose, maxLines: lines(box.h, 16, LH.prose), tone: 'muted' });
+    const proseBox = f.m({ x: nums.x, y: area.y, w: area.x + area.w - nums.x, h: area.h });
+    const prose = ts(T.prose.body);
+    f.text('body', m.body?.text, proseBox, { ...prose, maxLines: lines(proseBox.h, prose.fontSize, prose.lineHeight ?? LH.body) });
     f.notes.push('줄글형 문단 상자 = 번호 원 구역 왼쪽 ~ 단계 글 구역 오른쪽(참고 렌더러 규칙). 본문 16px · 줄 높이 1.5 는 잠정값(규격 메모 없음)');
     return;
   }
-  const th = 17 * LH.headline;
-  const bl = 14 * LH.stepBody;
-  const gap = 2;
+  const stepTitle = ts(T.steps.title);
+  const stepBody = ts(T.steps.body);
+  const th = stepTitle.fontSize * (stepTitle.lineHeight ?? LH.body);
+  const bl = stepBody.fontSize * (stepBody.lineHeight ?? LH.body);
+  const gap = T.steps.titleBodyGap;
+  const ns = T.steps.numberSize;
   const rowH = area.h / m.items.length;
   const bodyLines = Math.max(1, Math.floor((rowH - th - gap + 0.5) / bl));
   const nums2: AplusBox[] = [];
@@ -540,16 +587,17 @@ const build6B: Builder = (f, m) => {
     const top = area.y + i * rowH;
     const gh = th + (it.body ? gap + bodyLines * bl : 0);
     const gy = top + Math.max(0, (rowH - gh) / 2);
-    const num = f.m({ x: nums.x, y: gy + (th - 30) / 2, w: 30, h: 30 });
+    const num = f.m({ x: nums.x, y: gy + (th - ns) / 2, w: ns, h: ns });
     nums2.push(num);
     f.add({ kind: 'number', id: `number:${i}`, box: num, n: i + 1 });
-    f.text(`items[${i}].title`, it.title?.text, f.m({ x: area.x, y: gy, w: area.w, h: th }), { fontSize: 17, fontWeight: WT.headline, lineHeight: LH.headline });
-    f.text(`items[${i}].body`, it.body?.text, f.m({ x: area.x, y: gy + th + gap, w: area.w, h: bodyLines * bl }), { fontSize: 14, lineHeight: LH.stepBody, maxLines: bodyLines, tone: 'muted' });
+    f.text(`items[${i}].title`, it.title?.text, f.m({ x: area.x, y: gy, w: area.w, h: th }), stepTitle);
+    f.text(`items[${i}].body`, it.body?.text, f.m({ x: area.x, y: gy + th + gap, w: area.w, h: bodyLines * bl }), { ...stepBody, maxLines: bodyLines });
   });
   if (m.layout === 'timeline' && nums2.length > 1) {
     const a = nums2[0];
     const b = nums2[nums2.length - 1];
-    f.add({ kind: 'line', id: 'timeline', box: { x: a.x + a.w / 2 - 1, y: a.y + a.h / 2, w: 2, h: b.y + b.h / 2 - (a.y + a.h / 2) } });
+    const thick = D.elements.timelineLine.thickness;
+    f.add({ kind: 'line', id: 'timeline', box: { x: a.x + a.w / 2 - thick / 2, y: a.y + a.h / 2, w: thick, h: b.y + b.h / 2 - (a.y + a.h / 2) } });
     f.notes.push('세로 타임라인: 번호 점을 세로 선으로 이음(참고 렌더러)');
   }
   f.notes.push(`단계 줄 높이 = 단계 구역 ÷ 개수, 설명 최대 ${bodyLines}줄은 줄 높이에서 계산(참고 렌더러 잠정)`);
@@ -558,12 +606,13 @@ const build6B: Builder = (f, m) => {
 // ---------------------------------------------------------------- 7A
 /** 라벨 「OUR STORY」(12) · 제목(32·1줄) · 본문(15·6줄 긴 글) */
 const build7A: Builder = (f, m) => {
+  const T = tpl<{ alignByLayout?: Record<string, 'left' | 'center'>; headline: TextRef; body: TextRef }>('7A');
   f.zoneAndPhoto('사진 구역', m);
-  const align = m.layout === 'center' ? 'center' : 'left';
+  const align = alignOf(T.alignByLayout, m.layout);
   const label = labelText(f, m);
-  f.text('label', label.text, f.take('"OUR STORY" (추가 요소)'), { ...LABEL_STYLE, align }, { fromSpec: label.fromSpec });
-  f.text('headline', m.headline?.text, f.take('Headline - Main'), { fontSize: 32, fontWeight: WT.headline, lineHeight: LH.headline, align });
-  f.text('body', m.body?.text, f.take('Body Text - Main'), { fontSize: 15, lineHeight: LH.prose, maxLines: 6, align, tone: 'muted' });
+  f.text('label', label.text, f.take('"OUR STORY" (추가 요소)'), ts('label', { align }), { fromSpec: label.fromSpec });
+  f.text('headline', m.headline?.text, f.take('Headline - Main'), ts(T.headline, { align }));
+  f.text('body', m.body?.text, f.take('Body Text - Main'), ts(T.body, { align }));
   if (m.layout === 'center') f.notes.push('가운데 정렬: 글만 가운데 정렬, 상자 위치는 그대로(참고 렌더러)');
 };
 

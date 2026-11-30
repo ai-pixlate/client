@@ -28,6 +28,10 @@ import {
 } from '../lib/aplus/review.ts';
 import { aplusEvidenceHref, parseAplusDevAnnotations } from '../lib/aplus/review-annotations.ts';
 import { APLUS_SPEC_VERSION, countAplusChars, getAplusTemplate, resolveAplusCharLimits } from '../lib/aplus/spec.ts';
+import { resolveAplusDesignText } from '../lib/aplus/design.ts';
+import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_DESIGN_VERSION, APLUS_RENDERER_VERSION, findAplusDesignFile } from '../lib/aplus/design-source.ts';
+import { APLUS_DESIGN_FILES } from '../lib/aplus/design/design-files.generated.ts';
+import { APLUS_PLACEHOLDER, APLUS_PROVISIONAL_LINE_HEIGHT, APLUS_PROVISIONAL_THEME, APLUS_PROVISIONAL_WEIGHT } from '../lib/aplus/provisional-style.ts';
 
 let pass = 0;
 let fail = 0;
@@ -401,6 +405,44 @@ check('원문 쪽 칩은 출처 블록마다 따로(조건부 규제 / OCR 신�
 const rvd = buildAplusReviewModel(devPlans['DEV-3'], spec).modules.find((m) => m.slot === 6).fields.find((f) => f.fieldPath === 'items[0].body');
 check('한 칸의 출처 2개가 모두 표시 데이터와 연결됨', rvd.sources.every((x) => a0.sources.has(x.blockKey)) && rvd.sources.length === 2);
 check('근거 주소가 없으면 링크 없음 · http(s) 만 링크', aplusEvidenceHref(null) === null && aplusEvidenceHref('javascript:alert(1)') === null && aplusEvidenceHref(a0.sources.get('dev-section-6b/blk_003').evidence.evidenceUrl) !== null && a0.sources.get('dev-section-6b/blk_004').evidence.evidenceUrl === null);
+
+console.log('\n[24] 공통 디자인 JSON(판 고정 · 참조 · 산출물/개발 표시 분리)');
+{
+  const raw = read('../' + APLUS_DESIGN_SOURCE.path);
+  const sha = createHash('sha256').update(raw).digest('hex');
+  check('현재 디자인 판 파일의 실제 sha256 이 design-source 기록과 같음', sha === APLUS_DESIGN_SOURCE.sha256 && APLUS_DESIGN_SOURCE.version === APLUS_DESIGN_VERSION, sha);
+  // 생성물(내부 경로가 내려주는 text)이 실제 파일 바이트와 같다 — 재직렬화 없음 · 판마다
+  const genOk = APLUS_DESIGN_FILES.every((f) => {
+    const bytes = read('../' + f.path);
+    return Buffer.from(f.text, 'utf8').equals(bytes) && createHash('sha256').update(bytes).digest('hex') === f.sha256 && JSON.parse(f.text).designVersion === f.designVersion;
+  });
+  check(`디자인 판 ${APLUS_DESIGN_FILES.length}개 — 생성물 text·sha256 이 실제 파일 바이트와 같음(다시 만들기: node scripts/generate-aplus-design-files.mjs)`, genOk && APLUS_DESIGN_FILES.length >= 2);
+  check('판 이름은 파일마다 하나 · 없는 판은 대체 없이 null', new Set(APLUS_DESIGN_FILES.map((f) => f.designVersion)).size === APLUS_DESIGN_FILES.length && findAplusDesignFile('aplus-design@1999-01-01.1') === null);
+  check('지난 판(.1) 보존 — 디자인 수치(테마·글 스타일·템플릿)는 현재 판과 같음', (() => {
+    const old = JSON.parse(findAplusDesignFile('aplus-design@2026-11-30.1').text);
+    return JSON.stringify([old.theme, old.weight, old.lineHeight, old.textStyles, old.templates]) === JSON.stringify([APLUS_DESIGN.theme, APLUS_DESIGN.weight, APLUS_DESIGN.lineHeight, APLUS_DESIGN.textStyles, APLUS_DESIGN.templates]);
+  })());
+  check('디자인 canvas 가 렌더 캔버스 970×300 과 같음', APLUS_DESIGN.canvas.width === APLUS_CANVAS.width && APLUS_DESIGN.canvas.height === APLUS_CANVAS.height);
+  check('글꼴 700 은 서버 고정본이 없어 sha256 미정으로 표시(정합 미완을 숨기지 않음)', APLUS_DESIGN.fonts.files.some((x) => x.weight === 700 && x.sha256 === null && !x.pinnedOnServer));
+  check('designVersion · rendererVersion 이 있음', /^aplus-design@/.test(APLUS_DESIGN.designVersion) && /^aplus-renderer@/.test(APLUS_RENDERER_VERSION));
+  check('디자인 JSON 이 현재 규격 판과 호환(compatibleSpecVersions)', APLUS_DESIGN.compatibleSpecVersions.includes(APLUS_SPEC_VERSION), APLUS_DESIGN.compatibleSpecVersions.join());
+  // 템플릿 값 안의 모든 글 스타일 자리(객체의 fontSize 또는 textStyles 이름)가 해석된다
+  const refs = [];
+  const walk = (v, path) => {
+    if (typeof v === 'string' && /(headline|title|body|label|caption|bullet|subheadline)$/i.test(path.split('.').pop())) refs.push([path, v]);
+    else if (v && typeof v === 'object') {
+      if (typeof v.fontSize === 'number') refs.push([path, v]);
+      else for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
+    }
+  };
+  walk(APLUS_DESIGN.templates, 'templates');
+  const bad = refs.filter(([, r]) => { try { resolveAplusDesignText(APLUS_DESIGN, r); return false; } catch { return true; } });
+  check(`템플릿 글 스타일 ${refs.length}곳 모두 해석(굵기·줄 높이 이름 · textStyles 이름)`, refs.length >= 40 && bad.length === 0, bad.map(([p]) => p).join());
+  check('구현한 템플릿 14종 모두 디자인 값이 있음', ['1A', '1B', '2A', '2B', '3A', '3B', '4A', '4B', '5A', '5B', '6A', '6B', '7A', '7B'].every((t) => APLUS_DESIGN.templates[t]));
+  check('provisional-style 의 테마·굵기·줄 높이는 디자인 JSON 값 그대로(값 두 벌 없음)', APLUS_PROVISIONAL_THEME.accent === APLUS_DESIGN.theme.accent && APLUS_PROVISIONAL_WEIGHT.headline === APLUS_DESIGN.weight.headline && APLUS_PROVISIONAL_LINE_HEIGHT.prose === APLUS_DESIGN.lineHeight.prose);
+  check('누끼 배치·다운로드 패딩은 미확정으로 표시, mirror 는 배치만', APLUS_DESIGN.imagePlacement.cutoutDone.status === 'undecided' && APLUS_DESIGN.imagePlacement.downloadPadding.status === 'undecided' && APLUS_DESIGN.imagePlacement.mirror === 'layoutOnly');
+  check('개발 화면 placeholder 색은 디자인 JSON(산출물 데이터)에 없음', !raw.toString('utf8').includes(APLUS_PLACEHOLDER.stripe) && !raw.toString('utf8').includes(APLUS_PLACEHOLDER.border));
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

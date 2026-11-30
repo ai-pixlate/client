@@ -18,8 +18,8 @@ import {
   APLUS_PROVISIONAL_CUTOUT_PLACEMENT as CUTOUT,
   APLUS_PROVISIONAL_SHAPE as SHAPE,
   APLUS_PROVISIONAL_THEME as THEME,
-  APLUS_PROVISIONAL_WEIGHT,
 } from '@/lib/aplus/provisional-style';
+import { APLUS_DESIGN as DESIGN } from '@/lib/aplus/design-source';
 
 // ─────────────────────────────────────────────────────────────────
 // A+ 모듈 HTML/CSS 렌더러 — 원본 규격(N5 섹션 조판) 렌더 경로와 분리된 A+ 전용 렌더러.
@@ -36,6 +36,10 @@ import {
 const boxStyle = (b: AplusBox): CSSProperties => ({ position: 'absolute', left: b.x, top: b.y, width: b.w, height: b.h });
 
 const TONE_COLOR = { text: THEME.text, muted: THEME.muted, accent: THEME.accentText, pill: THEME.pillText } as const;
+// 장식 요소 모양 — 공통 디자인 JSON(elements). SVG 도형 path 는 모양 정의라 코드에 둔다
+const PILL = DESIGN.elements.pill;
+const CHECK = DESIGN.elements.check;
+const NUMBER = DESIGN.elements.number;
 
 /** inFlow = 1A·3A 쌓는 글 칸 안(위치는 DOM 흐름이 정한다) */
 function TextElement({ e, inFlow = false }: { e: AplusTextElement; inFlow?: boolean }) {
@@ -67,12 +71,12 @@ function TextElement({ e, inFlow = false }: { e: AplusTextElement; inFlow?: bool
             ? {
                 display: 'inline-block',
                 maxWidth: '100%',
-                padding: '3px 12px',
-                borderRadius: 14,
+                padding: `${PILL.paddingY}px ${PILL.paddingX}px`,
+                borderRadius: PILL.radius,
                 background: THEME.pillBg,
                 color: THEME.pillText,
                 textTransform: 'uppercase',
-                letterSpacing: '0.08em',
+                letterSpacing: `${PILL.letterSpacingEm}em`,
                 whiteSpace: 'pre-line',
               }
             : { width: '100%', whiteSpace: 'pre-line', overflowWrap: 'normal', wordBreak: 'normal', textTransform: s.uppercase ? 'uppercase' : undefined }
@@ -194,7 +198,7 @@ function Element({ e, resolve }: { e: AplusElement; resolve: AplusImageResolver 
     case 'arrow':
       return (
         <div data-aplus-el={e.id} style={{ ...boxStyle(e.box), color: THEME.accent }}>
-          <svg viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="currentColor" strokeWidth={DESIGN.elements.arrow.strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M9 5l7 7-7 7" />
           </svg>
         </div>
@@ -203,9 +207,9 @@ function Element({ e, resolve }: { e: AplusElement; resolve: AplusImageResolver 
       return (
         <div
           data-aplus-el={e.id}
-          style={{ ...boxStyle(e.box), borderRadius: '50%', background: THEME.accent, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          style={{ ...boxStyle(e.box), borderRadius: '50%', background: THEME.accent, color: DESIGN.theme.onAccent, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
         >
-          <svg viewBox="0 0 24 24" width="58%" height="58%" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width={`${CHECK.iconSizePercent}%`} height={`${CHECK.iconSizePercent}%`} fill="none" stroke="currentColor" strokeWidth={CHECK.strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M5 12.5l4.5 4.5L19 7.5" />
           </svg>
         </div>
@@ -218,13 +222,13 @@ function Element({ e, resolve }: { e: AplusElement; resolve: AplusImageResolver 
             ...boxStyle(e.box),
             borderRadius: '50%',
             background: THEME.accent,
-            color: '#fff',
+            color: DESIGN.theme.onAccent,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            fontSize: 14,
-            lineHeight: 1,
-            fontWeight: APLUS_PROVISIONAL_WEIGHT.number,
+            fontSize: NUMBER.fontSize,
+            lineHeight: NUMBER.lineHeight,
+            fontWeight: DESIGN.weight[NUMBER.weight],
           }}
         >
           {e.n}
@@ -336,7 +340,7 @@ export function AplusModule({
           transformOrigin: '0 0',
           background: THEME.bg,
           color: THEME.text,
-          fontFamily: '"Pretendard", Arial, sans-serif',
+          fontFamily: DESIGN.fonts.cssFamily,
           WebkitFontSmoothing: 'antialiased',
           fontKerning: 'normal',
           overflow: clip ? 'hidden' : 'visible',
