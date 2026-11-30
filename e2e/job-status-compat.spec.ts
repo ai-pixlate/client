@@ -225,7 +225,7 @@ for (const value of ['archived', 'cancelled'] as const) {
   for (const step of ['N3', 'N6'] as const) {
     test(`취소된 작업(${value} · ${step}) — 「취소된 작업입니다」, 편집 화면 · 작업 헤더 · DELETE 없음, 폴링도 멈춘다`, async ({ page }) => {
       await installFakeServer(page, { tasks: tasksBody(value, step, value) });
-      await page.goto('/');
+      await page.goto('/archive?brandId=101');
       await page.goto(JOB_URL);
       await expect(cancelledNotice(page)).toBeVisible({ timeout: 15_000 });
       await expect(cancelledNotice(page)).toContainText('취소된 작업입니다.');
@@ -238,8 +238,9 @@ for (const value of ['archived', 'cancelled'] as const) {
       await page.waitForTimeout(4_500);
       expect(await tasksCount(page)).toBe(count);
       // 보관함으로 — 묻지 않고, 쓰기 요청이 없다
+      // 취소된 작업의 보관함 = 그 작업 브랜드(Mock brandId 101)의 M1
       await page.getByTestId('job-archived-library').click();
-      await expect(page).toHaveURL(/\/$/);
+      await expect(page).toHaveURL(/\/archive\?brandId=101$/);
       await expect(page.getByTestId('s0-exit-dialog')).toHaveCount(0);
       expect(await writes(page)).toEqual([]);
     });
@@ -486,5 +487,5 @@ test('새 서버 N5 확정 응답 processing · N6 · rendering → N6 진입 ·
   expect(seen).toContain('N6:processing:rendering');
   expect(seen).toContain('N6:review:awaiting_save');
   await page.getByRole('button', { name: '저장하고 보관함으로 이동' }).click();
-  await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/archive\?brandId=101$/, { timeout: 15_000 });
 });

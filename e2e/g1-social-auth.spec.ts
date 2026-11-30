@@ -54,10 +54,10 @@ async function loginWith(page: Page, provider: 'kakao' | 'google') {
   await expect(page.getByTestId('auth-notice')).toBeAttached();
 }
 
-/** H0 → [전체 보관함 보기] → 전체 보관함(M1 '/') — 브랜드별 M1 계약 전의 임시 경로(실제 화면 이동) */
+/** H0 → 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=) — 실제 화면 이동(soft navigation) */
 async function toLibrary(page: Page) {
-  await page.getByTestId('home-all-library').click();
-  await page.waitForURL((url) => url.pathname === '/');
+  await page.locator('[data-testid^="brand-card-link-"]').first().click();
+  await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await expect(page.getByTestId('library-add-card-link')).toHaveAttribute('href', /\/jobs\/new\?brandId=/);
 }
 
@@ -339,7 +339,8 @@ test.describe('logoutPending — 앱 진입', () => {
       [PENDING_KEY, SCENARIO_KEY, JSON.stringify({ logout: logoutSteps, expireOnce })] as const,
     );
     const auth = recordAuth(page);
-    await page.goto('/');
+    // 보호 화면(H0) 진입 — '/' 는 공개 랜딩이라 세션이 없어도 G1 로 보내지 않는다
+    await page.goto('/home');
     return auth;
   }
 

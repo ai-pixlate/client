@@ -26,6 +26,9 @@ function authError(route: Route, status: number, code: string, reason: string | 
   return route.fulfill({ status, json: { error: { code, message: 'x', retryable: status === 503, details: reason ? { reason } : null, traceId: 't' } } });
 }
 
+/** stub 셀러의 브랜드(GET /brands) — 테스트용 값 */
+const STUB_BRAND = { id: 1, nameKo: '테스트 브랜드', nameEn: 'Test Brand', overview: null, targetCustomer: null, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z' };
+
 /** 인증·앱 API 를 대신하는 서버. logout 응답은 steps 를 앞에서 하나씩 쓰고, 비면 204 */
 async function stubBackend(page: Page, logoutSteps: LogoutStep[] = []) {
   const calls: { method: string; path: string; auth: string | null }[] = [];
@@ -37,6 +40,8 @@ async function stubBackend(page: Page, logoutSteps: LogoutStep[] = []) {
     const isAuth = pathname.startsWith('/auth/') && !/\.(gif|svg)$/.test(pathname);
     if (!isApi && !isAuth) return route.continue();
     calls.push({ method: request.method(), path: pathname, auth: request.headers()['authorization'] ?? null });
+    // H0 브랜드 카드 → 그 브랜드의 M1 으로 들어가도록 브랜드 1개를 준다(그 밖의 앱 API 는 빈 목록 — 브랜드 M1 은 GET /library 를 부르지 않는다)
+    if (isApi && request.method() === 'GET' && pathname === '/brands') return route.fulfill({ json: [STUB_BRAND] });
     if (isApi) return route.fulfill({ json: [] });
     if (pathname === '/auth/login') return route.fulfill({ json: { accessToken: 'dev-token' } });
     if (pathname.endsWith('/start')) return route.fulfill({ json: { authorizeUrl: '/login/callback/kakao?code=c1&state=s1' } });
@@ -59,13 +64,14 @@ async function stubBackend(page: Page, logoutSteps: LogoutStep[] = []) {
   };
 }
 
-/** G1 → 카카오 → 콜백 → H0(로그인 후 홈, v3.6.4) → [전체 보관함 보기] → M1 */
+/** G1 → 카카오 → 콜백 → H0(로그인 후 홈, v3.6.4) → 브랜드 카드 → 그 브랜드의 M1 */
 async function loginToM1(page: Page) {
   await page.goto('/login');
   await page.getByTestId('g1-social-kakao').click();
   await page.waitForURL((url) => url.pathname === '/home');
-  await page.getByTestId('home-all-library').click();
-  await page.waitForURL((url) => url.pathname === '/');
+  // H0 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=) — 화면 이동(soft navigation)이라 세션을 다시 확인하지 않는다
+  await page.locator('[data-testid^="brand-card-link-"]').first().click();
+  await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
 }
 
@@ -77,7 +83,7 @@ test.describe('hidden — production build', () => {
 
   test('같은 스위치 값이어도 production 에서는 M1 에 임시 로그아웃 진입점이 없다', async ({ page }) => {
     await stubBackend(page);
-    await page.goto('/');
+    await page.goto('/archive');
     await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
     await page.waitForTimeout(300);
     await expect(entry(page)).toHaveCount(0);
@@ -186,7 +192,8 @@ test.describe('visible — 로컬 실서버 인증 시험 모드', () => {
       localStorage.setItem(key, '1');
     }, PENDING_KEY);
     const server = await stubBackend(page);
-    await page.goto('/');
+    // 보호 화면(H0) 진입 — '/' 는 공개 랜딩이라 G1 로 보내지 않는다
+    await page.goto('/home');
     await page.waitForURL((url) => url.pathname === '/login');
     await page.waitForTimeout(800);
     expect(server.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /auth/logout']);

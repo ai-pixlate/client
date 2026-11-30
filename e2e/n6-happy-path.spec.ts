@@ -139,8 +139,8 @@ test('render → deliverables → validation → export → download → save �
   await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   await expect(page.getByText('번역이 완료되었습니다.')).toBeVisible();
 
-  // ── save 실행 → 서버 저장 성공 뒤 보관함(M1 '/')으로 이동 ─────────
+  // ── save 실행 → 서버 저장 성공 뒤 그 작업 브랜드의 보관함(M1 /archive?brandId=101)으로 이동 ─────────
   await page.getByTestId('n6-save-button').click();
-  await expect(page).toHaveURL(/\/$/, { timeout: 10_000 });
+  await expect(page).toHaveURL(/\/archive\?brandId=101$/, { timeout: 10_000 });
   expect(requests.some((r) => r.method === 'POST' && r.path === `/jobs/${MOCK_JOB_ID}/save`)).toBe(true);
 });

@@ -40,9 +40,12 @@ const BODY: Partial<Record<Step, { testId: string; box: [number, number, number,
     { testId: 'n5-viewport', box: [120, 72, 1255, 1008] },
     { testId: 'n5-panel', box: [1427, 0, 433, 1080] },
   ],
+  // N6 도 헤더 도입 뒤 Figma 643:5523 이 다시 그려졌다(2026-11-30 metadata 재확인): Final Preview 643:5526 = 120/72/1215×948,
+  // 우측 패널 Frame 992(1815:35554) = 1404/96/456×924. 예전 값 [140,86,1195,962]·[1404,86,456,962] 은 dd1707f 헤더 추가 전 실측이라
+  // 최신 Figma·소스(n6-result-view.tsx 「최신 Figma(643:5523): 뷰어 x120 y72 …」)와 맞지 않았다
   N6: [
-    { testId: 'n6-final-preview', box: [140, 86, 1195, 962] },
-    { testId: 'n6-export-panel', box: [1404, 86, 456, 962] },
+    { testId: 'n6-final-preview', box: [120, 72, 1215, 948] },
+    { testId: 'n6-export-panel', box: [1404, 96, 456, 924] },
   ],
 };
 
@@ -188,12 +191,12 @@ test.describe('헤더 동작', () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
   // 상단 메뉴는 작업 나가기다(PRD F-JOB-07) — 같은 확인을 거친 뒤 누른 곳으로 간다. 확인 흐름 전체는 job-exit.spec.ts 가 맡는다.
-  // 로고의 PRD 목적지는 H0 홈이지만 H0 화면이 없어 보관함(/)이다
-  test('로고 → 작업 취소 확인 → / (보관함)', async ({ page }) => {
+  // 로고의 목적지는 H0 홈(/home)이다(이동 정책 lib/routes.ts)
+  test('로고 → 작업 취소 확인 → /home (H0)', async ({ page }) => {
     await openStep(page, 'N3');
     await page.getByTestId('job-header-home').click();
     await page.getByTestId('s0-exit-dialog').getByRole('button', { name: '작업 취소' }).click();
-    await page.waitForURL((url) => url.pathname === '/');
+    await page.waitForURL((url) => url.pathname === '/home');
   });
 
   test('브랜드관리 → 미저장 확인 → /brand', async ({ page }) => {
@@ -245,8 +248,9 @@ async function loginToN1(page: Page, provider: 'kakao' | 'google' = 'kakao') {
   await page.goto('/login');
   await page.getByTestId(`g1-social-${provider}`).click();
   await page.waitForURL((url) => url.pathname === '/home');
-  await page.getByTestId('home-all-library').click();
-  await page.waitForURL((url) => url.pathname === '/');
+  // H0 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=) — 화면 이동(soft navigation)
+  await page.locator('[data-testid^="brand-card-link-"]').first().click();
+  await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await page.getByTestId('library-add-card-link').click();
   await page.waitForURL((url) => url.pathname === '/jobs/new');
   await expect(page.getByTestId('job-header-title')).toHaveText('정보 입력');
@@ -416,7 +420,7 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
   });
 
   test('메뉴가 열린 채 로고 · 브라우저 뒤로 가기 — 메뉴는 닫히고 기존 작업 취소 확인이 뜬다', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/archive?brandId=101');
     await openStep(page, 'N3');
     await account(page).click();
     await page.getByTestId('job-header-home').click();
@@ -447,8 +451,8 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     // 다시 작업 화면을 열어도 이전 계정 이메일은 없다. 새 계정은 다음 401→refresh→/auth/me 가 정한다(Mock 작업 API 는 401 이 없어 미확인)
     // 이 탭은 이전 계정 화면을 버리고 새 계정 H0 로 간다 — H0 가 새 계정 세션을 확인한다
     await a.waitForURL((url) => url.pathname === '/home');
-    await a.getByTestId('home-all-library').click();
-    await a.waitForURL((url) => url.pathname === '/');
+    await a.locator('[data-testid^="brand-card-link-"]').first().click();
+    await a.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
     await a.getByTestId('library-add-card-link').click();
     await a.waitForURL((url) => url.pathname === '/jobs/new');
     await a.getByTestId('job-header-account').click();

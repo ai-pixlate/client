@@ -517,7 +517,7 @@ test.describe('N1 나가기 — 작업 유무에 따른 이탈', () => {
 
     await exitButton(page).click();
     await dialog.getByRole('button', { name: '나가기' }).click();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/home$/);
     expect(calls.filter((c) => c.method === 'DELETE')).toEqual([]);
     expect(countOf(calls, 'POST', '/jobs')).toBe(0);
   });
@@ -574,11 +574,11 @@ test.describe('N1 나가기 — 작업 유무에 따른 이탈', () => {
     for (const target of ['원본 이미지', '섹션 분해 결과', '인페인팅 결과', '번역문', '판정 근거', '수정 전후 문구', '되돌릴 수 없습니다']) {
       await expect(dialog).toContainText(target);
     }
-    await expect(dialog).toContainText('취소 후 보관함으로 이동합니다.');
+    await expect(dialog).toContainText('취소 후 홈으로 이동합니다.');
     await expect(dialog).not.toContainText('저장되지 않습니다');
     await dialog.getByRole('button', { name: '작업 취소' }).click();
 
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/home$/);
     const cancel = calls.filter((c) => c.method === 'DELETE');
     expect(cancel.map((c) => c.path)).toEqual([JOB_PATH]);
     expect(cancel[0].body).toBeNull();
@@ -587,8 +587,9 @@ test.describe('N1 나가기 — 작업 유무에 따른 이탈', () => {
 
   test('작업이 생긴 뒤 브라우저 뒤로 가기도 같은 작업 취소 확인을 거쳐 보관함으로 간다', async ({ page }) => {
     const calls = await recordApiCalls(page);
-    await page.goto('/');
-    await page.goto(`/jobs/new?brandId=${MOCK_BRAND_ID}`);
+    // 그 브랜드의 보관함에서 N1 에 들어온 것처럼 둔다 — 취소 확정 뒤 그 브랜드의 M1 로 돌아간다(Mock 브랜드 101)
+    await page.goto('/archive?brandId=101');
+    await page.goto('/jobs/new?brandId=101');
     await leaveDraftOnN1(page);
     await page.evaluate(() => history.back());
     const dialog = exitDialog(page);
@@ -600,7 +601,7 @@ test.describe('N1 나가기 — 작업 유무에 따른 이탈', () => {
 
     await page.evaluate(() => history.back());
     await dialog.getByRole('button', { name: '작업 취소' }).click();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/archive\?brandId=101$/);
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([JOB_PATH]);
   });
 

@@ -381,7 +381,7 @@ test.describe('[다음] — 보관함에서 진입(brandId 는 GET /brands 로 �
         return originalFetch(input, init);
       };
     });
-    await page.goto('/');
+    await page.goto('/archive');
     await page.getByTestId('library-add-card-link').click();
     await expect(page).toHaveURL(/\/jobs\/new\?brandId=101$/);
     await expect(page.getByTestId('n1-brand-missing')).toHaveCount(0);

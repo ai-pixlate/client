@@ -75,7 +75,7 @@ test.describe('N3 section 이미지 — 실측 크기 방어 검증', () => {
   test('4개 fixture 이미지 모두 브라우저가 실제로 로드한 naturalWidth/naturalHeight가 파일명과 일치한다', async ({
     page,
   }) => {
-    await page.goto('/');
+    await page.goto('/archive');
 
     const results = await page.evaluate(async (items) => {
       const load = (src: string) =>

@@ -136,7 +136,7 @@ test('4. 자동 취소(inactive_24h) 안내 → 보관함 이동 · 사용자 �
   await expect(page.getByTestId('job-archived-message')).toHaveText('24시간 동안 움직임이 없어 작업이 취소되었습니다.', { timeout: 15_000 });
   await expect(page.getByTestId('n5-panel')).toHaveCount(0);
   await page.getByTestId('job-archived-library').click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/archive\?brandId=101$/);
 
   for (const cancel of [{ reason: 'user' }, {}]) {
     await page.addInitScript(({ name, data }) => {

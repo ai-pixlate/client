@@ -167,7 +167,7 @@ for (const c of CASES) {
     const dialog = page.getByTestId('s0-exit-dialog');
     await expect(dialog).toHaveAccessibleName('작업을 취소할까요?');
     await dialog.getByRole('button', { name: '작업 취소' }).click();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/home$/);
     expect(deletes).toEqual([`/jobs/${MOCK_JOB_ID}`]);
   });
 

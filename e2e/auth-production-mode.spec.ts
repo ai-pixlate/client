@@ -18,6 +18,9 @@ import { type Page, expect, test } from '@playwright/test';
 const MODE = process.env.E2E_PROD_AUTH;
 test.skip(({ browserName }) => browserName !== 'chromium' || (MODE !== 'unset' && MODE !== 'session'), 'E2E_PROD_AUTH 와 맞는 production 서버에서 Chromium 으로 실행한다');
 
+/** stub 셀러의 브랜드(GET /brands) — 테스트용 값 */
+const STUB_BRAND = { id: 1, nameKo: '테스트 브랜드', nameEn: 'Test Brand', overview: null, targetCustomer: null, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z' };
+
 /** 인증·앱 API 를 대신하는 서버. 정적 자산은 그대로 보낸다 */
 async function stubBackend(page: Page) {
   const calls: string[] = [];
@@ -28,6 +31,8 @@ async function stubBackend(page: Page) {
     const isAuth = pathname.startsWith('/auth/') && !/\.(gif|svg)$/.test(pathname);
     if (!isApi && !isAuth) return route.continue();
     calls.push(`${request.method()} ${pathname}`);
+    // H0 브랜드 카드 → 그 브랜드의 M1 으로 들어가도록 브랜드 1개를 준다(그 밖의 앱 API 는 빈 목록 — 브랜드 M1 은 GET /library 를 부르지 않는다)
+    if (isApi && request.method() === 'GET' && pathname === '/brands') return route.fulfill({ json: [STUB_BRAND] });
     if (isApi) return route.fulfill({ json: [] });
     if (pathname === '/auth/login') return route.fulfill({ json: { accessToken: 'dev-token' } });
     if (pathname.endsWith('/start')) return route.fulfill({ json: { authorizeUrl: '/login/callback/kakao?code=c1&state=s1' } });
@@ -65,7 +70,7 @@ test.describe('unset — 기본 production(dev-login)', () => {
 
   test('M1 은 dev-login 으로 열리고 임시 로그아웃 버튼이 없다', async ({ page }) => {
     const calls = await stubBackend(page);
-    await page.goto('/');
+    await page.goto('/archive');
     await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
     await expect.poll(() => calls.includes('POST /auth/login')).toBe(true);
     await page.waitForTimeout(300);
@@ -97,10 +102,10 @@ test.describe('session — NEXT_PUBLIC_AUTH_MODE=session production', () => {
     const calls = await stubBackend(page);
     await page.goto('/login');
     await page.getByTestId('g1-social-kakao').click();
-    // 로그인 후 H0(v3.6.4) → [전체 보관함 보기] → M1
+    // 로그인 후 H0(v3.6.4) → 브랜드 카드 → 그 브랜드의 M1
     await page.waitForURL((url) => url.pathname === '/home');
-    await page.getByTestId('home-all-library').click();
-    await page.waitForURL((url) => url.pathname === '/');
+    await page.locator('[data-testid^="brand-card-link-"]').first().click();
+    await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
     await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
     await page.waitForTimeout(300);
     await expect(tempLogout(page)).toHaveCount(0);

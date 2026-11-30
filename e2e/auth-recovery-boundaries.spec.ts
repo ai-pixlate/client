@@ -32,10 +32,11 @@ async function loginWith(page: Page, provider: 'kakao' | 'google') {
   await page.goto('/login');
   await expect(page.getByTestId('g1-social')).toBeVisible();
   await page.getByTestId(`g1-social-${provider}`).click();
-  // 로그인 후 H0(v3.6.4) → [전체 보관함 보기]로 전체 보관함(M1 '/')에 간다 — 아래 시나리오는 보관함의 새 작업에서 시작한다
+  // 로그인 후 H0(v3.6.4) → 브랜드 카드로 그 브랜드의 M1 에 간다 — 아래 시나리오는 보관함의 새 작업(그 브랜드 N1)에서 시작한다
   await page.waitForURL((url) => url.pathname === '/home');
-  await page.getByTestId('home-all-library').click();
-  await page.waitForURL((url) => url.pathname === '/');
+  // H0 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=) — 화면 이동(soft navigation)이라 세션을 다시 확인하지 않는다
+  await page.locator('[data-testid^="brand-card-link-"]').first().click();
+  await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
 }
 
@@ -109,8 +110,9 @@ test.describe('F2 — 접근 불가 작업의 /tasks 404', () => {
     }
     expect(net.count('GET', '/jobs/999/tasks')).toBe(1);
 
+    // 없는 작업은 브랜드를 모른다 — 브랜드 없는 보관함(/archive)
     await page.getByTestId('job-not-found-library').click();
-    await page.waitForURL((url) => url.pathname === '/');
+    await page.waitForURL((url) => url.pathname === '/archive' && !url.searchParams.has('brandId'));
     await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
   });
 

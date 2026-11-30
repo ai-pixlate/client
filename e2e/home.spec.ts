@@ -75,7 +75,7 @@ test('배너는 Figma 에서 Export 한 정지 이미지를 cover 로 쓰고, �
   await expect(page.getByTestId('home-banner')).toBeVisible();
 });
 
-test('브랜드 영역 — API 브랜드만, [정보 수정]·선택 없음·카드 이동 없음, [모든 브랜드 보기] → M0, [새 브랜드 등록] → M2 등록(1:N)', async ({ page }) => {
+test('브랜드 영역 — API 브랜드만, [정보 수정]·선택 없음, 카드 → 그 브랜드 M1, [모든 브랜드 보기] → M0, [새 브랜드 등록] → M2 등록(1:N)', async ({ page }) => {
   await page.goto('/home');
   const brands = page.getByTestId('home-brands');
   await expect(brands.getByRole('heading', { name: '브랜드를 선택하세요.' })).toBeVisible();
@@ -85,17 +85,24 @@ test('브랜드 영역 — API 브랜드만, [정보 수정]·선택 없음·카
   await expect(page.getByTestId('brand-card-select-101')).toHaveCount(0);
   await expect(page.getByText(/아누아|셀리맥스|구달/)).toHaveCount(0);
 
-  // 카드 264 가 높이 242 목록 안에 가운데 놓여 위아래가 잘린다(Figma 1778:4205)
-  const list = (await page.getByTestId('home-brand-scroller').boundingBox())!;
+  // 목록 자리는 높이 242(Figma 1778:4205)이고 카드 264 는 위아래 11px 씩 그 밖으로 나온다 — 잘리지 않아 보더 4면이 다 보인다
+  //   (예전 구현은 242 자리에서 overflow-hidden 으로 잘라 위아래 보더가 사라졌다 — 2026-11-30 디자인 정합 수정)
+  const scroller = page.getByTestId('home-brand-scroller');
+  const list = (await scroller.boundingBox())!;
+  const slotArea = await scroller.evaluate((el) => el.parentElement!.getBoundingClientRect().toJSON() as { y: number; height: number });
   const card = await box(page, 'brand-card-101');
-  expect([card.width, card.height, list.height]).toEqual([400, 264, 242]);
-  expect(card.y).toBe(list.y - 11);
+  expect([card.width, card.height, slotArea.height, list.height]).toEqual([400, 264, 242, 264]);
+  expect(card.y).toBe(slotArea.y - 11);
+  expect(card.y).toBe(list.y);
 
   const add = page.getByTestId('home-new-brand');
   await expect(add).toHaveAttribute('href', '/brand?mode=create&from=home');
-  // 브랜드 카드 본문은 그 브랜드의 M1 이 계약 대기라 링크가 아니다(N1 로도 보내지 않는다)
-  await expect(page.getByTestId('brand-card-101').locator('a')).toHaveCount(0);
+  // 브랜드 카드는 그 브랜드의 M1(/archive?brandId=) 링크다(2026-11-30 확정) — 카드 안에 다른 링크·버튼은 없다(N1 로 바로 보내지 않는다)
+  await expect(page.getByTestId('brand-card-101').locator('a, button')).toHaveCount(0);
+  await expect(page.getByTestId('brand-card-link-101')).toHaveAttribute('href', '/archive?brandId=101');
   await page.getByTestId('brand-card-slot-101').click();
+  await expect(page).toHaveURL(/\/archive\?brandId=101$/);
+  await page.goBack();
   await expect(page).toHaveURL(/\/home$/);
   // 브랜드 1개라 넘치지 않아 [다음] 버튼이 없다
   await expect(page.getByTestId('home-brand-next')).toHaveCount(0);
@@ -119,7 +126,8 @@ test('최근 작업 — GET /library 저장 카드를 최신 변경순 4건까�
     'home-recent-row-9004',
   ]);
   const row = page.getByTestId('home-recent-row-9002');
-  await expect(row.getByRole('cell')).toHaveText(['비타민C 세럼', '', '일본', '일본어', '완료', /^2026\.10\.07  \d{2}:\d{2}$/]);
+  // brandName=null(Mock) — 이름을 짐작하지 않고 「—」
+  await expect(row.getByRole('cell')).toHaveText(['비타민C 세럼', '—', '일본', '일본어', '완료', /^2026\.10\.07  \d{2}:\d{2}$/]);
   await expect(row).toHaveCSS('height', '70px');
   await expect(table.locator('a, button')).toHaveCount(0);
   // Figma 예시 진행 상태를 만들지 않는다
@@ -157,14 +165,14 @@ test('브랜드 목록 조회 실패는 신규 사용자 화면이 아니라 오
   await expect(page.getByTestId('home-banner')).toBeVisible();
 });
 
-test('공통 헤더 — 로고는 홈, [브랜드 관리]는 M0, [로그아웃]은 G1 → 로그아웃 상태의 홈은 랜딩(로그인 전)', async ({ page }) => {
+test('공통 헤더 — 로고는 홈, [브랜드 관리]는 M0, [로그아웃]은 G1 → 로그아웃 상태의 서비스 첫 주소(/)는 랜딩(로그인 전)', async ({ page }) => {
   await page.goto('/home');
   await expect(page.getByTestId('app-header-home')).toHaveAttribute('href', '/home');
   await expect(page.getByTestId('app-header-brand')).toHaveAttribute('href', '/brand/select');
 
   await page.getByTestId('account-logout').click();
   await page.waitForURL('**/login');
-  await pushRoute(page, '/home');
+  await pushRoute(page, '/'); // 공개 랜딩은 '/' 다 — /home 은 로그인 후 H0
   await expect(page.getByTestId('home-landing')).toBeVisible();
   // 로그인 전에는 계정 데이터를 부르지 않는다
   await expect(page.getByTestId('app-header')).toHaveCount(0);
@@ -175,7 +183,7 @@ test('랜딩(Home / landing page 1492:10051) — 1920 좌표 · 포스터 대체
   await page.goto('/home');
   await page.getByTestId('account-logout').click();
   await page.waitForURL('**/login');
-  await pushRoute(page, '/home');
+  await pushRoute(page, '/'); // 공개 랜딩은 '/' 다 — /home 은 로그인 후 H0
   await expect(page.getByTestId('home-landing')).toBeVisible();
 
   const header = await box(page, 'home-landing-header');
@@ -216,7 +224,7 @@ test('랜딩 — prefers-reduced-motion 에서도 정지 이미지이고, 이미
   await page.goto('/home');
   await page.getByTestId('account-logout').click();
   await page.waitForURL('**/login');
-  await pushRoute(page, '/home');
+  await pushRoute(page, '/'); // 공개 랜딩은 '/' 다 — /home 은 로그인 후 H0
   await expect(page.getByTestId('home-hero-media')).toHaveAttribute('data-media', 'image');
   // 모션 줄이기에서는 영상 요소를 만들지 않는다
   await expect(page.locator('video')).toHaveCount(0);
@@ -235,7 +243,7 @@ async function openLanding(page: Page) {
   await page.goto('/home');
   await page.getByTestId('account-logout').click();
   await page.waitForURL('**/login');
-  await pushRoute(page, '/home');
+  await pushRoute(page, '/'); // 공개 랜딩은 '/' 다 — /home 은 로그인 후 H0
   await expect(page.getByTestId('home-landing')).toBeVisible();
 }
 
@@ -322,21 +330,25 @@ function recordProtected(page: Page) {
   return list;
 }
 
-test('처음 오는 비로그인 방문자 — /home 은 공개 랜딩이고 보호 API(브랜드·보관함)를 부르지 않으며 G1 으로 보내지 않는다', async ({ page }) => {
+test('처음 오는 비로그인 방문자 — / 는 공개 랜딩이고 보호 API(브랜드·보관함)를 부르지 않으며 G1 으로 보내지 않는다 · /home 은 G1', async ({ page }) => {
   await signedOutBrowser(page);
   const protectedCalls = recordProtected(page);
-  await page.goto('/home');
+  await page.goto('/');
   await expect(page.getByTestId('home-landing')).toBeVisible();
   await expect(page.getByTestId('home-hero-media')).toHaveAttribute('data-media', 'video');
   await page.waitForTimeout(800);
-  expect(page.url()).toMatch(/\/home$/);
+  expect(new URL(page.url()).pathname).toBe('/');
   expect(protectedCalls).toEqual([]);
   await expect(page.getByTestId('home-workspace')).toHaveCount(0);
+  // H0 는 로그인 후 화면 — 세션이 없으면 G1, 보호 API 는 여전히 부르지 않는다
+  await pushRoute(page, '/home');
+  await page.waitForURL((url) => url.pathname === '/login');
+  expect(protectedCalls).toEqual([]);
 });
 
 test('랜딩 [로그인] → G1 → 로그인 성공 → H0', async ({ page }) => {
   await signedOutBrowser(page);
-  await page.goto('/home');
+  await page.goto('/');
   await page.getByTestId('home-landing-login').click();
   await expect(page).toHaveURL(/\/login$/);
   await page.getByTestId('g1-social-kakao').click();
@@ -401,8 +413,8 @@ test('로그아웃하면 다른 탭도 G1 — 공개 랜딩에 있던 탭은 다
   await a.waitForURL((url) => url.pathname === '/login');
   await b.waitForURL((url) => url.pathname === '/login');
 
-  // b 는 공개 랜딩, a 에서 다른 계정(Google = 2)으로 로그인 → b 도 새 계정 H0
-  await b.goto('/home');
+  // b 는 공개 랜딩(/), a 에서 다른 계정(Google = 2)으로 로그인 → b 도 새 계정 H0(/home)
+  await b.goto('/');
   await expect(b.getByTestId('home-landing')).toBeVisible();
   await a.getByTestId('g1-social-google').click();
   await a.waitForURL((url) => url.pathname === '/home');
@@ -427,11 +439,19 @@ test('다른 탭 계정 변경 — 이전 계정 화면(M2 편집 중)을 버리
   await expect(a.getByTestId('m2-unsaved-dialog')).toHaveCount(0);
 });
 
-test('[전체 보관함 보기](임시) → 전체 보관함 · 특정 브랜드 보관함처럼 보이지 않는다', async ({ page }) => {
+test('Figma 에 없는 [전체 보관함 보기]는 없다 — 브랜드 카드가 그 브랜드의 M1 로 가고, 전체 카드를 그 브랜드 결과물처럼 보이지 않는다', async ({ page }) => {
   await page.goto('/home');
-  await expect(page.getByTestId('home-all-library')).toHaveText('전체 보관함 보기');
-  await page.getByTestId('home-all-library').click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByTestId('app-header-title')).toHaveText('보관함');
-  await expect(page.getByTestId('app-header-title')).not.toHaveText(/픽슬레이트/);
+  await expect(page.getByTestId('home-all-library')).toHaveCount(0);
+  await page.getByTestId('brand-card-link-101').click();
+  await expect(page).toHaveURL(/\/archive\?brandId=101$/);
+  await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트');
+  await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
+  await expect(page.getByTestId('library-card-9001')).toHaveCount(0);
+});
+
+test('서비스 첫 주소 — 로그인 유지 중이면 / 에서 H0 로, 로고는 H0(/home)', async ({ page }) => {
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/home$/);
+  await expect(page.getByTestId('home-workspace')).toBeVisible();
+  await expect(page.getByTestId('app-header-home')).toHaveAttribute('href', '/home');
 });
