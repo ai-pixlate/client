@@ -92,14 +92,14 @@ check('재조회 currentStep 없음 → stayed', resolveAbortOutcome('N6', 'ok',
 check('N4 중단인데 재조회 N5 → returned 아님(N4 복귀는 N3)', resolveAbortOutcome('N4', 'ok', status('N5')).kind === 'server-moved');
 check('N6 중단인데 재조회 N3 → returned 아님', resolveAbortOutcome('N6', 'ok', status('N3')).kind === 'server-moved');
 
-console.log('\nN6 [중단] 켜는 조건 — 실서버 미배포 동안 실제 API 모드에서는 끈다');
-check('서버 지원 상수는 아직 false', N6_ABORT_SERVER_RELEASED === false);
+console.log('\nN6 [중단] 켜는 조건 — BE 3bb23ed 구현 확인으로 서버 지원 상수를 켰다(2026-11-30 공동 검증용)');
+check('서버 지원 상수 true', N6_ABORT_SERVER_RELEASED === true);
 {
   const saved = process.env.NEXT_PUBLIC_API_MOCKING;
   delete process.env.NEXT_PUBLIC_API_MOCKING;
-  check('실제 API 모드(값 없음) → 꺼짐', isN6AbortEnabled() === false);
+  check('실제 API 모드(값 없음) → 켜짐', isN6AbortEnabled() === true);
   process.env.NEXT_PUBLIC_API_MOCKING = 'disabled';
-  check('실제 API 모드(disabled) → 꺼짐', isN6AbortEnabled() === false);
+  check('실제 API 모드(disabled) → 켜짐', isN6AbortEnabled() === true);
   process.env.NEXT_PUBLIC_API_MOCKING = 'enabled';
   check('Mock 모드 → 켜짐', isN6AbortEnabled() === true);
   if (saved === undefined) delete process.env.NEXT_PUBLIC_API_MOCKING;

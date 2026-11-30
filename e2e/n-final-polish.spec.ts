@@ -234,7 +234,8 @@ test.describe('N6', () => {
     for (const id of ['n6-pending-download-images', 'n6-pending-download-csv', 'n6-pending-export', 'n6-pending-save']) {
       await expect(page.getByTestId(id)).toBeDisabled();
     }
-    await expect(page.getByTestId('n6-pending-export')).toHaveText('선택 항목 내보내기');
+    // 렌더 중 묶음 버튼 문구는 완료 패널과 같은 규칙(n6ExportButtonLabel) — 첫 다운로드 서버 지원을 켠 뒤(2026-11-30)에는 Figma 문구다
+    await expect(page.getByTestId('n6-pending-export')).toHaveText('저장하고 선택 항목 내보내기');
 
     // 완료 — 렌더 중 고른 값이 남고, 0개면 묶음 버튼만 막힌다(저장은 선택과 무관)
     await expect(page.getByTestId('n6-export-panel')).toBeVisible({ timeout: 15_000 });
@@ -242,7 +243,7 @@ test.describe('N6', () => {
     await expect(page.locator('#artifact-csv')).not.toBeChecked();
     await expect(page.locator('#artifact-images')).toBeChecked();
     await expect(summary).toContainText('선택된 산출물 1개');
-    await expect(page.getByTestId('n6-export-button')).toHaveText('선택 항목 내보내기');
+    await expect(page.getByTestId('n6-export-button')).toHaveText('저장하고 선택 항목 내보내기');
     await page.locator('label[for="artifact-images"]').click();
     await expect(summary).toContainText('선택된 산출물 0개');
     await expect(page.getByTestId('n6-export-button')).toBeDisabled();

@@ -181,7 +181,9 @@ test('4. 자동 취소(inactive_24h) 안내 → 보관함 이동 · 사용자 �
   expect(net.entries().filter((e) => e.startsWith('DELETE'))).toEqual([]);
 });
 
-test('5. 미배포 모드(스위치 없음 = 실제 API 모드와 같은 동작) — 기존 GET 다운로드 · 임시 문구 · 완료 기록 없음', async ({ page }) => {
+test('5. 서버 지원을 끈 상태(Mock 스위치 disabled = 상수를 되돌린 실제 API 모드와 같은 동작) — 기존 GET 다운로드 · 임시 문구 · 완료 기록 없음', async ({ page }) => {
+  // 2026-11-30 서버 지원 상수를 켰다 — 꺼진 동작은 스위치로만 볼 수 있다(이전 판: 스위치 없음 = 꺼짐)
+  await page.addInitScript((key) => window.sessionStorage.setItem(key, 'disabled'), FIRST_DOWNLOAD_FLAG_KEY);
   await reachN6(page);
   const net = recordRequests(page);
   await expect(page.getByTestId('n6-export-button')).toHaveText('선택 항목 내보내기');

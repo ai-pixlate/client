@@ -154,12 +154,12 @@ check('재조회 실패 → unverified', resolveResumeOutcome('accepted', { kind
 check('재조회 404 → server-moved', resolveResumeOutcome('accepted', { kind: 'not-found' }).kind === 'server-moved');
 check('재조회 취소 → server-moved', resolveResumeOutcome('accepted', status('N4', 'cancelled', true)).kind === 'server-moved');
 
-console.log('\n켜는 조건 — 서버 배포 확인 전 실제 API 모드는 기존 정책');
-check('서버 지원 상수는 아직 false', N4_JOB_RESUME_SERVER_RELEASED === false);
+console.log('\n켜는 조건 — BE 3bb23ed 구현 확인으로 서버 지원 상수를 켰다(2026-11-30 공동 검증용)');
+check('서버 지원 상수 true', N4_JOB_RESUME_SERVER_RELEASED === true);
 {
   const saved = process.env.NEXT_PUBLIC_API_MOCKING;
   delete process.env.NEXT_PUBLIC_API_MOCKING;
-  check('실제 API 모드 → 꺼짐', isN4JobResumeEnabled() === false);
+  check('실제 API 모드 → 켜짐', isN4JobResumeEnabled() === true);
   process.env.NEXT_PUBLIC_API_MOCKING = 'enabled';
   check('Mock 모드 → 켜짐', isN4JobResumeEnabled() === true);
   if (saved === undefined) delete process.env.NEXT_PUBLIC_API_MOCKING;

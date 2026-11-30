@@ -73,14 +73,14 @@ for (const failure of ['not-found', 'server', 'no-url']) {
 check('계정 전환 → 안내 없음(재조회 없음)', n6DownloadErrorText('session-changed', true, 'failed') === null);
 check('꺼짐(GET 흐름) → 기존 문구 그대로', n6DownloadErrorText('unknown', false, 'failed') === N6_DOWNLOAD_LEGACY_ERROR);
 
-console.log('\n켜는 조건 — 실제 API 모드에서는 꺼짐');
-check('서버 지원 상수는 아직 false', N6_FIRST_DOWNLOAD_SERVER_RELEASED === false);
+console.log('\n켜는 조건 — BE 3bb23ed 구현 확인으로 서버 지원 상수를 켰다(2026-11-30 공동 검증용) · 실제 API·Mock 모두 켜짐');
+check('서버 지원 상수 true', N6_FIRST_DOWNLOAD_SERVER_RELEASED === true);
 {
   const saved = process.env.NEXT_PUBLIC_API_MOCKING;
   delete process.env.NEXT_PUBLIC_API_MOCKING;
-  check('실제 API 모드 → 꺼짐', isN6FirstDownloadEnabled() === false);
+  check('실제 API 모드 → 켜짐', isN6FirstDownloadEnabled() === true);
   process.env.NEXT_PUBLIC_API_MOCKING = 'enabled';
-  check('Mock 모드여도 브라우저 스위치가 없으면(Node) 꺼짐', isN6FirstDownloadEnabled() === false);
+  check('Mock 모드 → 브라우저 스위치 없이도 켜짐', isN6FirstDownloadEnabled() === true);
   if (saved === undefined) delete process.env.NEXT_PUBLIC_API_MOCKING;
   else process.env.NEXT_PUBLIC_API_MOCKING = saved;
 }

@@ -7,8 +7,10 @@ import { isApiMockingEnabled } from '../api/session.ts';
  * - 실제 API 모드(NEXT_PUBLIC_API_MOCKING ≠ enabled): 기존 정책 그대로 — [다시 시도]를 연결하지 않는다(누를 수 없음).
  * - Mock 모드: 합의 계약대로 만든 Mock(lib/msw/handlers.ts)으로 흐름을 검증한다.
  * 서버 배포를 확인하면 이 상수만 true 로 바꾼다(N6 [중단]의 lib/n6/release-scope.ts 와 같은 방식).
+ * 2026-11-30 공동 검증용으로 켬 — BE 3bb23ed 코드에서 구현 확인(읽기 전용). 공개 명세(docs/openapi.yaml)의 「미배포」 표기와 실제 dev 배포는 공동 검증에서 확인한다.
+ * (app/routers/jobs.py POST /jobs/{job_id}/resume — failed·N4 만 202, 차단 시 409 RETRY_NOT_ALLOWED + details.blocking)
  */
-export const N4_JOB_RESUME_SERVER_RELEASED = false;
+export const N4_JOB_RESUME_SERVER_RELEASED = true;
 
 export function isN4JobResumeEnabled(): boolean {
   return N4_JOB_RESUME_SERVER_RELEASED || isApiMockingEnabled();
