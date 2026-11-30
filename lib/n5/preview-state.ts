@@ -87,6 +87,45 @@ export interface PreviewRenderAttemptView {
   status: ApiRenderStatus;
   errorCode: string | null;
   retryable: boolean;
+  /**
+   * 이 시도의 고정 입력 지문(BE 3bb23ed PreviewRenderAttempt.inputFingerprint — 서버 배포 대기 · 생성 타입 미반영).
+   * string = 값 · null = 서버가 낸 null(이전 방식 시도·입력 오류 기록) · undefined = 필드 없음(배포 전 서버) 또는 형식 밖
+   */
+  inputFingerprint: string | null | undefined;
+  /** 이 시도 입력 중 지금 보이는 결과에 반영되지 않은 블록 — 실패 원인 블록이 아니다(parsePreviewPendingBlockIds) */
+  pendingBlocks: PreviewPendingBlocks;
+}
+
+/**
+ * PreviewRenderAttempt.pendingBlockIds(BE 3bb23ed 계약 · 서버 배포 대기) 읽기. 네 경우를 같은 뜻으로 합치지 않는다.
+ * - absent: 필드 없음(배포 전 서버) — 판정 근거 없음
+ * - unknown: null — 서버가 블록 입력 기록을 읽을 수 없어 추측하지 않음(이전 방식 데이터 · 입력 오류 기록 시도)
+ * - ids: 블록 ID 목록(오름차순). 빈 배열 = 이 시도 입력의 블록이 보이는 결과와 모두 같음(렌더러·배경만 바뀐 시도 포함 — 섹션 단위로만 안내)
+ * - invalid: 배열이 아니거나 정수가 아닌 값 — 계약 밖
+ */
+export type PreviewPendingBlocks =
+  | { kind: 'absent' }
+  | { kind: 'unknown' }
+  | { kind: 'ids'; ids: readonly number[] }
+  | { kind: 'invalid'; problem: string };
+
+export function parsePreviewPendingBlockIds(attempt: object): PreviewPendingBlocks {
+  if (!('pendingBlockIds' in attempt)) return { kind: 'absent' };
+  const raw = (attempt as { pendingBlockIds?: unknown }).pendingBlockIds;
+  if (raw === null) return { kind: 'unknown' };
+  if (raw === undefined) return { kind: 'invalid', problem: 'pendingBlockIds=undefined' };
+  if (!Array.isArray(raw)) return { kind: 'invalid', problem: `pendingBlockIds is ${typeof raw}` };
+  if (!raw.every((id) => Number.isSafeInteger(id))) return { kind: 'invalid', problem: 'pendingBlockIds has non-integer' };
+  return { kind: 'ids', ids: [...(raw as number[])] };
+}
+
+const FINGERPRINT_RE = /^[0-9a-f]{64}$/;
+
+function parseAttemptFingerprint(attempt: object): string | null | undefined {
+  if (!('inputFingerprint' in attempt)) return undefined;
+  const raw = (attempt as { inputFingerprint?: unknown }).inputFingerprint;
+  if (raw === null) return null;
+  return typeof raw === 'string' && FINGERPRINT_RE.test(raw) ? raw : undefined;
 }
 
 export interface PreviewRenderResultView {
@@ -144,6 +183,8 @@ export function resolvePreviewRenderState(
         status: render.attempt.status,
         errorCode: render.attempt.errorCode ?? null,
         retryable: render.attempt.retryable === true,
+        inputFingerprint: parseAttemptFingerprint(render.attempt),
+        pendingBlocks: parsePreviewPendingBlockIds(render.attempt),
       }
     : null;
   const result: PreviewRenderResultView | null = render.result
@@ -176,11 +217,64 @@ export function resolvePreviewRenderState(
   return { ...withParts, kind: 'missing', refetch: inputKind === 'ready' && attempt == null ? 'once' : 'none' };
 }
 
+/**
+ * 블록 하나의 미리보기 반영 상태(pendingBlockIds 해석 — 순수 판정만 · 화면 노출은 PM 합의 전).
+ * - reflected: 지금 보이는 미리보기에 이 블록의 저장 입력이 반영됨. 근거(BE 3bb23ed app/flows/preview_view.py pending_block_ids):
+ *   목록 = 시도 입력·결과 입력 블록의 합집합 중 블록 항목(revision·글·박스·스타일·배율)이 다른 것 — 그래서 「시도 입력에 있고 목록에 없음」이어야
+ *   결과와 같은 입력이다. 시도 지문 = 섹션 지문일 때 시도 입력은 섹션 renderInput 이므로 그 blocks 에 있는지로 확인한다
+ * - refreshing: 반영 안 됨 — 이 변경을 담은 시도가 진행 중(pending·running)
+ * - not-reflected: 반영 안 됨 — 시도가 끝났는데(실패 · 채택 대기) 결과에 아직 없다. 실패 원인이라는 뜻이 아니다
+ * - unknown: 서버 근거로 판정할 수 없음(시도 없음 · pendingBlockIds 없음/null/형식 밖 · 시도 뒤 입력이 또 바뀜 · 계약 밖)
+ * - not-applicable: 제외 섹션 · 이 시도의 렌더 대상이 아닌 블록(renderInput.blocks 에 없음 — 예: 제품 라벨)
+ * sectionRenderFailed 는 섹션 시도 실패(블록과 별개) — 블록이 reflected 여도 섹션 갱신은 실패일 수 있다.
+ */
+export type PreviewBlockReflectionKind = 'reflected' | 'refreshing' | 'not-reflected' | 'unknown' | 'not-applicable';
+
+export interface PreviewBlockReflection {
+  kind: PreviewBlockReflectionKind;
+  sectionRenderFailed: boolean;
+  /** 판정 경로(진단용) */
+  reason: string;
+}
+
+export function resolvePreviewBlockReflection(
+  section: ApiPreviewSection,
+  renderer: ApiPreviewRenderer | null | undefined,
+  blockId: number,
+): PreviewBlockReflection {
+  const input = resolvePreviewInputState(section);
+  const render = resolvePreviewRenderState(section, renderer, input.kind);
+  const sectionRenderFailed = render.kind === 'failed';
+  const out = (kind: PreviewBlockReflectionKind, reason: string): PreviewBlockReflection => ({ kind, sectionRenderFailed, reason });
+  if (render.kind === 'excluded' || input.kind === 'excluded') return out('not-applicable', 'excluded');
+  if (render.kind === 'invalid-contract') return out('unknown', 'invalid-contract');
+  // 서버 isCurrent=true — 지금 서버 입력 전체가 보이는 결과와 같다
+  if (render.kind === 'current') return out('reflected', 'is-current');
+  const attempt = render.attempt;
+  if (!attempt) return out('unknown', 'no-attempt');
+  const pending = attempt.pendingBlocks;
+  if (pending.kind !== 'ids') return out('unknown', `pending-${pending.kind}`);
+  // pendingBlockIds 는 「이 시도 입력」 기준이다 — 시도 뒤에 저장 입력이 또 바뀌었으면 그 변경은 이 목록에 없다
+  if (input.kind !== 'ready' || typeof attempt.inputFingerprint !== 'string' || attempt.inputFingerprint !== input.fingerprint) {
+    return out('unknown', 'attempt-not-for-current-input');
+  }
+  if (pending.ids.includes(blockId)) {
+    if (attempt.status === 'pending' || attempt.status === 'running') return out('refreshing', `pending-${attempt.status}`);
+    return out('not-reflected', `pending-${attempt.status}`);
+  }
+  // 목록에 없음 — 시도 입력(= 지금 renderInput)에 있는 블록만 「결과와 같은 입력」이다. 렌더 대상이 아니면 반영 여부를 말할 수 없다
+  const targets = section.renderInput?.blocks;
+  if (!Array.isArray(targets)) return out('unknown', 'render-input-blocks-missing');
+  if (!targets.some((b) => b.blockId === blockId)) return out('not-applicable', 'not-render-target');
+  return out('reflected', 'not-pending');
+}
+
 /** 개발 진단 — 서버 계약 위반으로 볼 조합. 화면 판정을 바꾸지 않고 경고만 남긴다 */
 export function diagnosePreviewSection(input: PreviewInputState, render: PreviewRenderState): string[] {
   const problems: string[] = [];
   if (input.problem) problems.push(`input: ${input.problem}`);
   if (render.problem) problems.push(`render: ${render.problem}`);
+  if (render.attempt?.pendingBlocks.kind === 'invalid') problems.push(`render: ${render.attempt.pendingBlocks.problem}`);
   // isCurrent=true 인데 C !== B — 서버 계산과 응답이 어긋났다(FE 는 isCurrent 를 그대로 따른다)
   if (render.kind === 'current' && render.result && input.fingerprint != null && render.result.inputFingerprint !== input.fingerprint) {
     problems.push('render: isCurrent=true but result.inputFingerprint !== inputFingerprint');
