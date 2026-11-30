@@ -10,6 +10,9 @@ import specJson from './spec/aplus-spec-2026-11-24.3.json';
 import gs01 from './fixtures/gs-01-aplus-plan.json';
 import gs02 from './fixtures/gs-02-aplus-plan.json';
 import gs03 from './fixtures/gs-03-aplus-plan.json';
+import gs01Compress from './fixtures/gs-01-aplus-compress.json';
+import gs02Compress from './fixtures/gs-02-aplus-compress.json';
+import gs03Compress from './fixtures/gs-03-aplus-compress.json';
 import dev1 from './fixtures/dev/dev-1.json';
 import dev2 from './fixtures/dev/dev-2.json';
 import dev3 from './fixtures/dev/dev-3.json';
@@ -54,3 +57,14 @@ export const APLUS_FE_DEV_FIXTURES = [
 
 /** N5 A+ 모듈 검수 표시(오류·규제 칩 · 원문 · 근거) 검증용 FE 개발 데이터 — AI 판정·실제 원문이 아님. fixture 별로 하나 */
 export const APLUS_FE_DEV_REVIEW_ANNOTATIONS: Record<string, unknown> = { 'DEV-3': devAnnotations3 };
+
+/**
+ * AI 담당이 준 2차 번역 압축 결과(AplusCompressResult) 3개 — 실제 AI 출력 fixture(2026-11-30 수신, 원본 0.파이널프로젝트/A+/).
+ * plan fixture 는 그대로 두고 따로 보관한다. 렌더는 slots, fields 는 압축 기록·대조용이다(lib/aplus/compress.ts).
+ * 세 상품 합계 압축 대상 9칸 · 문구가 바뀐 칸 8개(GS-02 7A headline 은 kept · declined).
+ */
+export const APLUS_COMPRESS_FIXTURES = [
+  { id: 'GS-01', raw: gs01Compress as unknown, sha256: 'b2e9a5c66e3cca0710a1fb0c2979e942dc2a41bae20a3cb47da7b079b0e2660b' },
+  { id: 'GS-02', raw: gs02Compress as unknown, sha256: '37bcef2b3eef93984a45847bd8713258d2e0d17b4ef634eb6cf13d7b8161130f' },
+  { id: 'GS-03', raw: gs03Compress as unknown, sha256: 'd0dd94187e13c7c82cc9288f4f73e6903e8ec11ad95f27a32701f4c99b65b32b' },
+] as const;

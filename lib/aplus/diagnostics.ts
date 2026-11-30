@@ -36,6 +36,8 @@ export interface AplusDiagnostic {
   code: AplusDiagnosticCode;
   field: string;
   message: string;
+  /** text_overflow 의 넘친 방향 — 가로(left·right)와 세로(top·bottom)를 나눠 볼 때 쓴다 */
+  sides?: { left: boolean; right: boolean; top: boolean; bottom: boolean };
 }
 
 export interface AplusCharCount {
@@ -108,7 +110,7 @@ export function aplusVisualDiagnostics(model: AplusRenderModel, measured: Record
     const sides = inkOverflowSides(toInk(r), toBounding(e.box));
     if (sides.any) {
       const dirs = (['top', 'right', 'bottom', 'left'] as const).filter((k) => sides[k]).join('·');
-      out.push({ code: 'text_overflow', field: e.field, message: `글이 칸을 넘음(${dirs})` });
+      out.push({ code: 'text_overflow', field: e.field, message: `글이 칸을 넘음(${dirs})`, sides: { left: sides.left, right: sides.right, top: sides.top, bottom: sides.bottom } });
     }
     if (imageBoundaryViolation(toInk(r), { x: 0, y: 0 }, { width: model.canvas.width, height: model.canvas.height }).any) {
       out.push({ code: 'module_boundary', field: e.field, message: '글이 970×300 모듈 밖으로 나감' });

@@ -1,0 +1,489 @@
+{
+  "schema_version": "1",
+  "status": "ok",
+  "slots": [
+    {
+      "slot": 1,
+      "template": "1A",
+      "why": "제품 본품 패키지 중심 이미지와 진정 무기자차 선크림 소개 문구를 전달하기 위해 1A를 선택",
+      "module": {
+        "schema_version": "1",
+        "template": "1A",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Intensive Soothing Mineral Sunscreen",
+          "origin_block_keys": [
+            "sec_1_01/blk_002"
+          ]
+        },
+        "subheadline": {
+          "text": "Fresh Seamless Fit",
+          "origin_block_keys": [
+            "sec_1_01/blk_004"
+          ]
+        },
+        "body": {
+          "text": "goodal Heartleaf Soothing Mineral Sun Cream 50m",
+          "origin_block_keys": [
+            "sec_1_01/blk_003"
+          ]
+        },
+        "image": {
+          "section_key": "sec_1_01",
+          "bbox": {
+            "x": 160,
+            "y": 652,
+            "w": 730,
+            "h": 1265
+          },
+          "fit": "contain",
+          "cutout": true
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "sec_1_01"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 2,
+      "template": "2A",
+      "why": "순한 사용감과 SPF50+ 자외선 차단력 등 핵심 체크 문구를 포인트 형태로 제시하기 위해 2A를 선택",
+      "module": {
+        "schema_version": "1",
+        "template": "2A",
+        "layout": "default",
+        "mode": null,
+        "mirror": true,
+        "label": null,
+        "headline": {
+          "text": "Gentle on skin exclusively with zinc",
+          "origin_block_keys": [
+            "sec_1_06/blk_008"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "sec_1_06",
+          "bbox": {
+            "x": 0,
+            "y": 0,
+            "w": 1000,
+            "h": 1573
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "#Low-Irritation Gentle Sunscreen",
+              "origin_block_keys": [
+                "sec_1_03/blk_002"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "#SPF50+ PA++++",
+              "origin_block_keys": [
+                "sec_1_03/blk_003"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "#No White Cast, Fresh & Seamless Adherence",
+              "origin_block_keys": [
+                "sec_1_03/blk_001"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [
+        "sec_1_03",
+        "sec_1_06"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 3,
+      "template": "3B",
+      "why": "트리플 징크 콤플렉스를 구성하는 3개 성분과 각각의 효능 설명을 보여주기 위해 3B를 선택",
+      "module": {
+        "schema_version": "1",
+        "template": "3B",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Definitive soothing with triple zinc complex",
+          "origin_block_keys": [
+            "sec_1_08/blk_002"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "sec_1_08",
+          "bbox": {
+            "x": 80,
+            "y": 962,
+            "w": 540,
+            "h": 962
+          },
+          "fit": "contain",
+          "cutout": true
+        },
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Zinc Oxide",
+              "origin_block_keys": [
+                "sec_1_08/blk_005"
+              ]
+            },
+            "body": {
+              "text": "UV protection & skin defense",
+              "origin_block_keys": [
+                "sec_1_08/blk_006"
+              ]
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Zinc Gluconate",
+              "origin_block_keys": [
+                "sec_1_08/blk_007"
+              ]
+            },
+            "body": {
+              "text": "Helps deliver and absorb skin minerals",
+              "origin_block_keys": [
+                "sec_1_08/blk_008"
+              ]
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Zinc Lactate",
+              "origin_block_keys": [
+                "sec_1_08/blk_010"
+              ]
+            },
+            "body": {
+              "text": "Gentle exfoliating care",
+              "origin_block_keys": [
+                "sec_1_08/blk_011"
+              ]
+            },
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [
+        "sec_1_08"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 4,
+      "template": "4A",
+      "why": "외부 자극에 의한 피부 진정 개선 임상 시험 결과를 단독 그래프로 명확히 보여주기 위해 4A를 선택",
+      "module": {
+        "schema_version": "1",
+        "template": "4A",
+        "layout": "default",
+        "mode": null,
+        "mirror": true,
+        "label": null,
+        "headline": {
+          "text": "Helps soothe skin weakened by irritation",
+          "origin_block_keys": [
+            "sec_1_09/blk_002"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "sec_1_09",
+          "bbox": {
+            "x": 75,
+            "y": 450,
+            "w": 845,
+            "h": 297
+          },
+          "fit": "contain",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "sec_1_09"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 5,
+      "template": "5B",
+      "why": "어성초 선케어 라인의 데일리 선 제품 3종의 단독 이미지와 특징을 비교 안내하기 위해 5B를 선택",
+      "module": {
+        "schema_version": "1",
+        "template": "5B",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Soothing Daily Sun Care",
+          "origin_block_keys": [
+            "sec_1_19/blk_001"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Heartleaf Moisture Sunscreen",
+              "origin_block_keys": [
+                "sec_1_19/blk_017"
+              ]
+            },
+            "body": {
+              "text": "#WaterFull #DeepHydration #FeelsLikeMoisturizer",
+              "origin_block_keys": [
+                "sec_1_19/blk_020"
+              ]
+            },
+            "image": {
+              "section_key": "sec_1_19",
+              "bbox": {
+                "x": 155,
+                "y": 251,
+                "w": 146,
+                "h": 303
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Heartleaf Mineral Sunscreen",
+              "origin_block_keys": [
+                "sec_1_19/blk_018"
+              ]
+            },
+            "body": {
+              "text": "#FreshFit #IntensiveSoothing",
+              "origin_block_keys": [
+                "sec_1_19/blk_021"
+              ]
+            },
+            "image": {
+              "section_key": "sec_1_19",
+              "bbox": {
+                "x": 444,
+                "y": 251,
+                "w": 145,
+                "h": 303
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Heartleaf Soothing Hyaluron Sun Serum",
+              "origin_block_keys": [
+                "sec_1_19/blk_016"
+              ]
+            },
+            "body": {
+              "text": "#PhotoagingCare #BurstingMoistureCapsules",
+              "origin_block_keys": [
+                "sec_1_19/blk_023"
+              ]
+            },
+            "image": {
+              "section_key": "sec_1_19",
+              "bbox": {
+                "x": 735,
+                "y": 200,
+                "w": 121,
+                "h": 354
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          }
+        ]
+      },
+      "sources": [
+        "sec_1_19"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 6,
+      "template": null,
+      "why": "사용법 후보 섹션에 번역 블록이 없어 필수 칸을 채울 수 없음",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 7,
+      "template": "7A",
+      "why": "자연과 사람이 공존하는 브랜드의 지향점과 철학을 서술형 스토리로 담아내기 위해 7A를 선택",
+      "module": {
+        "schema_version": "1",
+        "template": "7A",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": {
+          "text": "OUR STORY",
+          "origin_block_keys": []
+        },
+        "headline": {
+          "text": "Good for all of us",
+          "origin_block_keys": [
+            "sec_1_23/blk_002"
+          ]
+        },
+        "subheadline": null,
+        "body": {
+          "text": "goodal pursues a life where nature and people coexist. From harvesting raw ingredients grown in Korea and extracting them, to excluding suspicious ingredients and using sustainable packaging, we care for every step of our products' journey, putting small efforts into practice.",
+          "origin_block_keys": [
+            "sec_1_23/blk_003"
+          ]
+        },
+        "image": {
+          "section_key": "sec_1_23",
+          "bbox": {
+            "x": 85,
+            "y": 670,
+            "w": 435,
+            "h": 429
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "sec_1_23"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    }
+  ],
+  "fields": [
+    {
+      "slot": 2,
+      "field": "headline",
+      "origin_block_keys": [
+        "sec_1_06/blk_008"
+      ],
+      "primary_text": "Gentle on skin formulated exclusively with zinc",
+      "primary_chars": 47,
+      "max_chars": 28,
+      "allowed_chars": 42,
+      "guide_max_chars": 160,
+      "outcome": "compressed",
+      "reason": "fit",
+      "answer_text": "Gentle on skin exclusively with zinc",
+      "answer_chars": 36,
+      "attempts": 1
+    },
+    {
+      "slot": 3,
+      "field": "headline",
+      "origin_block_keys": [
+        "sec_1_08/blk_002"
+      ],
+      "primary_text": "Definitive soothing with a triple zinc complex",
+      "primary_chars": 46,
+      "max_chars": 30,
+      "allowed_chars": 45,
+      "guide_max_chars": null,
+      "outcome": "compressed",
+      "reason": "fit",
+      "answer_text": "Definitive soothing with triple zinc complex",
+      "answer_chars": 44,
+      "attempts": 1
+    },
+    {
+      "slot": 4,
+      "field": "headline",
+      "origin_block_keys": [
+        "sec_1_09/blk_002"
+      ],
+      "primary_text": "Helps soothe and improve skin weakened by external irritation",
+      "primary_chars": 61,
+      "max_chars": 30,
+      "allowed_chars": 45,
+      "guide_max_chars": 160,
+      "outcome": "compressed",
+      "reason": "fit",
+      "answer_text": "Helps soothe skin weakened by irritation",
+      "answer_chars": 40,
+      "attempts": 1
+    }
+  ],
+  "checked": {
+    "input_fingerprint": "79804a53a0ab4939d34fbf9fb5058842854e6688f3b276ec6fe37b8e68d62844",
+    "spec_version": "aplus-spec@2026-11-24.3",
+    "llm_called": true,
+    "calls": 1,
+    "regulation_applied": true,
+    "over_ratio": 1.5
+  },
+  "error": null
+}
