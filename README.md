@@ -114,9 +114,11 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:n5-final-output` | 조판 최종 출력 좌표(include 섹션만 `sectionOrder` 순서로 누적)·최종 이미지 경계 평가·블록 넘침과의 분리·렌더 모델 변환 순수 함수 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/n5-typeset-measurement.spec.ts --project=chromium` | N5 조판 브라우저 측정 엔진(`lib/n5/typeset-measurement.ts`) 검증 — dev 전용 harness `/spike/typeset-measure`에서 실제 줄바꿈·DOM baseline·Canvas ink·Pretendard 로딩을 확인하고 픽셀·clean 문서와 대조 (Chromium, dev 서버·Pretendard CDN 필요) |
 | `npx playwright test e2e/n5-typeset-qa-harness.spec.ts --project=chromium` | 조판 QA 화면(`/spike/typeset-measure`, dev 전용) 검증 — `TypesetBlock` 표시와 측정의 일치, 섹션 제외에 따른 `finalOutputOffset` 변화, 블록 넘침·이미지 이탈, 폰트 미준비·글리프 대체 실패 (Chromium, dev 서버 필요) |
-| `npm run verify:aplus` | A+ 템플릿 렌더러(`lib/aplus`, 14종 · 4A·7A vcenter 미지원) 순수 검증 — 고정 규격 사본(aplus-spec@2026-11-24.3) 해시, AI 7칸 구성 fixture adapter(빈 구성 자리·규격 오류 구분)와 FE 개발용 fixture(AI 출력 아님) 분리, 970×300 좌표, mirror 배치 반전, 템플릿·변형별 배치, 규격과 맞지 않는 조합 거절, 이미지 리소스 누락·누끼 요청, 글자 수 한도와 시각 넘침·모듈 경계·겹침 구분. **실제 크롭·누끼 이미지와 최종 디자인은 미확정** — 이미지 칸은 placeholder, 색·굵기·간격은 `lib/aplus/provisional-style.ts` 잠정값 (브라우저 불필요) |
+| `npm run verify:aplus` | A+ 렌더러·디자인·내부 렌더·공개 응답 adapter 순수 검증(`lib/aplus`, 브라우저 불필요) — 규격 사본(aplus-spec@2026-11-24.3)·디자인 JSON(aplus-design@2026-11-30.2) 해시와 생성 파일 바이트 일치, AI 7칸 구성 fixture adapter와 FE 개발용 fixture 분리, 970×300 배치·mirror·규격 거절, 글자 수와 시각 넘침·모듈 경계·겹침, 내부 렌더 입력·판 대조, 공개 조회 응답 Mock(서버 ID·`/blocks` 연결·`appliedFit`·검사 상태·렌더 최신성·판 호환). 자세한 범위는 아래 「A+ 렌더러(개발 단계)」 |
+| `node scripts/generate-aplus-design-files.mjs` | A+ 디자인 JSON(`lib/aplus/design/aplus-design-*.json`)의 원래 텍스트를 `lib/aplus/design/design-files.generated.ts`로 옮긴다 — 디자인 JSON을 바꾸거나 판을 추가한 뒤 실행(생성 파일은 직접 고치지 않는다). `npm run verify:aplus`가 생성 파일과 원본의 바이트·sha256 일치를 확인한다 |
 | `npx playwright test e2e/aplus-render-spike.spec.ts --project=chromium` | A+ 렌더러 개발용 검증 화면(`/spike/aplus-render`, dev 전용 · 사용자 A+ 작업 진입은 비활성) — 실제 GS 모듈 17개·개발용 fixture 렌더, mirror, 화면 배율과 렌더 좌표 분리, 실제 측정 진단(DOM 측정 — 원본 규격의 잉크 측정과 다름), 규격 허용 변형 (Chromium, dev 서버 필요) |
-| `npx playwright test e2e/aplus-review-spike.spec.ts --project=chromium` | N5 A+ 모듈 검수 개발 화면(`/spike/aplus-render?view=review&fixture=GS-01`, dev 전용) — 편집용 번호 배지와 템플릿 장식 분리, 텍스트 슬롯 배치 영역 조정(끌기·손잡이·[+][−], 970×300 · 배율 무관), 오류 칩·원문·근거 표시(FE 개발용 데이터 — AI 판정 아님), 로컬 편집·대조용 원본 보기. **저장·규제 재검사 API 미연결 — 로컬 상태만** (Chromium, dev 서버 필요) |
+| `npx playwright test e2e/aplus-review-spike.spec.ts e2e/aplus-review-api-mock.spec.ts --project=chromium` | N5 A+ 모듈 검수 개발 화면(`/spike/aplus-render?view=review&fixture=GS-01`, dev 전용) — 편집용 번호 배지와 템플릿 장식 분리, 텍스트 슬롯 배치 영역 조정(끌기·손잡이·[+][−], 970×300 · 배율 무관), 오류 칩·원문·근거 표시(FE 개발용 데이터 — AI 판정 아님), 로컬 편집·대조용 원본 보기. `fixture=API-MOCK-1~3`은 공개 조회 응답 **Mock**(BE 제안 구조 — 실제 서버 아님)으로 서버 ID 칸·다중 출처 `/blocks` 연결·`appliedFit`·검사 상태·`render.isCurrent`·판 불일치·결과 없음을 본다. **저장·규제 재검사·실제 `/aplus` 요청 미연결 — 로컬 상태만** (Chromium, dev 서버 필요) |
+| `PIXLATE_INTERNAL_RENDER_TOKEN=<임의 값> NEXT_PUBLIC_PIXLATE_FE_REVISION=$(git rev-parse HEAD) npx playwright test e2e/internal-aplus-render.spec.ts --project=chromium` | A+ 내부 렌더 경로(`/internal/aplus-render` · `/internal/aplus-design/{designVersion}.json`) 검증 — 토큰 없음·틀림·ALB 경유 404, 디자인 JSON 바이트·sha256, 지난 판 보존·없는 판 404, 970×300 렌더·글꼴 400·600·700 준비·이미지 decode·크기, 판 불일치·이미지 실패 거절 (Chromium, 같은 토큰으로 띄운 dev 서버 필요) |
 | `npx playwright test e2e/s0-rail.spec.ts --project=chromium` | S0 전역 프로세스 바(N1~N6) 검증 — 위치, 단계 상태, 단계 이동 안내 툴팁, ✕ 나가기·작업 취소 확인창과 실패 처리 (Chromium, dev 서버 필요) |
 | `npx playwright test e2e/processing-error.spec.ts --project=chromium` | N2·N4 전체 실패 화면 검증 — 표시 조건, 부분 실패 구분, 진행률 정지, 미연결 [다시 시도]·[중단], S0 취소 (Chromium, dev 서버 필요) |
 | `npm run verify:library-adapter` | M1 보관함 Adapter(LibraryCard → 카드 ViewModel) 자동 검증 (브라우저 불필요) |
@@ -147,6 +149,23 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run generate:openapi-types` | 최신 OpenAPI 계약(`ai-pixlate.github.io/server/openapi.yaml`)에서 타입 재생성 → `lib/api/generated/openapi.d.ts` (직접 수정 금지, 재실행으로만 갱신) |
 | `npm run make:ruler` | 스파이크용 눈금 테스트 이미지 재생성 |
 | `npm run make:n5-section-fixtures` | N5 실제 계약(v3.4.2, 섹션별 원문/렌더 이미지) mock fixture 이미지 재생성 |
+
+
+## A+ 렌더러(개발 단계)
+
+A+ 모듈(970×300) 렌더러와 N5 A+ 검수 화면은 **개발용 구현**이다. 운영 화면·실제 서버와는 아직 연결하지 않았다.
+
+| 항목 | 현재 값·상태 |
+|---|---|
+| 규격 | `aplus-spec@2026-11-24.3` — server `pipeline/data/aplus/spec.json` 고정 사본(`lib/aplus/spec-source.ts`, sha256 대조). 개발용 v1이며 운영 API 계약이 아니다 |
+| 디자인 | `aplus-design@2026-11-30.2` — `status: release-prototype`(PM 승인 11-30: 이번 릴리스는 시제품 디자인). 렌더러가 쓰던 실제 값을 옮긴 것이며 `undecided` 표시 값(누끼 안쪽 여백·다운로드 여백 등)은 확정값이 아니다. `.1`은 판 보존용으로 남아 있고 파일로는 받을 수 있지만 렌더하지 않는다 |
+| 렌더러 | `aplus-renderer@fe-2026-11-30.1`(`lib/aplus/design-source.ts`). 서버 결과의 `bundleId`는 `fe-<FE 전체 SHA 40자>` |
+| 디자인 JSON 생성 | 운영 이미지에는 `lib/`가 없어 `node scripts/generate-aplus-design-files.mjs`로 원래 텍스트를 생성 파일에 넣는다(재직렬화 없음 — sha256 동일) |
+| 내부 렌더 경로 | `/internal/aplus-render`(`window.__pixlateAplusRender.render(req)`) · `/internal/aplus-design/{designVersion}.json`. typeset 내부 경로와 같은 토큰·ALB 차단 판정을 쓴다. 함수 이름·입력·결과 형식은 **FE 제안**(BE 통합 계약 4-3 제안 필드 기준)이며 BE 확인 전이다. 이미지는 decode·크기만 확인하고 sha256 내용 대조는 하지 않는다(검증 주체 BE 확인 필요) |
+| 공개 조회 응답 | `GET /v1/jobs/{jobId}/aplus` **BE 제안 구조** adapter(`lib/aplus/public-response.ts` · `public-review.ts`). 실제 요청은 보내지 않는다 — 개발 화면은 Mock(`lib/aplus/fixtures/mock/api-mock-*.json`, `_mock` 표시)만 읽는다. 렌더는 `appliedFit`만 쓰고(`aiFit` 대체 없음), 칸 신호는 `check.state=settled`일 때만 최신으로 본다. 판(규격·디자인·렌더러)이 FE와 다르면 그리지 않고 서버 `render.isCurrent`는 그대로 보인다 |
+| 개발 화면 | `/spike/aplus-render`(템플릿 렌더) · `?view=review&fixture=…`(N5 A+ 검수 — GS-01~03 AI fixture · DEV-1~4 FE 개발용 · API-MOCK-1~3 공개 응답 Mock) · `?view=compress`(2차 번역 압축 전후 렌더 비교 — 측정 전용). 모두 dev 전용이며 production에서는 404다 |
+| 글꼴 | Pretendard v1.3.9 400·600·700. BE 서버 고정본은 400·600뿐이라 **Bold 700 고정본 추가가 BE에 필요하다** — 그 전에는 서버 렌더러의 요청 허용 목록에 700이 없어 서버에서 글꼴 준비 확인이 실패한다. FE는 700을 600으로 낮추지 않는다 |
+| 미연결·미확정 | 실제 `/aplus` 조회·슬롯 PATCH·저장, `layoutAdjust`·`fontScale`, 5A color, 오류 모듈 제외·복원, 규제 재검사, N6 산출물 — 모두 미구현(계약 대기). 출시 플래그는 바꾸지 않았다 |
 
 ---
 
