@@ -456,6 +456,7 @@ const FONT_TOOLBAR_TAIL_CENTER_PX = 26;
 function BlockSelectionChrome({
   adjustable,
   bbox,
+  displayBbox,
   section,
   scale,
   onResize,
@@ -474,8 +475,13 @@ function BlockSelectionChrome({
 }: {
   /** 조정 가능(editable) — false 면 선택 테두리만 그리고 손잡이·글자크기 툴바는 그리지 않는다(읽기 전용·번역 제외 block) */
   adjustable: boolean;
-  /** 현재 표시 중인 bbox(section-local 원본 px) */
+  /** 논리 bbox(section-local 원본 px) — 사용자 초안 > 서버 기준 박스. 실행 취소의 「이전 값」·취소 복원에 쓴다 */
   bbox: BoundingBox;
+  /**
+   * 화면에 실제로 그려진 글 박스(Auto Height 표시 박스 — 없으면 bbox). 테두리(rect)와 끌기 시작값이 이것을 쓴다.
+   * 표시용 파생값이라 선택만으로는 초안·이력·PATCH 를 만들지 않는다(움직였을 때만 onResize·onResizeCommit).
+   */
+  displayBbox: BoundingBox;
   /** 소속 section 크기(원본 px) */
   section: Size;
   /** preview scale */
@@ -515,6 +521,8 @@ function BlockSelectionChrome({
     handle: ResizeHandle;
     startClient: { x: number; y: number };
     startBbox: BoundingBox;
+    /** 끌기 시작 때의 논리 bbox — 실행 취소 「이전 값」·취소 복원 */
+    logicalStartBbox: BoundingBox;
     startZoom: number;
     lastBbox: BoundingBox;
     /** 이번 끌기에서 세로로 움직였다(n·s·모서리) — 사용자가 높이를 정한 조작이다 */
@@ -535,7 +543,9 @@ function BlockSelectionChrome({
       pointerId: e.pointerId,
       handle,
       startClient: { x: e.clientX, y: e.clientY },
-      startBbox: bbox,
+      // 끌기는 보이는 박스에서 시작한다(세로 손잡이가 서버 박스 높이로 튀지 않게). 움직이지 않으면 lastBbox 는 논리 bbox 그대로라 이력이 생기지 않는다
+      startBbox: displayBbox,
+      logicalStartBbox: bbox,
       startZoom: zoom,
       lastBbox: bbox,
       verticalTouched: false,
@@ -572,8 +582,8 @@ function BlockSelectionChrome({
     setActiveDragMode(null);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     // 시스템이 끌기를 취소하면 시작 전 상태로 돌리고 이력에 남기지 않는다
-    if (e.type === 'pointercancel') onResize(drag.startBbox);
-    else onResizeCommit(drag.startBbox, drag.lastBbox, drag.verticalTouched);
+    if (e.type === 'pointercancel') onResize(drag.logicalStartBbox);
+    else onResizeCommit(drag.logicalStartBbox, drag.lastBbox, drag.verticalTouched);
   }
 
   const inverseScale = `scale(${1 / zoom})`;
@@ -1326,8 +1336,7 @@ export function N5Viewport({
   // 보내지 않고, 새로고침하면 사라진다. F-CFM-15 조정은 「번역 후」 화면의 것이라 「번역 전」에는 원본 bbox를 보인다.
   const { layoutBoxes, bboxDrafts, setBboxDraft, commitBoxEdit, setLayoutDragging, isEditLocked, fitAutoHeight } = editSession;
   // 「번역 후」 선택·클릭 박스 = 사용자 배치 초안 > 저장 입력(renderInput 적용 박스) > 저장 layoutAdjust > 원본 bbox.
-  // 선택 테두리는 서버 박스를 보여 주는 영역이다 — 글 높이로 잰 Auto Height 표시 박스(layoutBoxes)는 글자 조판(typesetModelsBySection)에만 쓰고
-  // 여기에는 쓰지 않는다. 그래야 블록마다 조판 가능 여부(역할·글꼴·측정기)에 따라 테두리가 글자에 붙었다 떨어졌다 하지 않는다.
+  // 이 blocks 의 bbox 는 논리 박스다(클릭 영역·번호 배지). 선택 테두리만 아래 selectedBlockDisplayBbox(실제로 그려진 글 박스)를 쓴다.
   const blocks = useMemo(
     () =>
       viewMode !== 'translated'
@@ -1403,17 +1412,23 @@ export function N5Viewport({
 
   // 선택 UI는 section 밖 canvas overlay에 그린다.
   const selectedBlockBbox = blocks.find((b) => b.id === selectedBlockId)?.bbox ?? null;
+  // 선택 테두리 = 화면에 실제로 그려진 글 박스. 「번역 후」에서 Auto Height 표시 박스(layoutBoxes — 글 높이로 잰 파생값)가 있으면 그것을,
+  // 없으면(잴 수 없음·글꼴/측정기 준비 전·manual 높이) 논리 박스를 쓴다. 글꼴이 준비되면 측정기가 열리며 다시 계산된다.
+  // 표시 보정일 뿐 저장 배치값(bboxDrafts·layoutAdjust)을 바꾸지 않고 PATCH 도 보내지 않는다 — 넘침·경계 진단도 그대로다(2026-11-30 로컬 검수:
+  // 처음 선택한 테두리가 글을 다 감싸지 못하고 한 번 조작해야 맞던 문제. ac8188d 의 「서버 박스만」 기준을 표시 박스로 바꾼다)
+  const selectedBlockDisplayBbox =
+    selectedBlockBbox && selectedBlockId != null && viewMode === 'translated' ? (layoutBoxes.get(selectedBlockId) ?? selectedBlockBbox) : selectedBlockBbox;
   const selectedBlockCanvasRect = useMemo<DisplayRect | null>(() => {
     const block = blocks.find((b) => b.id === selectedBlockId);
-    if (!block?.bbox) return null;
+    if (!block?.bbox || !selectedBlockDisplayBbox) return null;
     const slice = slices.find((s) => s.sectionId === block.sectionId);
     if (!slice || slice.isExcluded) return null;
-    const rect = getBlockDisplayRect(block.bbox, 0, preview.scale);
+    const rect = getBlockDisplayRect(selectedBlockDisplayBbox, 0, preview.scale);
     return {
       ...rect,
       top: rect.top + (sliceOffsetYById.get(slice.sectionId) ?? 0),
     };
-  }, [blocks, selectedBlockId, slices, sliceOffsetYById, preview.scale]);
+  }, [blocks, selectedBlockId, selectedBlockDisplayBbox, slices, sliceOffsetYById, preview.scale]);
 
   // canvas(원본, zoom과 무관한) 크기 — fit 계산의 기준값. 매 렌더 다시 측정하지 않는다.
   const canvasSize = useMemo<Size>(
@@ -2118,6 +2133,7 @@ export function N5Viewport({
                 key={selectedBlockId}
                 adjustable={serverBlocks.find((candidate) => candidate.id === selectedBlockId)?.editable === true}
                 bbox={selectedBlockBbox}
+                displayBbox={selectedBlockDisplayBbox ?? selectedBlockBbox}
                 section={selectedSection}
                 scale={preview.scale}
                 onResize={(next) => setBboxDraft(selectedBlockId, next)}

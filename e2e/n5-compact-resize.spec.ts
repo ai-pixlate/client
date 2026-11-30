@@ -59,15 +59,21 @@ async function setZoomPercent(page: Page, percent: number) {
 }
 
 /** block을 보이게 맞춘 뒤 보이는 높이가 target이 되도록 zoom을 맞춘다 */
+/**
+ * 보이는 높이 = 그려진 글 박스(Auto Height) 높이 — 2026-11-30 로컬 검수 결정으로 선택 테두리·손잡이·compact 판정이
+ * 서버 박스(클릭 영역 overlay)가 아니라 실제로 그려진 글 박스를 따른다. 돌려주는 값은 그 글 박스의 화면 상자다
+ */
 async function showAtHeight(page: Page, target: number, id = BLOCK) {
-  const canvasHeight = (await canvasBox(page, id)).height;
+  const drawn = page.locator(`[data-typeset-render="${id}"]`);
+  const zoomNow = Number(await page.getByTestId('n5-canvas').getAttribute('data-zoom'));
+  const canvasHeight = (await drawn.boundingBox())!.height / zoomNow;
   // zoom 입력은 소수 둘째 자리 %까지 받는다. 그 반올림이 경계(48)를 넘지 않게 올림·내림을 고른다
   const raw = (target / canvasHeight) * 100;
   const percent = target >= 48 ? Math.ceil(raw * 100) / 100 : Math.floor(raw * 100) / 100;
   await setZoomPercent(page, percent);
-  const overlay = await box(page, overlayId(id));
-  near(overlay.height, target, `height ${target}`, 0.6);
-  return overlay;
+  const shown = (await drawn.boundingBox())!;
+  near(shown.height, target, `height ${target}`, 0.6);
+  return shown;
 }
 
 async function openQa(page: Page, id = BLOCK) {

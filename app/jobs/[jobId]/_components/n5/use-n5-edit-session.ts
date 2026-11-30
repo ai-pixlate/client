@@ -684,8 +684,9 @@ export function useN5EditSession({
       if (!stepped) return;
       // 폭은 배율 규칙을 따르고, 높이는 새 글자 크기로 다시 줄바꿈한 결과가 정본이다. 세로도 영역 중심을 유지한다(섹션 안으로만 민다)
       const text = translationDrafts.get(block.id)?.draft ?? block.translatedText;
-      // 중심은 화면에 그려진 영역(사용자 초안 ?? 서버 박스 = 논리 박스) 기준이다 — 측정용 Auto Height 박스와 높이가 다를 수 있다
-      const centerY = logical.bbox.y + logical.bbox.height / 2;
+      // 중심은 화면에 그려진 영역 기준이다 — 2026-11-30 로컬 검수 결정으로 선택 테두리가 그려진 글 박스(Auto Height 표시 박스 ?? 논리 박스)를
+      // 따르므로, 사용자가 보는 테두리의 가운데를 유지한다(이전: 논리 박스 가운데)
+      const centerY = bbox.y + bbox.height / 2;
       const recenterY = (box: BoundingBox): BoundingBox => ({
         ...box,
         y: Math.min(Math.max(centerY - box.height / 2, 0), Math.max(section.height - box.height, 0)),

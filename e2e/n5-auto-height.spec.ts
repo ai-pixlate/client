@@ -193,12 +193,13 @@ test.describe('Auto Height', () => {
     const redo = page.getByTestId('n5-redo');
     await expect(page.getByTestId('n5-block-handle-s')).toHaveCSS('cursor', 'ns-resize');
 
-    // s — 아래 변만 내려간다. 손잡이는 선택 테두리(서버 박스) 아래 끝에 있어 그 높이에서 늘어난다
-    const frame = await overlayBoxOf(page);
-    expect(frame.height).toBeGreaterThan(start.height); // 테두리는 Auto Height 로 줄지 않는다
+    // s — 아래 변만 내려간다. 2026-11-30 로컬 검수 결정: 선택 테두리·손잡이는 그려진 글 박스(Auto Height)를 따른다 —
+    // 손잡이는 글 박스 아래 끝에 있어 그 높이에서 늘어난다(이전: 서버 박스 아래 끝). 클릭 영역(overlay)은 서버 박스 그대로다
+    const overlay = await overlayBoxOf(page);
+    expect(overlay.height).toBeGreaterThan(start.height); // 클릭 영역은 Auto Height 로 줄지 않는다
     await dragHandle(page, 's', 0, 40);
     const tall = await boxOf(page);
-    near(tall.height, frame.height + 40, 's height', 1);
+    near(tall.height, start.height + 40, 's height', 1);
     sameBox(await overlayBoxOf(page), tall); // 사용자가 정한 높이는 테두리와 글 박스가 같다
     near(tall.top, start.top, 's top');
     near(tall.width, start.width, 's width');
