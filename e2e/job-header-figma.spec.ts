@@ -246,7 +246,7 @@ const MOCK_EMAIL = 'kakao-seller@pixlate.mock';
 
 /**
  * 계정은 이 탭의 메모리 세션에만 있다. G1 소셜 로그인 → H0 → [전체 보관함 보기] → M1 → [추가] 로 앱 안에서 N1 까지 간다(새로 불러오면 메모리가 비고,
- * Mock 의 작업 API 는 401 을 주지 않아 refresh·/auth/me 가 일어나지 않는다 — 그때는 「계정 정보 없음」이다)
+ * Mock 의 작업 API 는 401 을 주지 않아 refresh·/auth/me 가 일어나지 않는다 — 그때는 세 행 모두 「…정보 없음」이다)
  */
 async function loginToN1(page: Page, provider: 'kakao' | 'google' = 'kakao') {
   await page.goto('/login');
@@ -297,7 +297,18 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     await expectOpen(page);
     expect(await labelColor()).toBe('rgb(23, 23, 23)');
     nearBox(await box(page, 'job-header-account'), [1623, 24, 80, 24], 'account');
-    nearBox(await box(page, 'job-header-account-menu'), [1613, 56, 102, 38], 'menu');
+    // 1890:58502 — 기본 102×114 · 행 38 × 3(이름 · 이메일 · 로그인 방식) · 행 사이 #EAEAEA (2026-11-30 3행 디자인 정합).
+    // 폭은 기존대로 글 길이를 따르되 최소 102 · 최대 240(넘으면 말줄임) — 「로그인 방식 정보 없음」은 Figma 예시보다 길어 102 를 조금 넘는다
+    const menuBox = await box(page, 'job-header-account-menu');
+    nearBox(menuBox, [1613, 56, menuBox.width, 114], 'menu');
+    expect(menuBox.width).toBeGreaterThanOrEqual(102);
+    expect(menuBox.width).toBeLessThanOrEqual(240);
+    for (const key of ['name', 'email', 'provider']) expect(Math.round((await box(page, `job-header-account-${key}`)).height)).toBe(38);
+    await expect(accountMenu(page).locator('p')).toHaveText(['이름 정보 없음', '이메일 정보 없음', '로그인 방식 정보 없음']);
+    const rowLines = await accountMenu(page).locator('p').evaluateAll((els) => els.map((el) => getComputedStyle(el).borderBottomWidth + ' ' + getComputedStyle(el).borderBottomColor));
+    expect(rowLines).toEqual(['1px rgb(234, 234, 234)', '1px rgb(234, 234, 234)', '0px rgb(112, 112, 112)']);
+    const nameStyle = await page.getByTestId('job-header-account-name').evaluate((el) => ({ weight: getComputedStyle(el).fontWeight, spacing: getComputedStyle(el).letterSpacing }));
+    expect(nameStyle).toEqual({ weight: '400', spacing: '-0.2px' });
     const style = await accountMenu(page).evaluate((el) => {
       const s = getComputedStyle(el);
       const text = getComputedStyle(el.querySelector('[data-testid="job-header-account-email"]')!);
@@ -356,8 +367,14 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     await loginToN1(page);
     await account(page).click();
     await expect(page.getByTestId('job-header-account-email')).toHaveText(MOCK_EMAIL);
+    // 이름·로그인 방식은 인증 계약에 필드가 없어 Figma 예시(dabduck · 카카오 로그인)로 채우지 않는다
+    await expect(page.getByTestId('job-header-account-name')).toHaveText('이름 정보 없음');
+    await expect(page.getByTestId('job-header-account-provider')).toHaveText('로그인 방식 정보 없음');
+    await expect(accountMenu(page)).not.toContainText('dabduck');
+    await expect(accountMenu(page)).not.toContainText('카카오 로그인');
     for (const sample of ['dabduck', 'dabduck@email.com', '카카오 로그인']) await expect(accountMenu(page)).not.toContainText(sample);
-    await expect(accountMenu(page).locator('p')).toHaveCount(1);
+    // 3행(이름 · 이메일 · 로그인 방식 — 2026-11-30 Figma 1890:58502 정합). 이전에는 이메일 한 행이었다
+    await expect(accountMenu(page).locator('p')).toHaveCount(3);
   });
 
   test('세션 계정의 email 이 null 이면 오류 없이 중립 문구', async ({ page }) => {
@@ -391,7 +408,9 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     await openStep(page, 'N3');
     const before = authCalls.length;
     await account(page).click();
-    await expect(page.getByTestId('job-header-account-email')).toHaveText('계정 정보 없음');
+    await expect(page.getByTestId('job-header-account-email')).toHaveText('이메일 정보 없음');
+    await expect(page.getByTestId('job-header-account-name')).toHaveText('이름 정보 없음');
+    await expect(page.getByTestId('job-header-account-provider')).toHaveText('로그인 방식 정보 없음');
     await page.waitForTimeout(300);
     expect(authCalls.length).toBe(before);
   });
@@ -462,7 +481,7 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     await a.getByTestId('job-header-account').click();
     await expect(a.getByTestId('job-header-account-menu')).toBeVisible();
     await expect(a.getByTestId('job-header-account-menu')).not.toContainText(MOCK_EMAIL);
-    await expect(a.getByTestId('job-header-account-email')).toHaveText(/^(google-seller@pixlate\.mock|계정 정보 없음)$/);
+    await expect(a.getByTestId('job-header-account-email')).toHaveText(/^(google-seller@pixlate\.mock|이메일 정보 없음)$/);
   });
 });
 
@@ -494,8 +513,10 @@ for (const [width, height] of VIEWPORTS) {
         expect(menu.y).toBeGreaterThanOrEqual(0);
         expect(menu.x + menu.width).toBeLessThanOrEqual(width);
         expect(menu.y + menu.height).toBeLessThanOrEqual(height);
-        near(menu.width, 102, 'menu w');
-        near(menu.height, 38, 'menu h');
+        // 3행 메뉴(2026-11-30) — 높이 114 · 폭 최소 102(글 길이를 따르고 최대 240)
+        expect(menu.width).toBeGreaterThanOrEqual(102);
+        expect(menu.width).toBeLessThanOrEqual(240);
+        near(menu.height, 114, 'menu h');
         // 메뉴 가운데가 다른 요소에 가려지지 않는다
         const onTop = await page.evaluate(() => {
           const el = document.querySelector('[data-testid="job-header-account-menu"]')!;
