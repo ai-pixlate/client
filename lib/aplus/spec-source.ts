@@ -18,6 +18,9 @@ import dev2 from './fixtures/dev/dev-2.json';
 import dev3 from './fixtures/dev/dev-3.json';
 import dev4 from './fixtures/dev/dev-4.json';
 import devAnnotations3 from './fixtures/dev/review-annotations-dev-3.json';
+import apiMock1 from './fixtures/mock/api-mock-1.json';
+import apiMock2 from './fixtures/mock/api-mock-2.json';
+import apiMock3 from './fixtures/mock/api-mock-3.json';
 
 export const APLUS_SPEC_SOURCE = {
   version: 'aplus-spec@2026-11-24.3',
@@ -67,4 +70,15 @@ export const APLUS_COMPRESS_FIXTURES = [
   { id: 'GS-01', raw: gs01Compress as unknown, sha256: 'b2e9a5c66e3cca0710a1fb0c2979e942dc2a41bae20a3cb47da7b079b0e2660b' },
   { id: 'GS-02', raw: gs02Compress as unknown, sha256: '37bcef2b3eef93984a45847bd8713258d2e0d17b4ef634eb6cf13d7b8161130f' },
   { id: 'GS-03', raw: gs03Compress as unknown, sha256: 'd0dd94187e13c7c82cc9288f4f73e6903e8ec11ad95f27a32701f4c99b65b32b' },
+] as const;
+
+/**
+ * A+ 공개 조회 응답 Mock — BE 11-30 통합 계약의 「제안 구조」(GET /v1/jobs/{jobId}/aplus · /blocks · 작업 응답 aplus 판)를 흉내 낸 FE 예시.
+ * 실제 서버 응답·서버 ID·AI 판정·규제 검사 결과가 아니다(문서 최상위 `_mock`). 실제 /aplus 요청은 보내지 않는다.
+ * aplus = 조회 응답 · blocks = /blocks 결과(합친 목록) · job.aplus = 작업 응답의 판 5개.
+ */
+export const APLUS_API_MOCKS = [
+  { id: 'API-MOCK-1', raw: apiMock1 as unknown },
+  { id: 'API-MOCK-2', raw: apiMock2 as unknown },
+  { id: 'API-MOCK-3', raw: apiMock3 as unknown },
 ] as const;

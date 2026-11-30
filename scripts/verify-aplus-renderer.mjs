@@ -32,6 +32,8 @@ import { resolveAplusDesignText } from '../lib/aplus/design.ts';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_DESIGN_VERSION, APLUS_RENDERER_VERSION, findAplusDesignFile } from '../lib/aplus/design-source.ts';
 import { APLUS_DESIGN_FILES } from '../lib/aplus/design/design-files.generated.ts';
 import { aplusBundleId, collectAplusInternalRenderResult, prepareAplusInternalRender } from '../lib/aplus/internal-render.ts';
+import { checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions, aplusPublicRenderInput } from '../lib/aplus/public-response.ts';
+import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel, parseAplusApiMock } from '../lib/aplus/public-review.ts';
 import { APLUS_PLACEHOLDER, APLUS_PROVISIONAL_LINE_HEIGHT, APLUS_PROVISIONAL_THEME, APLUS_PROVISIONAL_WEIGHT } from '../lib/aplus/provisional-style.ts';
 
 let pass = 0;
@@ -516,6 +518,92 @@ console.log('\n[25] 내부 렌더 입력·판 대조·결과(FE 제안 형식 �
   const unmeasured = collectAplusInternalRenderResult(ok.prepared, built.model, { ...measured, [text[0].id]: null });
   check('재지 못한 글 칸 → measure-failed(결과를 만들지 않음)', !unmeasured.ok && unmeasured.reason === 'measure-failed');
   check('bundleId 는 FE 전체 SHA 40자만(fe- 접두) · 그 밖은 null', aplusBundleId('a'.repeat(40)) === `fe-${'a'.repeat(40)}` && aplusBundleId('abc1234') === null && aplusBundleId(undefined) === null);
+}
+
+console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) — 서버 ID · /blocks 연결 · appliedFit · 검사 상태 · 렌더 최신성 · 판 호환');
+{
+  const readMock = (n) => parseAplusApiMock(JSON.parse(read(`../lib/aplus/fixtures/mock/api-mock-${n}.json`).toString('utf8')));
+  const BUNDLE_V = {
+    specVersion: 'aplus-spec@2026-11-24.3',
+    specSha256: sha(SPEC_PATH),
+    designVersion: APLUS_DESIGN_SOURCE.version,
+    designSha256: APLUS_DESIGN_SOURCE.sha256,
+    compatibleSpecVersions: APLUS_DESIGN.compatibleSpecVersions,
+    rendererVersion: APLUS_RENDERER_VERSION,
+  };
+  check('Mock 문서는 _mock 표시가 있어야 읽는다', parseAplusApiMock({ aplus: {} }) === null && readMock(1)?.notice.includes('Mock'));
+  const m1 = readMock(1);
+  const r1 = parseAplusPublicResult(m1.aplus);
+  const c1 = checkAplusRenderCompatibility(readAplusJobVersions(m1.jobAplus), BUNDLE_V);
+  const v1 = buildAplusPublicReviewModel(r1, spec, c1, m1.blocks);
+  check('Mock-1 읽기 문제 없음 · 판 호환', r1.issues.length === 0 && c1.status === 'compatible', JSON.stringify([r1.issues, c1]));
+  check('서버 ID 그대로(moduleId 문자열 · displayOrder 순)', r1.modules.map((m) => m.moduleId).join(',') === 'mod-mock-201,mod-mock-301,mod-mock-701');
+  const g2 = v1.modules.find((m) => m.server.moduleId === 'mod-mock-201');
+  check('칸 키 = 서버 moduleId·textSlotId', g2.fields[0].key === 'aplus:mmod-mock-201/tts-mock-2001' && aplusPublicReviewKey(7, 70) === 'aplus:m7/t70');
+  check('모듈 이름은 규격 slots[position].name_ko', g2.displayName === spec.slots['2'].name_ko);
+  check('칸 번호 = order 순 · 반복 항목은 itemIndex 자리(items[0~3].title)', g2.fields.map((f) => f.fieldPath).join(',') === 'headline,items[0].title,items[1].title,items[2].title,items[3].title');
+  const built2 = buildAplusModule(spec, g2.module, g2.resolve);
+  check('공개 모듈 → 기존 렌더러로 그림(2A ok · 항목 4개 순서 유지)', built2.status === 'ok' && g2.module.items.map((it) => it.title.text).join('|') === '+ Pores|+ Deep Elasticity|+ Stratum Corneum Pigmentation|+ Wrinkles & Lifting');
+  const head = g2.fields[0];
+  check('다중 출처 sourceBlockIds → /blocks 두 블록 원문·1차 번역 연결', head.sources.length === 2 && head.sources.every((x) => x.sourceStatus === 'linked') && head.sources[0].linked.sourceKo === '깊고 촘촘하게 흡수되어' && head.sources[1].linked.trans1 === 'Results beyond specialized skin treatments');
+  check('/blocks 에 없는 블록 → 미확보(not-in-blocks) · 원문 지어내지 않음', g2.fields[3].sources[0].sourceStatus === 'missing' && g2.fields[3].sources[0].missingReason === 'not-in-blocks' && !g2.fields[3].sources[0].linked);
+  const noBlocks = buildAplusPublicReviewModel(r1, spec, c1, null);
+  check('/blocks 미수신 → 모든 출처 blocks-not-loaded', noBlocks.modules.flatMap((m) => m.fields.flatMap((f) => f.sources)).every((x) => x.sourceStatus === 'missing' && x.missingReason === 'blocks-not-loaded'));
+  check('/blocks 블록 원문 쪽 신호는 블록 값 그대로', head.sources[1].linked.signals[0].code === 'prohibited_expression' && head.sources[0].linked.signals.length === 0);
+  check('revision·edited·textOrigin 서버 값 유지', g2.fields[4].server.revision === 4 && g2.fields[4].server.edited === true && head.server.textOrigin === 'ai_composed');
+  const g3 = v1.modules.find((m) => m.server.moduleId === 'mod-mock-301');
+  check('sourceBlockIds 비어 있는 칸 = 블록에서 오지 않은 문구', g3.fields[0].fromBlocks === false && g3.fields[0].sources.length === 0);
+  check('check 상태 5종 중 settled 만 signals 최신(settled → 표시 · outdated → 숨김)', head.server.signalsCurrent && head.server.signals.length === 1 && g3.fields[2].server.check.state === 'outdated' && !g3.fields[2].server.signalsCurrent);
+  check('check null 은 null 로 둔다(검사 정보 없음)', g2.fields[4].server.check === null && g3.fields[0].server.check === null);
+  const unk = parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], texts: [{ ...m1.aplus.modules[0].texts[0], check: { state: 'queued', inputKey: 'x' } }] }] });
+  check('모르는 check.state → state null · rawState 보존 · 문제로 알림', unk.modules[0].texts[0].check.state === null && unk.modules[0].texts[0].check.rawState === 'queued' && unk.modules[0].issues.length === 1);
+  const oldName = parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], texts: [{ ...m1.aplus.modules[0].texts[0], check: { status: 'settled', inputKey: 'x' } }] }] });
+  check('검사 상태 필드는 BE 제안 check.state 만 읽음(status 는 읽지 않고 알림)', oldName.modules[0].texts[0].check.state === null && oldName.modules[0].issues.some((x) => x.includes('check.state')));
+  check('inputKey 는 불투명 문자열 그대로', head.server.check.inputKey === 'ik-mock-a1');
+  check('render.isCurrent 서버 값 그대로(true · false)', g2.server.renderIsCurrent === true && g3.server.renderIsCurrent === false && g3.server.hasRenderResult);
+  check('overflow 는 render.result.overflow[textSlotId] boolean', head.server.overflow === true && g2.fields[1].server.overflow === false && g3.fields[2].server.overflow === true);
+  check('render.attempt 는 열어 보지 않음(있는지만)', r1.modules[0].render.hasAttempt === true && !('attempt' in r1.modules[0].render));
+  // 이미지 — appliedFit 만
+  const img2 = built2.model.elements.find((e) => e.kind === 'image');
+  check('appliedFit 만 사용(aiFit contain · appliedFit cover → cover)', img2.objectFit === 'cover');
+  const built3 = buildAplusModule(spec, g3.module, g3.resolve);
+  check('누끼 done 이어도 appliedFit 그대로(contain) · resolver 가 서버 url', built3.model.elements.find((e) => e.kind === 'image').objectFit === 'contain' && g3.resolve('image', g3.module.image).kind === 'resolved');
+  // 선택 이미지(4A 인증 마크)에 appliedFit 이 없으면 그리지 않는다(정상 이미지·placeholder 로 그리지 않음 · 칸만 비고 모듈은 정상)
+  const gs4aPub = {
+    moduleId: 'm-4a', position: 4, displayOrder: 1, state: null, template: '4A', layout: 'default', mode: null, mirror: false, render: null, issues: [],
+    texts: [{ textSlotId: 't1', field: 'headline', itemIndex: null, fieldPath: null, order: 1, text: mod('GS-01', 4).headline.text, textOrigin: null, sourceBlockIds: [], revision: 1, edited: false, layoutAdjust: null, check: null, signals: [] }],
+    images: ['image', 'mark'].map((field) => ({ imageSlotId: `i-${field}`, field, itemIndex: null, fieldPath: field, url: 'data:image/png;base64,AA', sha256: null, width: 100, height: 100, aiFit: 'contain', appliedFit: field === 'mark' ? null : 'contain', cutout: { requested: false, status: 'not_requested' } })),
+  };
+  const in4a = aplusPublicRenderInput(gs4aPub);
+  const b4a = in4a.ok && buildAplusModule(spec, in4a.value.module, in4a.value.resolve);
+  check('appliedFit 없는 선택 이미지(4A mark) → 그리지 않음 · 건너뛴 칸으로 알림 · 모듈은 정상', in4a.ok && in4a.skippedImages[0].startsWith('mark') && b4a.status === 'ok' && !b4a.model.elements.some((e) => e.kind === 'image' && e.field === 'mark'), JSON.stringify(in4a.ok ? in4a.skippedImages : in4a));
+  check('appliedFit 없는 필수 이미지 → aiFit 로 대체하지 않고 규격 오류(7A)', v1.invalidSlots.length === 1 && v1.invalidSlots[0].slot === 7 && v1.invalidSlots[0].reasons.some((x) => x.includes('image')));
+  check('omittedPositions 사유 그대로', v1.omittedPositions.length === 1 && v1.omittedPositions[0].position === 5 && v1.omittedPositions[0].reason === 'no_source_content');
+  // 로컬 수정은 서버 ID 키로
+  const keyOf = aplusReviewKeyOf(g2);
+  const edited = applyAplusTextEdits(g2.slot, g2.module, new Map([[g2.fields[2].key, 'EDITED']]), keyOf);
+  check('로컬 수정 키 = 서버 ID 칸 키(items[1].title 만 바뀜)', edited.items[1].title.text === 'EDITED' && edited.items[0].title.text === '+ Pores');
+  // 판
+  const m2 = readMock(2);
+  const c2 = checkAplusRenderCompatibility(readAplusJobVersions(m2.jobAplus), BUNDLE_V);
+  const v2 = buildAplusPublicReviewModel(parseAplusPublicResult(m2.aplus), spec, c2, m2.blocks);
+  check('디자인 판 불일치(.1) → mismatch · 모든 모듈 그리지 않음(대체 없음)', c2.status === 'mismatch' && v2.modules.length === 3 && v2.modules.every((m) => m.server.renderBlocked?.startsWith('판 불일치')));
+  check('판 불일치여도 서버 isCurrent 는 그대로', v2.modules[0].server.renderIsCurrent === true && v2.modules[1].server.renderIsCurrent === false);
+  check('판 정보 없음 → unknown(그리지 않음)', checkAplusRenderCompatibility(readAplusJobVersions({}), BUNDLE_V).status === 'unknown');
+  check('렌더러 판만 달라도 mismatch', checkAplusRenderCompatibility({ ...readAplusJobVersions(m1.jobAplus), rendererVersion: 'aplus-renderer@fe-old' }, BUNDLE_V).status === 'mismatch');
+  // 빈 결과
+  const m3 = readMock(3);
+  const r3 = parseAplusPublicResult(m3.aplus);
+  check('결과 판 없음 → resultId null · 모듈·생략 0', r3.resultId === null && r3.modules.length === 0 && r3.omittedPositions.length === 0 && r3.issues.length === 0);
+  const mixed = parseAplusPublicResult({ resultId: null, modules: m1.aplus.modules, omittedPositions: [] });
+  check('resultId null 인데 모듈이 오면 결과 없음으로 보고 알림', mixed.modules.length === 0 && mixed.issues.length === 1);
+  // 미확정 계약
+  const adj = aplusPublicRenderInput({ ...r1.modules[0], texts: r1.modules[0].texts.map((t, i) => (i === 0 ? { ...t, layoutAdjust: { fontScale: 0.9 } } : t)) });
+  check('layoutAdjust 값이 있으면 그리지 않음(미확정 계약)', !adj.ok && adj.reason.includes('layoutAdjust'));
+  check('5A 는 그리지 않음(color 운영 계약 미확정)', !aplusPublicRenderInput({ ...r1.modules[0], template: '5A' }).ok);
+  const dup = parseAplusPublicResult({ ...m1.aplus, modules: [m1.aplus.modules[0], { ...m1.aplus.modules[0], displayOrder: 9 }] });
+  check('moduleId·position 중복은 문제로 알림', dup.issues.some((x) => x.includes('moduleId')) && dup.issues.some((x) => x.includes('position')));
+  check('AI fixture adapter 는 그대로(origin_block_keys 를 서버 ID 로 쓰지 않음)', plans['GS-02'].slots[0].module.headline.originBlockKeys[0].startsWith('GS-02_') && !v1.modules.some((m) => m.fields.some((f) => f.sources.some((x) => String(x.blockKey).startsWith('GS-')))));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -1,0 +1,141 @@
+/**
+ * A+ 공개 조회 응답(BE 제안 구조 — public-response.ts) → N5 A+ 모듈 검수 모델(review.ts AplusReviewModel).
+ *
+ * 개발 fixture 경로(plan-adapter → buildAplusReviewModel)와 같은 검수 모델을 만들어 같은 렌더러·검수 화면을 쓴다. 다른 점:
+ * - 칸 키는 서버 발급 ID 로 만든다(aplus:m{moduleId}/t{textSlotId}). position·fieldPath 는 표시용이다.
+ * - 칸 번호는 서버 order 순(없으면 받은 순서). 반복 항목은 itemIndex 자리에 그대로 둔다.
+ * - 출처는 sourceBlockIds 를 /blocks(ApiTextBlock) 와 ID 로 잇는다. 한 칸에 여러 블록이 올 수 있다.
+ *   /blocks 에 없는 블록은 「원문 데이터 미확보」로 남긴다 — 원문·1차 번역·판정·근거를 지어내지 않는다.
+ * - check·signals·render.isCurrent·state 는 서버 값을 그대로 싣는다. signals 는 check.state=settled 일 때만 최신 결과로 본다.
+ * - 판 호환(compatibility)이 compatible 이 아니면 모듈을 그리지 않는다(현재 판으로 대체하지 않음). isCurrent 는 바꾸지 않는다.
+ *
+ * React·브라우저 API 없음(scripts/verify-aplus-renderer.mjs).
+ */
+
+import type { ApiTextBlock } from '../api/n5-schema.ts';
+import type { AplusSpec } from './spec.ts';
+import { checkAplusModuleAgainstSpec } from './plan-adapter.ts';
+import { type AplusCompatibility, type AplusPublicId, type AplusPublicResult, type AplusPublicSignal, aplusPublicRenderInput } from './public-response.ts';
+import type { AplusReviewField, AplusReviewKey, AplusReviewModel, AplusReviewModule, AplusReviewSource } from './review.ts';
+import { aplusFieldPath } from './slot-assembly.ts';
+
+export const aplusPublicReviewKey = (moduleId: AplusPublicId, textSlotId: AplusPublicId): AplusReviewKey => `aplus:m${String(moduleId)}/t${String(textSlotId)}`;
+
+/** 렌더 칸 경로 → 칸 키(applyAplusTextEdits · applyAplusLayoutAdjusts 의 keyOf). 칸이 없으면 쓰지 않는 키 */
+export function aplusReviewKeyOf(module: AplusReviewModule): (fieldPath: string) => string {
+  const byPath = new Map(module.fields.map((f) => [f.fieldPath, f.key]));
+  return (fieldPath) => byPath.get(fieldPath) ?? `aplus:unknown/${fieldPath}`;
+}
+
+function blockSignals(b: ApiTextBlock): AplusPublicSignal[] {
+  return (b.signals ?? []).map((s) => ({ code: s.code, reason: s.reason ?? null, basisArticle: s.basisArticle ?? null, evidenceUrl: s.evidenceUrl ?? null }));
+}
+
+/**
+ * @param blocks /blocks 결과(섹션별로 받은 것을 합친 목록). 아직 받지 않았으면 null — 출처는 모두 「미확보(blocks-not-loaded)」.
+ */
+export function buildAplusPublicReviewModel(
+  result: AplusPublicResult,
+  spec: AplusSpec,
+  compatibility: AplusCompatibility,
+  blocks: readonly ApiTextBlock[] | null,
+): AplusReviewModel {
+  const byId = new Map((blocks ?? []).flatMap((b) => (b.id == null ? [] : [[String(b.id), b] as const])));
+  const modules: AplusReviewModule[] = [];
+  const invalidSlots: { slot: number; reasons: string[] }[] = [];
+
+  for (const m of result.modules) {
+    const input = aplusPublicRenderInput(m);
+    let renderBlocked: string | null = compatibility.status === 'compatible' ? null : `판 ${compatibility.status === 'mismatch' ? '불일치' : '정보 없음'} — ${compatibility.problems.join(' / ')}`;
+    if (!renderBlocked && !input.ok) renderBlocked = input.reason;
+    if (!renderBlocked && input.ok) {
+      const specIssues = checkAplusModuleAgainstSpec(spec, m.position, input.value.module);
+      if (specIssues.length > 0) {
+        // 규격 오류 — 그리지 않고 따로 알린다(개발 fixture 경로와 같은 처리)
+        invalidSlots.push({ slot: m.position, reasons: [`모듈 ${m.moduleId}`, ...specIssues, ...m.issues] });
+        continue;
+      }
+    }
+    const overflow = m.render?.result?.overflow ?? null;
+    const fields: AplusReviewField[] = [...m.texts]
+      .map((t, i) => ({ t, i }))
+      .sort((a, b) => (a.t.order ?? Infinity) - (b.t.order ?? Infinity) || a.i - b.i)
+      .map(({ t }, n) => {
+        const sources: AplusReviewSource[] = t.sourceBlockIds.map((id) => {
+          if (!blocks) return { blockKey: String(id), blockId: id, sourceStatus: 'missing', missingReason: 'blocks-not-loaded' };
+          const b = byId.get(String(id));
+          if (!b) return { blockKey: String(id), blockId: id, sourceStatus: 'missing', missingReason: 'not-in-blocks' };
+          return { blockKey: String(id), blockId: id, sourceStatus: 'linked', linked: { sourceKo: b.sourceKo ?? null, trans1: b.trans1 ?? null, revision: b.revision ?? null, signals: blockSignals(b) } };
+        });
+        return {
+          key: aplusPublicReviewKey(m.moduleId, t.textSlotId),
+          fieldPath: aplusFieldPath(t.field, t.itemIndex),
+          number: n + 1,
+          text: t.text,
+          sources,
+          fromBlocks: t.sourceBlockIds.length > 0,
+          server: {
+            textSlotId: t.textSlotId,
+            fieldPath: t.fieldPath,
+            revision: t.revision,
+            edited: t.edited,
+            textOrigin: t.textOrigin,
+            check: t.check,
+            signals: t.signals,
+            signalsCurrent: t.check?.state === 'settled',
+            overflow: overflow && String(t.textSlotId) in overflow ? overflow[String(t.textSlotId)] : null,
+          },
+        };
+      });
+    modules.push({
+      slot: m.position,
+      moduleNumber: modules.length + 1,
+      displayName: spec.slots[String(m.position)]?.name_ko ?? `구성 자리 ${m.position}`,
+      template: m.template,
+      module: input.ok ? input.value.module : { template: m.template, layout: m.layout, mode: m.mode, mirror: m.mirror, label: null, headline: null, subheadline: null, body: null, image: null, mark: null, items: [] },
+      fields,
+      resolve: input.ok ? input.value.resolve : undefined,
+      server: {
+        moduleId: m.moduleId,
+        position: m.position,
+        displayOrder: m.displayOrder,
+        state: m.state,
+        renderIsCurrent: m.render?.isCurrent ?? null,
+        hasRenderResult: !!m.render?.result,
+        renderBlocked,
+        skippedImages: input.ok ? input.skippedImages : [],
+        issues: m.issues,
+      },
+    });
+  }
+  return { modules, emptySlots: [], invalidSlots, omittedPositions: result.omittedPositions };
+}
+
+// ---------------------------------------------------------------- Mock 문서
+
+export interface AplusApiMock {
+  /** `_mock` 안내문 — 화면에 그대로 보인다 */
+  notice: string;
+  cases: string | null;
+  /** 조회 응답(unknown — parseAplusPublicResult 로 읽는다) */
+  aplus: unknown;
+  /** 작업 응답의 aplus(판 5개 — readAplusJobVersions 로 읽는다) */
+  jobAplus: unknown;
+  /** /blocks 결과(합친 목록). 형식 검사는 하지 않는다 — Mock 전용 */
+  blocks: ApiTextBlock[];
+}
+
+/** Mock 문서 읽기. `_mock` 표시가 없으면 실제 데이터로 오해하지 않도록 읽지 않는다(null) */
+export function parseAplusApiMock(raw: unknown): AplusApiMock | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o._mock !== 'string' || o._mock === '') return null;
+  const job = typeof o.job === 'object' && o.job !== null ? (o.job as Record<string, unknown>) : {};
+  return {
+    notice: o._mock,
+    cases: typeof o.cases === 'string' ? o.cases : null,
+    aplus: o.aplus,
+    jobAplus: job.aplus,
+    blocks: Array.isArray(o.blocks) ? (o.blocks as ApiTextBlock[]) : [],
+  };
+}

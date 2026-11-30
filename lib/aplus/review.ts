@@ -14,7 +14,8 @@
 
 import type { AplusModuleValue, AplusPlanValue, AplusTextValue } from './plan-adapter.ts';
 import type { AplusSpec } from './spec.ts';
-import type { AplusBox, AplusRenderModel, AplusTextElement } from './layout.ts';
+import type { AplusBox, AplusImageResolver, AplusRenderModel, AplusTextElement } from './layout.ts';
+import type { AplusCheckState, AplusPublicId, AplusPublicSignal } from './public-response.ts';
 import {
   N5_FONT_SCALE_STEP,
   canDecreaseScale,
@@ -26,7 +27,8 @@ import {
   type ResizeHandle,
 } from '../n5/layout-edit.ts';
 
-export type AplusReviewKey = `aplus-dev:slot${number}/${string}`;
+/** 개발 fixture 칸 = aplus-dev:slot{n}/{fieldPath} · 공개 응답 칸 = aplus:m{moduleId}/t{textSlotId}(서버 발급 ID — public-review.ts) */
+export type AplusReviewKey = `aplus-dev:slot${number}/${string}` | `aplus:m${string}/t${string}`;
 
 export function aplusReviewKey(slot: number, fieldPath: string): AplusReviewKey {
   return `aplus-dev:slot${slot}/${fieldPath}`;
@@ -38,10 +40,48 @@ export function parseAplusReviewKey(key: string): { slot: number; fieldPath: str
 }
 
 export interface AplusReviewSource {
-  /** AI 내부 블록 키(origin_block_keys 원소) — 화면 표시용. 실제 BE sourceBlockId 가 아니다 */
+  /** 개발 fixture = AI 내부 블록 키(origin_block_keys 원소 — 실제 BE sourceBlockId 아님) · 공개 응답 = 서버 sourceBlockId 문자열 */
   blockKey: string;
-  /** 원문·1차 번역·근거 데이터가 이 입력에 없다 */
-  sourceStatus: 'missing';
+  /** missing = 원문·1차 번역·근거 데이터가 없다 · linked = /blocks 에서 찾았다(공개 응답만) */
+  sourceStatus: 'missing' | 'linked';
+  /** 공개 응답 — 서버 sourceBlockId(그대로) */
+  blockId?: AplusPublicId;
+  /** 공개 응답 · missing 일 때 — /blocks 를 받지 않았는가, 받았는데 그 블록이 없는가 */
+  missingReason?: 'blocks-not-loaded' | 'not-in-blocks';
+  /** 공개 응답 · linked — /blocks 의 실제 원문·1차 번역·블록 신호(지어내지 않음 · 없으면 null) */
+  linked?: { sourceKo: string | null; trans1: string | null; revision: number | null; signals: AplusPublicSignal[] };
+}
+
+/** 공개 응답 칸의 서버 값 — 화면 표시용. FE 가 상태를 확정하거나 바꾸지 않는다 */
+export interface AplusReviewServerField {
+  textSlotId: AplusPublicId;
+  fieldPath: string | null;
+  revision: number | null;
+  edited: boolean;
+  textOrigin: string | null;
+  /** check 가 null 이면 null. state 가 5종 밖이면 state=null · rawState 에 원래 값 */
+  check: { state: AplusCheckState | null; rawState: string | null; inputKey: string | null } | null;
+  /** 칸 signals[] — check.state 가 settled 일 때만 최신 검사 결과다(signalsCurrent) */
+  signals: AplusPublicSignal[];
+  signalsCurrent: boolean;
+  /** render.result.overflow[textSlotId] — 결과가 없거나 이 칸 값이 없으면 null. 최신 여부는 모듈 render.isCurrent */
+  overflow: boolean | null;
+}
+
+/** 공개 응답 모듈의 서버 값 */
+export interface AplusReviewServerModule {
+  moduleId: AplusPublicId;
+  position: number;
+  displayOrder: number | null;
+  state: string | null;
+  /** 서버 render.isCurrent 그대로(null = 모름) */
+  renderIsCurrent: boolean | null;
+  hasRenderResult: boolean;
+  /** FE 가 그리지 않는 사유(판 불일치 · 미확정 계약 · 칸 오류). null 이면 그린다 */
+  renderBlocked: string | null;
+  /** 그리지 못한 이미지 칸(url·크기·appliedFit 없음) */
+  skippedImages: string[];
+  issues: string[];
 }
 
 export interface AplusReviewField {
@@ -52,8 +92,10 @@ export interface AplusReviewField {
   /** AI 가 준 번역문(수정 전) */
   text: string;
   sources: AplusReviewSource[];
-  /** origin_block_keys 가 비어 있는 문구(규격 고정 라벨 등 — 블록에서 오지 않음) */
+  /** origin_block_keys(공개 응답은 sourceBlockIds)가 비어 있는 문구(규격 고정 라벨 등 — 블록에서 오지 않음) */
   fromBlocks: boolean;
+  /** 공개 응답 칸만 */
+  server?: AplusReviewServerField;
 }
 
 export interface AplusReviewModule {
@@ -65,6 +107,10 @@ export interface AplusReviewModule {
   template: string;
   module: AplusModuleValue;
   fields: AplusReviewField[];
+  /** 이미지 출처(공개 응답 — 서버 url · appliedFit). 없으면 placeholder(개발 fixture) */
+  resolve?: AplusImageResolver;
+  /** 공개 응답 모듈만 */
+  server?: AplusReviewServerModule;
 }
 
 export interface AplusReviewModel {
@@ -73,6 +119,8 @@ export interface AplusReviewModel {
   emptySlots: number[];
   /** 규격 오류로 검수할 수 없는 자리 */
   invalidSlots: { slot: number; reasons: string[] }[];
+  /** 공개 응답 omittedPositions(사유는 서버 문자열 그대로) */
+  omittedPositions?: { position: number; reason: string | null }[];
 }
 
 /** 모듈의 글 칸을 화면 순서(라벨 → 제목 → 한 줄 설명 → 본문 → 항목 순서)로 */
@@ -127,10 +175,15 @@ export function buildAplusReviewModel(plan: AplusPlanValue, spec: AplusSpec): Ap
  * 빈 문자열 수정도 그대로 반영한다(글을 지운 상태를 숨기지 않는다 — 빈 칸은 렌더러가 그리지 않는다).
  * origin_block_keys 는 그대로 둔다.
  */
-export function applyAplusTextEdits(slot: number, m: AplusModuleValue, edits: ReadonlyMap<string, string>): AplusModuleValue {
+export function applyAplusTextEdits(
+  slot: number,
+  m: AplusModuleValue,
+  edits: ReadonlyMap<string, string>,
+  keyOf: (fieldPath: string) => string = (fieldPath) => aplusReviewKey(slot, fieldPath),
+): AplusModuleValue {
   const pick = (fieldPath: string, v: AplusTextValue | null): AplusTextValue | null => {
     if (!v) return v;
-    const e = edits.get(aplusReviewKey(slot, fieldPath));
+    const e = edits.get(keyOf(fieldPath));
     return e === undefined ? v : { ...v, text: e };
   };
   return {
@@ -222,8 +275,12 @@ export function canStepAplusSlotFont(adj: AplusLayoutAdjust, direction: 'increas
  * 쌓는 글 칸(flow)의 글은 흐름에서 빼 조정 영역에 두고, 원래 칸에는 reservedHeight 만큼 자리를 남긴다.
  * 넘침·경계·겹침 진단은 조정된 상자 기준으로 그대로 돈다.
  */
-export function applyAplusLayoutAdjusts(slot: number, model: AplusRenderModel, adjusts: ReadonlyMap<string, AplusLayoutAdjust>): AplusRenderModel {
-  const keyOf = (field: string) => aplusReviewKey(slot, field);
+export function applyAplusLayoutAdjusts(
+  slot: number,
+  model: AplusRenderModel,
+  adjusts: ReadonlyMap<string, AplusLayoutAdjust>,
+  keyOf: (fieldPath: string) => string = (field) => aplusReviewKey(slot, field),
+): AplusRenderModel {
   const adjustText = (t: AplusTextElement, a: AplusLayoutAdjust): AplusTextElement => ({
     ...t,
     box: { ...a.bbox },

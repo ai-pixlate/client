@@ -15,6 +15,7 @@ import {
   type AplusLayoutAdjust,
   type AplusReviewField,
   type AplusReviewKey,
+  type AplusReviewModel,
   type AplusReviewModule,
   aplusBadgeObstacles,
   applyAplusLayoutAdjusts,
@@ -27,8 +28,13 @@ import {
   startAplusLayoutAdjust,
   stepAplusSlotFont,
 } from '@/lib/aplus/review';
-import { type AplusDevAnnotations, type AplusDevFieldAnnotation, aplusEvidenceHref, parseAplusDevAnnotations } from '@/lib/aplus/review-annotations';
-import { APLUS_DEV_FIXTURES, APLUS_FE_DEV_FIXTURES, APLUS_FE_DEV_REVIEW_ANNOTATIONS, APLUS_SPEC } from '@/lib/aplus/spec-source';
+import { type AplusDevAnnotations, type AplusDevFieldAnnotation, type AplusDevSourceDetail, aplusEvidenceHref, parseAplusDevAnnotations } from '@/lib/aplus/review-annotations';
+import { APLUS_API_MOCKS, APLUS_DEV_FIXTURES, APLUS_FE_DEV_FIXTURES, APLUS_FE_DEV_REVIEW_ANNOTATIONS, APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
+import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
+import { type AplusCompatibility, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
+import { aplusReviewKeyOf, buildAplusPublicReviewModel, parseAplusApiMock } from '@/lib/aplus/public-review';
+import { getSignalLabel } from '@/lib/api/labels';
+import type { ApiSignalCode } from '@/lib/api/n5-schema';
 import type { ResizeHandle } from '@/lib/n5/layout-edit';
 import type { N5ViewMode } from '@/lib/n5/viewport';
 
@@ -45,12 +51,46 @@ import type { N5ViewMode } from '@/lib/n5/viewport';
 // 로컬 상태 전용: 저장·규제 재검사 API 를 부르지 않고, 저장 성공·검사 완료를 표시하지 않는다. [확인] · [저장하러 가기] 비활성.
 // 실행 취소·다시 실행은 PM 보류 결정대로 노출하지 않는다.
 // 슬롯 식별자는 개발 화면 전용(aplus-dev:slot{n}/{fieldPath}) — 운영 식별자가 아니다.
+// API-MOCK-* 는 BE 11-30 제안 구조의 공개 조회 응답 Mock 이다(lib/aplus/public-response · public-review). 서버 발급 ID 로 칸 키를 만들고
+//   /blocks Mock 과 sourceBlockIds 를 잇는다. 실제 /aplus 요청은 보내지 않는다 — check·signals·render.isCurrent 는 Mock 값을 그대로 보인다.
 // ─────────────────────────────────────────────────────────────────
 
-const FIXTURES = [
-  ...APLUS_DEV_FIXTURES.map((f) => ({ id: f.id, raw: f.raw, dev: false })),
-  ...APLUS_FE_DEV_FIXTURES.map((f) => ({ id: f.id, raw: f.raw, dev: true })),
+type FixtureKind = 'ai' | 'fe-dev' | 'api-mock';
+const FIXTURES: { id: string; raw: unknown; kind: FixtureKind }[] = [
+  ...APLUS_DEV_FIXTURES.map((f) => ({ id: f.id, raw: f.raw, kind: 'ai' as const })),
+  ...APLUS_FE_DEV_FIXTURES.map((f) => ({ id: f.id, raw: f.raw, kind: 'fe-dev' as const })),
+  ...APLUS_API_MOCKS.map((f) => ({ id: f.id, raw: f.raw, kind: 'api-mock' as const })),
 ];
+const FIXTURE_LABEL: Record<FixtureKind, string> = { ai: ' (AI 출력)', 'fe-dev': ' (FE 개발용 · AI 출력 아님)', 'api-mock': ' (API Mock · BE 제안 구조 · 실제 서버 아님)' };
+
+/** 이 FE 번들의 판 — 공개 응답 판과 대조한다 */
+const RENDER_BUNDLE = {
+  specVersion: APLUS_SPEC_SOURCE.version,
+  specSha256: APLUS_SPEC_SOURCE.sha256,
+  designVersion: APLUS_DESIGN_SOURCE.version,
+  designSha256: APLUS_DESIGN_SOURCE.sha256,
+  compatibleSpecVersions: APLUS_DESIGN.compatibleSpecVersions,
+  rendererVersion: APLUS_RENDERER_VERSION,
+};
+
+const CHECK_LABEL: Record<string, string> = {
+  settled: '검사 완료',
+  in_progress: '검사 중',
+  failed: '검사 실패',
+  missing: '검사 결과 없음',
+  outdated: '이전 입력 기준 결과 · 최신 아님',
+};
+
+/** /blocks 의 실제 블록 → 원문 카드 표시값(없는 값은 null 그대로 — 지어내지 않는다) */
+function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources'][number]['linked']>): AplusDevSourceDetail {
+  const ev = linked.signals.find((sg) => sg.reason || sg.basisArticle || sg.evidenceUrl) ?? null;
+  return {
+    sourceText: linked.sourceKo,
+    firstTranslation: linked.trans1,
+    evidence: ev ? { reason: ev.reason, basisArticle: ev.basisArticle, evidenceUrl: ev.evidenceUrl } : null,
+    sourceSignals: linked.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason })),
+  };
+}
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 1.5;
@@ -111,6 +151,24 @@ function editBoxOf(field: AplusReviewField, render: ModuleRender, adjust: AplusL
   return startAplusLayoutAdjust(render.baseModel, field.fieldPath, measured?.[`text:${field.fieldPath}`])?.bbox ?? null;
 }
 
+/**
+ * 공개 응답 모듈의 서버 렌더 최신성 — render.isCurrent 를 그대로 보인다(FE 판 호환 여부로 바꾸지 않는다). 개발 화면 보조 표시이며 Figma 확정 UI 가 아니다.
+ * 서버 ID·state 는 개발 확인용 회색 글.
+ */
+function ServerRenderStatus({ slot, server }: { slot: number; server: NonNullable<AplusReviewModule['server']> }) {
+  const label = server.renderIsCurrent === true ? '서버 렌더 최신' : server.renderIsCurrent === false ? (server.hasRenderResult ? '서버 렌더 갱신 전 · 이전 결과' : '서버 렌더 결과 없음') : '서버 렌더 최신 여부 모름';
+  return (
+    <span className="flex items-center gap-2 text-[11px] leading-[normal]">
+      <span data-testid={`aplus-review-render-current-${slot}`} data-current={String(server.renderIsCurrent)} className={server.renderIsCurrent === true ? 'text-[#171717]' : 'text-[#ff6a38]'}>
+        {label}
+      </span>
+      <span className="text-[#999]">
+        모듈 {String(server.moduleId)} · state {server.state ?? '—'}
+      </span>
+    </span>
+  );
+}
+
 /** 왼쪽 — 렌더 결과(970×300) + 별도 편집 UI 레이어 */
 function ModuleCanvas({
   render,
@@ -163,13 +221,16 @@ function ModuleCanvas({
   };
 
   return (
-    <div data-testid={`aplus-review-module-${review.slot}`} className="flex flex-col gap-1">
-      <ModuleTag n={review.moduleNumber} selected={selectedSlot === review.slot} onSelect={() => onSelectModule(review.slot)} testId={`aplus-review-module-tag-${review.slot}`} />
+    <div data-testid={`aplus-review-module-${review.slot}`} data-module-id={review.server ? String(review.server.moduleId) : undefined} className="flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <ModuleTag n={review.moduleNumber} selected={selectedSlot === review.slot} onSelect={() => onSelectModule(review.slot)} testId={`aplus-review-module-tag-${review.slot}`} />
+        {review.server && <ServerRenderStatus slot={review.slot} server={review.server} />}
+      </div>
       {model ? (
         <div className="relative w-fit" data-testid={`aplus-review-canvas-${review.slot}`}>
           {/* 결과물 영역 — 편집 UI 가 들어가지 않는다 */}
           <div className="bg-white">
-            <AplusModule model={model} scale={zoom} onMeasured={handleMeasured} />
+            <AplusModule model={model} resolve={review.resolve} scale={zoom} onMeasured={handleMeasured} />
           </div>
           {/* 편집 UI 레이어 — 렌더 결과 위에 얹을 뿐 결과물에 포함되지 않는다 */}
           <div data-testid={`aplus-review-ui-layer-${review.slot}`} className="pointer-events-none absolute inset-0" onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd}>
@@ -280,18 +341,36 @@ function ModuleCanvas({
         </div>
       ) : (
         <p data-testid={`aplus-review-unrenderable-${review.slot}`} className="text-[12px] text-[#999]">
-          그릴 수 없는 모듈 — {render.reason}
+          그리지 않는 모듈 — {render.reason}
         </p>
       )}
     </div>
   );
 }
 
-function SourceCard({ fieldKey, index, blockKey, detail }: { fieldKey: string; index: number; blockKey: string; detail: AplusDevFieldAnnotation['sources'] extends Map<string, infer V> ? V | undefined : never }) {
+function SourceCard({
+  fieldKey,
+  index,
+  blockKey,
+  detail,
+  status,
+  blockLabel,
+  missingNote,
+}: {
+  fieldKey: string;
+  index: number;
+  blockKey: string;
+  detail: AplusDevSourceDetail | undefined;
+  status?: 'missing' | 'linked';
+  /** 출처 표시 — 기본은 개발 fixture 의 AI 블록 키 */
+  blockLabel?: string;
+  /** 원문이 없을 때의 사유(공개 응답 — /blocks 미수신 · /blocks 에 없음) */
+  missingNote?: string;
+}) {
   const [open, setOpen] = useState(false);
   const href = aplusEvidenceHref(detail?.evidence?.evidenceUrl);
   return (
-    <div data-testid={`aplus-review-source-${fieldKey}-${index}`} className="flex flex-col gap-1 rounded-[6px] border border-[#eaeaea] bg-white px-5 py-4 leading-[normal]">
+    <div data-testid={`aplus-review-source-${fieldKey}-${index}`} data-source-status={status} className="flex flex-col gap-1 rounded-[6px] border border-[#eaeaea] bg-white px-5 py-4 leading-[normal]">
       {/* 원문 쪽 판정(Figma 1860:47056) — 번역문 칸의 칩과 섞지 않는다 */}
       {detail && detail.sourceSignals.length > 0 && (
         <div data-testid={`aplus-review-source-signals-${fieldKey}-${index}`} className="mb-2 flex flex-wrap gap-1">
@@ -303,8 +382,8 @@ function SourceCard({ fieldKey, index, blockKey, detail }: { fieldKey: string; i
         </div>
       )}
       <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">원문 {index + 1}</p>
-      <p className={`text-[14px] tracking-[-0.01em] ${detail?.sourceText ? 'text-[#171717]' : 'text-[#999]'}`}>{detail?.sourceText ?? '원문 데이터 미확보'}</p>
-      <p className="text-[11px] font-light tracking-[-0.02em] text-[#999]">출처 블록 {blockKey}</p>
+      <p className={`text-[14px] tracking-[-0.01em] ${detail?.sourceText ? 'text-[#171717]' : 'text-[#999]'}`}>{detail?.sourceText ?? `원문 데이터 미확보${missingNote ? ` — ${missingNote}` : ''}`}</p>
+      <p className="text-[11px] font-light tracking-[-0.02em] text-[#999]">{blockLabel ?? `출처 블록 ${blockKey}`}</p>
       {open && (
         <div data-testid={`aplus-review-source-detail-${fieldKey}-${index}`} className="mt-2 flex flex-col gap-1">
           <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">1차 번역</p>
@@ -349,6 +428,7 @@ function FieldRow({
   devNotice,
   adjusted,
   selected,
+  renderIsCurrent,
   onSelect,
   onChange,
   registerRow,
@@ -361,13 +441,18 @@ function FieldRow({
   devNotice: string | null;
   adjusted: boolean;
   selected: boolean;
+  /** 공개 응답 — 모듈 render.isCurrent(서버 값 그대로) */
+  renderIsCurrent?: boolean | null;
   onSelect: () => void;
   onChange: (text: string) => void;
   registerRow: (el: HTMLElement | null) => void;
 }) {
   const dirty = value !== field.text;
-  const overflow = diags.some((d) => d.code === 'text_overflow' || d.code === 'module_boundary');
-  const signals = annotation?.translationSignals ?? [];
+  const server = field.server;
+  // 공개 응답: 넘침은 서버 render.result.overflow[textSlotId] · 개발 fixture: FE 측정 진단
+  const overflow = server ? server.overflow === true : diags.some((d) => d.code === 'text_overflow' || d.code === 'module_boundary');
+  // 공개 응답: 칸 signals 는 check.state=settled 일 때만 최신 검사 결과로 보인다
+  const signals = server ? (server.signalsCurrent ? server.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason })) : []) : (annotation?.translationSignals ?? []);
   return (
     <li ref={registerRow} data-testid={`aplus-review-field-${field.key}`} data-selected={selected || undefined} className="relative flex scroll-mt-12 scroll-mb-[72px] flex-col gap-2">
       <div className="flex items-center justify-between">
@@ -415,6 +500,24 @@ function FieldRow({
                 <CellFailureMessage kind="overflow" />
               </span>
             )}
+            {server && overflow && (renderIsCurrent !== true || dirty) && (
+              <p data-testid={`aplus-review-overflow-stale-${field.key}`} className="text-[11px] leading-[normal] text-[#999]">
+                {renderIsCurrent !== true ? '이전 서버 렌더 결과 기준' : '로컬 수정 전 서버 렌더 결과 기준'}
+              </p>
+            )}
+            {server && (
+              // 공개 응답 검사 상태 — 서버 check 를 그대로 보인다(개발 화면 보조 표시 · Figma 확정 UI 아님)
+              <p data-testid={`aplus-review-check-${field.key}`} data-check={server.check ? (server.check.state ?? 'unknown') : 'null'} className="text-[11px] leading-[normal] text-[#707070]">
+                {server.check ? (server.check.state ? CHECK_LABEL[server.check.state] : `알 수 없는 검사 상태(${server.check.rawState ?? '—'})`) : '검사 정보 없음'}
+                {!server.signalsCurrent && server.signals.length > 0 ? ` · 신호 ${server.signals.length}건은 최신 검사 결과가 아니라 표시하지 않음` : ''}
+              </p>
+            )}
+            {server && (
+              <p data-testid={`aplus-review-server-${field.key}`} className="text-[11px] leading-[normal] text-[#999]">
+                서버 칸 {String(server.textSlotId)} · revision {server.revision ?? '—'}
+                {server.edited ? ' · 사용자수정' : ''} · textOrigin {server.textOrigin ?? '—'}
+              </p>
+            )}
             {charInfo && (
               // 개발 확인용 — N5 화면에 띄우지 않는 정보(docs/ai/aplus.md 4.4)라 개발 화면에서만 회색 보조 글로 둔다
               <p data-testid={`aplus-review-chars-${field.key}`} className="text-[11px] leading-[normal] text-[#999]">
@@ -443,17 +546,77 @@ function FieldRow({
           블록에서 오지 않은 문구(규격 고정 라벨 등) — 연결된 원문이 없습니다
         </div>
       ) : (
-        field.sources.map((s, i) => <SourceCard key={s.blockKey} fieldKey={field.key} index={i} blockKey={s.blockKey} detail={annotation?.sources.get(s.blockKey)} />)
+        field.sources.map((s, i) =>
+          server ? (
+            <SourceCard
+              key={s.blockKey}
+              fieldKey={field.key}
+              index={i}
+              blockKey={s.blockKey}
+              status={s.sourceStatus}
+              detail={s.linked ? linkedSourceDetail(s.linked) : undefined}
+              blockLabel={`출처 블록 #${s.blockKey}${s.linked?.revision != null ? ` · revision ${s.linked.revision}` : ''}`}
+              missingNote={s.missingReason === 'not-in-blocks' ? '/blocks 에 이 블록이 없음' : s.missingReason === 'blocks-not-loaded' ? '/blocks 미수신' : undefined}
+            />
+          ) : (
+            <SourceCard key={s.blockKey} fieldKey={field.key} index={i} blockKey={s.blockKey} detail={annotation?.sources.get(s.blockKey)} />
+          ),
+        )
       )}
     </li>
+  );
+}
+
+type ReviewSource =
+  | { kind: 'ai' | 'fe-dev'; review: AplusReviewModel; referencedSections: string[] }
+  | { kind: 'api-mock'; review: AplusReviewModel; referencedSections: string[]; notice: string; resultId: string | number | null; compatibility: AplusCompatibility; issues: string[] };
+
+const EMPTY_REVIEW: AplusReviewModel = { modules: [], emptySlots: [], invalidSlots: [] };
+
+function readReviewSource(fixture: (typeof FIXTURES)[number]): ReviewSource {
+  if (fixture.kind === 'api-mock') {
+    const mock = parseAplusApiMock(fixture.raw);
+    if (!mock) return { kind: 'api-mock', review: EMPTY_REVIEW, referencedSections: [], notice: '', resultId: null, compatibility: { status: 'unknown', problems: [] }, issues: ['Mock 표시(_mock)가 없는 문서 — 읽지 않음'] };
+    const result = parseAplusPublicResult(mock.aplus);
+    const compatibility = checkAplusRenderCompatibility(readAplusJobVersions(mock.jobAplus), RENDER_BUNDLE);
+    return {
+      kind: 'api-mock',
+      review: buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, mock.blocks),
+      referencedSections: [],
+      notice: mock.notice,
+      resultId: result.resultId,
+      compatibility,
+      issues: [...result.issues, ...result.modules.flatMap((m) => m.issues.map((i) => `모듈 ${m.moduleId}: ${i}`))],
+    };
+  }
+  const plan = adaptAplusPlan(fixture.raw, APLUS_SPEC);
+  // 대조용 원본 — 이 입력에 N3 포함 섹션 목록·원본 이미지가 없다. 구성에 쓰인 섹션 키만 처음 나온 순서로 참고 표시한다(원본 순서라고 단정하지 않음)
+  return { kind: fixture.kind, review: buildAplusReviewModel(plan, APLUS_SPEC), referencedSections: [...new Set(plan.slots.flatMap((s) => s.sources))] };
+}
+
+/** API Mock 안내 — Mock 임을 밝히고 결과 판·판 호환·읽기 문제를 보인다 */
+function ApiMockBanner({ source }: { source: Extract<ReviewSource, { kind: 'api-mock' }> }) {
+  const c = source.compatibility;
+  return (
+    <div data-testid="aplus-review-api-mock-banner" className="flex max-w-[720px] flex-col gap-0.5 text-[11px] leading-[normal] text-[#707070]">
+      <p className="text-[#5b21b6]">{source.notice}</p>
+      <p>
+        결과 판 {source.resultId === null ? '없음(null)' : String(source.resultId)} ·{' '}
+        <span data-testid="aplus-review-compat" data-status={c.status}>
+          FE 렌더러 판 {c.status === 'compatible' ? '호환' : c.status === 'mismatch' ? `불일치 — 그리지 않음(${c.problems.join(' / ')})` : `정보 없음 — 그리지 않음(${c.problems.join(' / ')})`}
+        </span>
+        {' '}· 서버 render.isCurrent 는 판 호환과 별개로 그대로 표시
+      </p>
+      {source.issues.length > 0 && <p data-testid="aplus-review-api-issues">응답 읽기 문제: {source.issues.join(' / ')}</p>}
+    </div>
   );
 }
 
 export function AplusReviewScreen({ initialFixture }: { initialFixture: string }) {
   const [fixtureId, setFixtureId] = useState(FIXTURES.some((f) => f.id === initialFixture) ? initialFixture : 'GS-01');
   const fixture = FIXTURES.find((f) => f.id === fixtureId)!;
-  const plan = useMemo(() => adaptAplusPlan(fixture.raw, APLUS_SPEC), [fixture]);
-  const review = useMemo(() => buildAplusReviewModel(plan, APLUS_SPEC), [plan]);
+  const source = useMemo(() => readReviewSource(fixture), [fixture]);
+  const review = source.review;
   const annotations: AplusDevAnnotations | null = useMemo(() => {
     const parsed = parseAplusDevAnnotations(APLUS_FE_DEV_REVIEW_ANNOTATIONS[fixtureId]);
     return parsed && parsed.fixture === fixtureId ? parsed : null;
@@ -471,9 +634,12 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
   const renders: ModuleRender[] = useMemo(
     () =>
       review.modules.map((m) => {
-        const r = buildAplusModule(APLUS_SPEC, applyAplusTextEdits(m.slot, m.module, edits));
+        // 공개 응답 모듈은 서버 ID 칸 키 · 판 불일치·미확정 계약이면 그리지 않는다(현재 판으로 대체하지 않음)
+        if (m.server?.renderBlocked) return { review: m, baseModel: null, model: null, reason: m.server.renderBlocked };
+        const keyOf = m.server ? aplusReviewKeyOf(m) : undefined;
+        const r = buildAplusModule(APLUS_SPEC, applyAplusTextEdits(m.slot, m.module, edits, keyOf), m.resolve);
         if (r.status !== 'ok') return { review: m, baseModel: null, model: null, reason: r.reason };
-        return { review: m, baseModel: r.model, model: applyAplusLayoutAdjusts(m.slot, r.model, adjusts), reason: null };
+        return { review: m, baseModel: r.model, model: applyAplusLayoutAdjusts(m.slot, r.model, adjusts, keyOf), reason: null };
       }),
     [review, edits, adjusts],
   );
@@ -483,7 +649,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
 
   const selectField = (key: AplusReviewKey, from: 'left' | 'right') => {
     setSelectedKey(key);
-    setSelectedSlot(Number(/slot(\d+)/.exec(key)?.[1]));
+    setSelectedSlot(review.modules.find((m) => m.fields.some((f) => f.key === key))?.slot ?? null);
     // 반대편을 보이는 자리로 옮긴다(포커스는 옮기지 않는다)
     const target = from === 'left' ? rowRefs.current.get(key) : overlayRefs.current.get(key);
     target?.scrollIntoView({ block: 'nearest' });
@@ -498,8 +664,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
     setMeasuredBySlot({});
   };
 
-  // 대조용 원본 — 이 입력에 N3 포함 섹션 목록·원본 이미지가 없다. 구성에 쓰인 섹션 키만 처음 나온 순서로 참고 표시한다(원본 순서라고 단정하지 않음)
-  const referencedSections = useMemo(() => [...new Set(plan.slots.flatMap((s) => s.sources))], [plan]);
+  const referencedSections = source.referencedSections;
 
   return (
     <div className="relative flex h-screen flex-col bg-white" data-testid="aplus-review-screen">
@@ -518,7 +683,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                 </p>
                 <div data-testid="aplus-review-dev-banner" className="flex flex-wrap items-center gap-2 text-[11px] leading-[normal] text-[#707070]">
                   <span className="rounded-[4px] border border-[#7c3aed] px-1.5 py-0.5 text-[#5b21b6]">개발 화면</span>
-                  <span>로컬 편집·배치 조정만 · 서버 저장·규제 재검사 미연결 · 이미지는 placeholder</span>
+                  <span>로컬 편집·배치 조정만 · 서버 저장·규제 재검사 미연결 · {source.kind === 'api-mock' ? '이미지는 Mock data URL(서버 appliedFit 적용)' : '이미지는 placeholder'}</span>
                   <select
                     aria-label="fixture"
                     data-testid="aplus-review-fixture"
@@ -529,11 +694,12 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                     {FIXTURES.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.id}
-                        {f.dev ? ' (FE 개발용 · AI 출력 아님)' : ' (AI 출력)'}
+                        {FIXTURE_LABEL[f.kind]}
                       </option>
                     ))}
                   </select>
                 </div>
+                {source.kind === 'api-mock' && <ApiMockBanner source={source} />}
               </div>
               <div className="pt-2">
                 <ZoomControls
@@ -562,6 +728,16 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                     onAdjust={onAdjust}
                     registerOverlay={(k, el) => (el ? overlayRefs.current.set(k, el) : overlayRefs.current.delete(k))}
                   />
+                ))}
+                {source.kind === 'api-mock' && source.resultId === null && (
+                  <p data-testid="aplus-review-no-result" className="text-[13px] text-[#707070]">
+                    A+ 결과 없음 — 서버에 만들어진 결과 판이 없습니다(resultId null · 모듈 0개)
+                  </p>
+                )}
+                {(review.omittedPositions ?? []).map((o) => (
+                  <p key={o.position} data-testid={`aplus-review-omitted-${o.position}`} className="text-[12px] text-[#999]">
+                    구성 자리 {o.position}({APLUS_SPEC.slots[String(o.position)]?.name_ko ?? '—'}) 생략 — 사유 {o.reason ?? '없음'}
+                  </p>
                 ))}
                 {review.emptySlots.length > 0 && (
                   <p data-testid="aplus-review-empty-slots" className="text-[12px] text-[#999]">
@@ -606,7 +782,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                     const model = r.model;
                     const measured = measuredBySlot[r.review.slot];
                     const diags = model && measured ? aplusVisualDiagnostics(model, measured) : [];
-                    const counts = model ? aplusCharCounts(APLUS_SPEC, applyAplusTextEdits(r.review.slot, r.review.module, edits), model) : [];
+                    const counts = model ? aplusCharCounts(APLUS_SPEC, applyAplusTextEdits(r.review.slot, r.review.module, edits, r.review.server ? aplusReviewKeyOf(r.review) : undefined), model) : [];
                     return (
                       <section key={r.review.slot} data-testid={`aplus-review-group-${r.review.slot}`} className="flex flex-col">
                         <div className="sticky top-0 z-10 flex items-center gap-3 bg-white pb-4">
@@ -625,6 +801,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                               devNotice={annotations?.notice ?? null}
                               adjusted={adjusts.has(f.key)}
                               selected={selectedKey === f.key}
+                              renderIsCurrent={r.review.server?.renderIsCurrent}
                               onSelect={() => selectField(f.key, 'right')}
                               onChange={(text) => setEdits((prev) => new Map(prev).set(f.key, text))}
                               registerRow={(el) => (el ? rowRefs.current.set(f.key, el) : rowRefs.current.delete(f.key))}
