@@ -11,6 +11,22 @@ import { readFileSync } from 'node:fs';
 import { aplusCharCounts, aplusCharDiagnostics, aplusImageDiagnostics, aplusVisualDiagnostics } from '../lib/aplus/diagnostics.ts';
 import { APLUS_CANVAS, NO_APLUS_IMAGES, aplusTextElements, buildAplusModule, fitAplusRect, resolveAplusImageFit } from '../lib/aplus/layout.ts';
 import { adaptAplusPlan, checkAplusModuleAgainstSpec } from '../lib/aplus/plan-adapter.ts';
+import {
+  aplusBadgeObstacles,
+  aplusDirtyKeys,
+  aplusReviewKey,
+  applyAplusLayoutAdjusts,
+  applyAplusTextEdits,
+  buildAplusReviewModel,
+  canStepAplusSlotFont,
+  moveAplusSlot,
+  parseAplusReviewKey,
+  placeAplusBadge,
+  resizeAplusSlot,
+  startAplusLayoutAdjust,
+  stepAplusSlotFont,
+} from '../lib/aplus/review.ts';
+import { aplusEvidenceHref, parseAplusDevAnnotations } from '../lib/aplus/review-annotations.ts';
 import { APLUS_SPEC_VERSION, countAplusChars, getAplusTemplate, resolveAplusCharLimits } from '../lib/aplus/spec.ts';
 
 let pass = 0;
@@ -299,6 +315,92 @@ check('제목이 불릿 글과 겹침 → box_overlap(글끼리)', head2.some((d
 check('제목이 체크 원과 겹침 → element_overlap(글↔장식)', head2.some((d) => d.code === 'element_overlap' && d.field === 'headline' && d.message.includes('check')));
 const baOv = aplusVisualDiagnostics(ba, Object.fromEntries(texts(ba).map((e) => [e.id, { ...e.box, w: 60 }])));
 check('4B 전후 라벨(overlay)은 사진과 겹쳐도 진단 없음', baOv.length === 0, JSON.stringify(baOv));
+
+
+console.log('\n[20] N5 모듈 검수 모델(개발 화면)');
+const rv1 = buildAplusReviewModel(plans['GS-01'], spec);
+check('GS-01: 모듈 6개 · 빈 구성 자리 [6] · 규격 오류 없음', rv1.modules.length === 6 && rv1.emptySlots.join() === '6' && rv1.invalidSlots.length === 0);
+check('모듈 번호는 빈 자리를 건너뛴 순서(Module1~6) · 구성 자리 번호는 그대로', rv1.modules.map((m) => m.moduleNumber).join() === '1,2,3,4,5,6' && rv1.modules.map((m) => m.slot).join() === '1,2,3,4,5,7');
+check('표시명 = 규격 slots name_ko', rv1.modules[5].displayName === spec.slots['7'].name_ko);
+const f2 = rv1.modules[1].fields;
+check('2A 칸 순서 headline → items[0..2].title · 번호 1~4', f2.map((f) => f.fieldPath).join() === 'headline,items[0].title,items[1].title,items[2].title' && f2.map((f) => f.number).join() === '1,2,3,4');
+check('개발 식별자 = aplus-dev:slot{n}/{fieldPath} (운영 ID 아님) · 왕복', f2[1].key === 'aplus-dev:slot2/items[0].title' && JSON.stringify(parseAplusReviewKey(f2[1].key)) === JSON.stringify({ slot: 2, fieldPath: 'items[0].title' }));
+check('원문은 지어내지 않는다 — 출처 블록 키만 · sourceStatus missing', f2[0].sources.length === 1 && f2[0].sources[0].blockKey === 'sec_1_06/blk_008' && f2[0].sources[0].sourceStatus === 'missing' && !('text' in f2[0].sources[0]));
+const rv2 = buildAplusReviewModel(plans['GS-02'], spec);
+const label3A = rv2.modules.find((m) => m.slot === 3).fields.find((f) => f.fieldPath === 'label');
+check('블록에서 오지 않은 문구(3A 라벨 KEY INGREDIENT · origin 없음)는 fromBlocks false', label3A.text === 'KEY INGREDIENT' && !label3A.fromBlocks && label3A.sources.length === 0);
+const rvDev = buildAplusReviewModel(devPlans['DEV-3'], spec);
+const multi = rvDev.modules.find((m) => m.slot === 2).fields.find((f) => f.fieldPath === 'body');
+check('여러 출처 블록(2개)이 한 번역문 칸에 묶인다(개발용 fixture)', multi.sources.map((x) => x.blockKey).join() === 'dev-section-2a/blk_002,dev-section-2a/blk_003');
+const m2 = rv1.modules[1];
+const edits = new Map([[aplusReviewKey(2, 'items[1].title'), '#SPF50+ edited'], [aplusReviewKey(2, 'headline'), m2.fields[0].text]]);
+const edited = applyAplusTextEdits(2, m2.module, edits);
+check('로컬 수정이 렌더 입력에 반영 · 원본 모듈은 그대로', edited.items[1].title.text === '#SPF50+ edited' && m2.module.items[1].title.text === '#SPF50+ PA++++');
+check('로컬 수정 뒤에도 origin_block_keys 유지', edited.items[1].title.originBlockKeys.join() === 'sec_1_03/blk_003');
+check('수정된 칸만 dirty(원래 값과 같으면 제외)', aplusDirtyKeys(rv1, edits).join() === 'aplus-dev:slot2/items[1].title');
+check('다른 구성 자리 키는 이 모듈에 적용되지 않음', applyAplusTextEdits(3, rv1.modules[2].module, new Map([[aplusReviewKey(2, 'headline'), 'x']])).headline.text === rv1.modules[2].module.headline.text);
+const emptied = buildAplusModule(spec, applyAplusTextEdits(2, m2.module, new Map([[aplusReviewKey(2, 'items[0].title'), '']])));
+check('빈 문자열로 지우면 그 글은 그려지지 않음(숨기지 않고 빈 칸 그대로)', emptied.status === 'ok' && !texts(emptied.model).some((t) => t.field === 'items[0].title'));
+const longEdit = build(applyAplusTextEdits(2, m2.module, new Map([[aplusReviewKey(2, 'headline'), 'x'.repeat(170)]])));
+check('로컬 수정 뒤 글자 수 진단 갱신(가이드 상한 160 초과)', aplusCharDiagnostics(aplusCharCounts(spec, applyAplusTextEdits(2, m2.module, new Map([[aplusReviewKey(2, 'headline'), 'x'.repeat(170)]])), longEdit)).some((d) => d.code === 'over_guide_limit' && d.field === 'headline'));
+
+
+console.log('\n[21] 편집용 번호 배지 — 템플릿 장식과 분리');
+const intersects = (a, b, size) => a.x < b.x + b.w && b.x < a.x + size && a.y < b.y + b.h && b.y < a.y + size;
+for (const [id, slot] of [['GS-01', 2], ['GS-02', 2], ['GS-03', 2]]) {
+  const mm = build(mod(id, slot));
+  const obs = aplusBadgeObstacles(mm);
+  const ok = texts(mm).every((t) => !obs.some((o) => intersects(placeAplusBadge(t.box, obs, 20), o, 20)));
+  check(`${id} 2A: 모든 칸 배지가 체크 원·사진과 겹치지 않음`, ok);
+}
+const b6 = build(dmod('DEV-3', 6));
+const obs6 = aplusBadgeObstacles(b6);
+check('DEV-3 6B: 모든 칸 배지가 번호 원·사진과 겹치지 않음', texts(b6).every((t) => !obs6.some((o) => intersects(placeAplusBadge(t.box, obs6, 20), o, 20))));
+const withTexts = (mm, t) => [...aplusBadgeObstacles(mm), ...texts(mm).filter((o) => o !== t).map((o) => o.box)];
+check('DEV-3 6B: 배지가 다른 칸 글 상자도 가리지 않음(글 오른쪽 같은 높이로 비킴)', texts(b6).every((t) => !withTexts(b6, t).some((o) => intersects(placeAplusBadge(t.box, withTexts(b6, t), 20), o, 20))));
+for (const [id, slot] of [['GS-01', 2], ['GS-01', 3], ['GS-01', 5], ['GS-02', 2], ['GS-03', 2]]) {
+  const mm = build(mod(id, slot));
+  check(`${id} ${mod(id, slot).template}: 배지가 장식·이미지·다른 글 상자와 겹치지 않음`, texts(mm).every((t) => !withTexts(mm, t).some((o) => intersects(placeAplusBadge(t.box, withTexts(mm, t), 20), o, 20))));
+}
+check('장식이 없으면 원본 N5 자리(글 왼쪽 위 바깥 −20,−20)', JSON.stringify(placeAplusBadge({ x: 100, y: 100, w: 50, h: 20 }, [], 20)) === JSON.stringify({ x: 80, y: 80 }));
+const before = JSON.stringify(build(mod('GS-01', 2)).elements.filter((e) => e.kind === 'check'));
+check('배지 자리 계산이 장식 위치를 바꾸지 않음', JSON.stringify(build(mod('GS-01', 2)).elements.filter((e) => e.kind === 'check')) === before);
+
+console.log('\n[22] 텍스트 슬롯 배치 영역 조정(로컬 · 970×300 안)');
+const m2Model = build(mod('GS-01', 2));
+const st = startAplusLayoutAdjust(m2Model, 'items[1].title', null);
+check('시작값 = 배치 상자 · 배율 1', st && st.fontScale === 1 && JSON.stringify(st.bbox) === JSON.stringify(tx(m2Model, 'items[1].title').box));
+const mv = moveAplusSlot(st, { x: 1000, y: -500 });
+check('끌기 이동은 슬롯(970×300) 안으로 제한', mv.bbox.x + mv.bbox.w === 970 && mv.bbox.y === 0 && mv.bbox.w === st.bbox.w);
+const rs = resizeAplusSlot(st, 'se', { x: -40, y: 10 });
+check('손잡이는 영역만(반대 변 고정 · 글자 배율 그대로)', rs.bbox.x === st.bbox.x && rs.bbox.w === st.bbox.w - 40 && Math.abs(rs.bbox.h - st.bbox.h - 10) < 1e-9 && rs.fontScale === 1);
+check('손잡이도 슬롯 경계(970) 밖으로 못 나감', resizeAplusSlot(st, 'e', { x: 400, y: 0 }).bbox.x + resizeAplusSlot(st, 'e', { x: 400, y: 0 }).bbox.w === 970);
+check('손잡이로 0 이하가 되면 null(직전 값 유지)', resizeAplusSlot(st, 'e', { x: -9999, y: 0 }) === null);
+const up = stepAplusSlotFont(st, 'increase');
+check('[+] 영역과 글자를 같은 비율(1.05)로 · 영역 중심 기준', up.fontScale === 1.05 && Math.abs(up.bbox.w - st.bbox.w * 1.05) < 1e-9 && Math.abs(up.bbox.x + up.bbox.w / 2 - (st.bbox.x + st.bbox.w / 2)) < 1e-9);
+check('[−] 가능 · 슬롯보다 커지는 [+] 는 불가', canStepAplusSlotFont(st, 'decrease') && !canStepAplusSlotFont({ bbox: { x: 0, y: 0, w: 960, h: 290 }, fontScale: 1 }, 'increase'));
+const key = aplusReviewKey(2, 'items[1].title');
+const applied = applyAplusLayoutAdjusts(2, m2Model, new Map([[key, up]]));
+check('조정 적용: 글 상자 = 조정 영역, 글자 = 기준 × 배율', JSON.stringify(tx(applied, 'items[1].title').box) === JSON.stringify(up.bbox) && Math.abs(tx(applied, 'items[1].title').style.fontSize - 17 * 1.05) < 1e-9);
+check('조정 적용이 원본 모델·다른 칸·장식을 바꾸지 않음', JSON.stringify(tx(m2Model, 'items[1].title').box) === JSON.stringify(st.bbox) && JSON.stringify(tx(applied, 'items[0].title').box) === JSON.stringify(tx(m2Model, 'items[0].title').box) && JSON.stringify(applied.elements.filter((e) => e.kind === 'check')) === JSON.stringify(m2Model.elements.filter((e) => e.kind === 'check')));
+const flowModel = build(mod('GS-01', 1));
+check('쌓는 글 칸(1A)은 잰 상자가 없으면 조정을 시작하지 않음', startAplusLayoutAdjust(flowModel, 'headline', null) === null);
+const fst = startAplusLayoutAdjust(flowModel, 'headline', { x: 56, y: 86, w: 300, h: 77 });
+const fApplied = applyAplusLayoutAdjusts(1, flowModel, new Map([[aplusReviewKey(1, 'headline'), moveAplusSlot(fst, { x: 10, y: 0 })]]));
+const fFlow = fApplied.elements.find((e) => e.kind === 'flow');
+check('흐름 글 조정: 흐름에서 빼 조정 영역에 두고 원래 자리 높이(77)를 남김', fFlow.slots[1].text === null && fFlow.slots[1].height === 77 && tx(fApplied, 'headline').box.x === 66);
+const overAdj = applyAplusLayoutAdjusts(2, m2Model, new Map([[key, { bbox: { x: 100, y: 114, w: 300, h: 20 }, fontScale: 1 }]]));
+check('조정 뒤에도 겹침·넘침 진단은 조정 상자 기준(사진 겹침 element_overlap)', aplusVisualDiagnostics(overAdj, { 'text:items[1].title': { x: 100, y: 114, w: 200, h: 20 } }).some((d) => d.code === 'element_overlap'));
+
+console.log('\n[23] 개발용 오류·근거 표시 데이터');
+const ann = parseAplusDevAnnotations(JSON.parse(read('../lib/aplus/fixtures/dev/review-annotations-dev-3.json').toString('utf8')));
+const a0 = ann.fields.get('aplus-dev:slot6/items[0].body');
+check('_dev_fixture 표시가 있어야 읽음(없으면 null)', ann !== null && parseAplusDevAnnotations({ fixture: 'DEV-3', fields: {} }) === null);
+check('번역문 쪽 칩(금지 표현 · 조건부 규제)과 검사 실패', a0.translationSignals.map((x) => x.label).join() === '금지 표현,조건부 규제' && a0.verifyFailed);
+check('원문 쪽 칩은 출처 블록마다 따로(조건부 규제 / OCR 신뢰도 낮음)', a0.sources.get('dev-section-6b/blk_003').sourceSignals[0].label === '조건부 규제' && a0.sources.get('dev-section-6b/blk_004').sourceSignals[0].label === 'OCR 신뢰도 낮음');
+const rvd = buildAplusReviewModel(devPlans['DEV-3'], spec).modules.find((m) => m.slot === 6).fields.find((f) => f.fieldPath === 'items[0].body');
+check('한 칸의 출처 2개가 모두 표시 데이터와 연결됨', rvd.sources.every((x) => a0.sources.has(x.blockKey)) && rvd.sources.length === 2);
+check('근거 주소가 없으면 링크 없음 · http(s) 만 링크', aplusEvidenceHref(null) === null && aplusEvidenceHref('javascript:alert(1)') === null && aplusEvidenceHref(a0.sources.get('dev-section-6b/blk_003').evidence.evidenceUrl) !== null && a0.sources.get('dev-section-6b/blk_004').evidence.evidenceUrl === null);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
