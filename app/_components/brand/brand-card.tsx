@@ -43,7 +43,7 @@ export function BrandCard({
     <article
       data-testid={`brand-card-${brand.id}`}
       data-selected={selected}
-      className={`flex h-[264px] w-full min-w-0 shrink-0 flex-col gap-3 rounded-[8px] border bg-white p-4 ${selected ? SELECTED_BORDER_CLASS : UNSELECTED_BORDER_CLASS}`}
+      className={`flex h-[264px] w-full max-w-[400px] min-w-0 shrink-0 flex-col gap-3 rounded-[8px] border bg-white p-4 ${selected ? SELECTED_BORDER_CLASS : UNSELECTED_BORDER_CLASS}`}
     >
       <div data-testid={`brand-card-slot-${brand.id}`} className="relative min-h-0 w-full flex-1 overflow-hidden rounded-[4px] bg-[#f5f5f5]">
         <BrandImage key={logoUrl ?? 'none'} brandId={brand.id} logoUrl={logoUrl} loading={logosQuery.isPending} wordmark={getBrandWordmark(brand)} name={name} />

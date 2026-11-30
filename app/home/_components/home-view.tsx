@@ -32,6 +32,7 @@ import { HomeHeroMedia } from './home-hero-media';
 // 데이터 — Figma 의 브랜드·작업은 예시다:
 //   브랜드 목록: GET /brands(최신순 — updatedAt). 「최근 작업 순」 정렬 근거(브랜드별 최근 작업)는 계약에 없다.
 //   최근 작업: GET /library 의 저장 완료 카드(lib/home/view.ts). 상태는 모두 「완료」, 최근 변경 = savedAt.
+//     BE 회신(2026-11-30): H0 최근 작업(진행 중 포함)은 /library 가 아니라 신규 작업 목록 API 가 필요하다 — 계약 전이라 지금은 /library 를 그대로 쓴다.
 //   이동: 브랜드 카드 → 그 브랜드의 M1 은 계약 대기라 연결하지 않는다(GET /library 에 브랜드 조건 없음). 최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
 //     [모든 브랜드 보기] → M0 · [새 브랜드 등록] → M2 신규 등록(셀러 1:N — F-ACC-02).
 //     최근 작업 목록은 표시 전용이다(F-ACC-09) — Figma 에 없는 [전체 보관함 보기]는 두지 않는다.
@@ -252,12 +253,14 @@ function HomeBrandList({ brands }: { brands: M0Brand[] }) {
         <ChevronLink href={BRAND_SELECT_PATH} testId="home-all-brands" label="모든 브랜드 보기" />
       </div>
 
-      <div className="flex h-[242px] items-center justify-between gap-4 overflow-hidden pr-4">
+      {/* 목록 자리는 Figma 처럼 높이 242 를 차지하고, 카드(264)는 위아래 11px 씩 그 밖으로 나온다(1772:16035 y −11).
+          예전에는 이 자리가 overflow-hidden 이라 카드 위아래 보더가 잘려 보였다 — 자리 높이는 그대로 두고 잘라내지 않는다 */}
+      <div className="flex h-[242px] items-center justify-between gap-4 pr-4">
         <div
           ref={scrollerRef}
           onScroll={measure}
           data-testid="home-brand-scroller"
-          className="n3-scroll-hidden flex h-full min-w-0 flex-1 items-center gap-6 overflow-x-auto overflow-y-hidden"
+          className="n3-scroll-hidden -my-[11px] flex h-[264px] min-w-0 flex-1 items-center gap-6 overflow-x-auto overflow-y-hidden"
         >
           {sorted.map((brand) => (
             <div key={brand.id} className="w-[400px] shrink-0">
@@ -432,7 +435,9 @@ function RecentRow({
   languageNames: ReadonlyMap<string, string>;
 }) {
   const cells = [
-    row.brandName,
+    // GET /library LibraryCard.brandName — BE 회신(2026-11-30): 실제 서버는 영문 브랜드명을 준다. Mock 은 null 이라 「—」로 보인다.
+    // 스키마상 nullable 이므로 값이 없으면 브랜드명을 짐작하지 않고 「—」로 둔다
+    row.brandName || '—',
     row.targetCountry ? getCodeLabel(row.targetCountry, countryNames) : '',
     row.targetLanguage ? getCodeLabel(row.targetLanguage, languageNames) : '',
     row.statusLabel,

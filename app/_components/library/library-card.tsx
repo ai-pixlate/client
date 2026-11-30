@@ -13,6 +13,8 @@ import { CompactCheckbox, PlusGlyph16, SELECTED_BORDER_CLASS, UNSELECTED_BORDER_
 // 최신 카드에는 규격·저장일·국가/언어·다른 버전 만들기 버튼이 없어 그리지 않는다(Figma 에 있는 것만 둔다).
 // 선택(전체선택·다운로드 대상)은 필터1 의 전체선택이 있는데 최신 카드에 체크 자리가 없다 — M0 브랜드 카드의 선택 변형(1056:9053
 // 「Checkbox / Compact 20 + gap 8 + 이름」)과 같은 방식으로 상품명 앞에 Checkbox/Compact 를 두는 최소 보완이다.
+// Figma 카드 component(21:246)는 「Property 1=defualt」 한 변형뿐이고, Checkbox/Compact(1063:5156)는 Unchecked·Checked·Disabled 세 상태다(hover 변형 없음).
+// 그래서 hover 는 따로 꾸미지 않고, 선택 시 체크박스 Checked + 카드 보더 #FF6A38(M0 선택 변형과 같은 규칙)만 둔다.
 // 카드 자체 클릭(F-LST-05)은 상세 route/계약이 없어 연결하지 않는다.
 
 /** GET /library는 job(is_saved=true) 투영만 돌려준다 — 현재 계약에서 카드 = 완료 결과물. */
@@ -51,7 +53,8 @@ export function LibraryCard({
       </div>
 
       <div className="flex w-full min-w-0 flex-col gap-1 leading-[normal]">
-        <div className="flex min-w-0 items-center gap-2">
+        {/* 줄 높이는 Figma 상품명(17)에 고정한다 — 체크박스(20)가 줄을 키우면 Slot 이 195 에서 192 로 줄었다(실측). 체크박스는 위아래 1.5px 씩 줄 밖으로 나온다 */}
+        <div className="flex h-[17px] min-w-0 items-center gap-2">
           <CompactCheckbox
             id={`library-card-select-${card.jobId}`}
             checked={selected}

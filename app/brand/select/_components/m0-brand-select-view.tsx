@@ -22,10 +22,11 @@ import { useBrandsQuery } from '@/lib/queries/pixlate';
 //
 //   공통 헤더(1792:20853)   0/0/1920/72 — AppHeader work 변형 · 화면명 「브랜드 선택」 · [브랜드 관리] 없음(자기 자신)
 //   필터1 (1792:20031)      x120 y96, 높이 39 — 좌(검색 404 · 국가 124 · 정렬 124, gap 16) ↔ 우(전체선택)
-//   카드 grid (1821:45446)  x120 y147, 4열(브랜드 추가 카드가 첫 칸) · column gap ≈27 · row gap 40(행 y 0·304·608) · 카드 264 높이
+//   카드 grid (1821:45446)  x120 y147, 폭 1682 · 4열 = 브랜드 추가 404 + 브랜드 400×3, column gap 26(첫 줄 x 0·430·856·1282) · row gap 40(행 y 0·304·608) · 카드 264 높이
+//     Figma 둘째 줄부터는 400×4 가 27.33 간격이라 x 427·855 로 최대 2.7px 다르다 — 한 grid 로 첫 줄(실측 정본)에 맞춘다
 //   삭제 모달(1833:50729)   만들지 않는다 — 브랜드 삭제는 12월 이후 범위이고 DELETE /brands/{brandId} 계약도 없다. Figma 에도 여는 버튼이 없다.
 //
-// M1 과 같은 폭 규칙: 좌측 120에서 시작하고 "viewport − 239", 최대 1681. 좁은 화면에서는 4열이 함께 줄어 가로로 넘치지 않는다.
+// 폭 규칙: 좌측 120에서 시작하고 "viewport − 238", 최대 1682(Figma 1821:45446). 좁은 화면에서는 4열이 같은 비율(404:400)로 줄어 가로로 넘치지 않는다.
 //
 // 데이터(OpenAPI v3.5.10): GET /brands(목록) + 카드마다 GET /brands/{brandId}/logos(대표 로고). Figma 의 브랜드명·로고는 예시다.
 //   검색 — 한글명·영문명 · 최신순 — updatedAt(없으면 createdAt) 내림차순(lib/brand/m0-view.ts)
@@ -59,7 +60,7 @@ export default function M0BrandSelectView() {
       <AppHeader variant="work" title="브랜드 선택" scope="M0" showBrandManage={false} />
 
       <main data-testid="m0-brand-select" className="flex flex-1 flex-col pb-[60px]">
-        <div className="ml-[120px] w-[calc(100%-239px)] max-w-[1681px] pt-6">
+        <div className="ml-[120px] w-[calc(100%-238px)] max-w-[1682px] pt-6">
           <h1 className="sr-only">브랜드 선택</h1>
 
           {/* 필터1 — M1 과 같은 Select / Dropdown(28:142) · Checkbox 인스턴스 */}
@@ -151,7 +152,7 @@ export default function M0BrandSelectView() {
               <p className="text-[12px] tracking-[-0.12px] text-[#707070]">검색어를 변경해 보세요.</p>
             </div>
           ) : (
-            <div data-testid="m0-grid" className="mt-3 grid grid-cols-4 gap-x-[27px] gap-y-10">
+            <div data-testid="m0-grid" className="mt-3 grid grid-cols-[minmax(0,404fr)_repeat(3,minmax(0,400fr))] gap-x-[26px] gap-y-10">
               <BrandAddCard />
               {pageBrands.map((brand) => (
                 <BrandCard
