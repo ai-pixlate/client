@@ -23,7 +23,7 @@ const TONE_REASON_CLASS: Record<SignalTone, string> = {
 };
 
 /** Figma Tag/Status — h26, radius 6, 글자 12/14. fixedWidth는 패널의 라벨 칸 정렬용 최소 폭 70 */
-function StatusTag({ tone, fixedWidth = false, children }: { tone: SignalTone; fixedWidth?: boolean; children: React.ReactNode }) {
+export function StatusTag({ tone, fixedWidth = false, children }: { tone: SignalTone; fixedWidth?: boolean; children: React.ReactNode }) {
   return (
     <span
       className={`flex h-[26px] shrink-0 items-center justify-center rounded-[6px] px-2 text-[12px] leading-[14px] whitespace-nowrap ${
@@ -36,7 +36,7 @@ function StatusTag({ tone, fixedWidth = false, children }: { tone: SignalTone; f
 }
 
 /** Figma Badge — h24, 6px 점 + 12px 글자 */
-function VerdictBadge({ label }: { label: string }) {
+export function VerdictBadge({ label }: { label: string }) {
   return (
     <span className="flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border border-[#ff6a38] bg-[#fff0eb] px-2 text-[12px] leading-[normal] tracking-[-0.02em] whitespace-nowrap text-[#ff6a38]">
       <span aria-hidden="true" className="size-1.5 rounded-full bg-[#ff6a38]" />

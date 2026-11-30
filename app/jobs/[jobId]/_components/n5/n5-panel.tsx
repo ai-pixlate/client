@@ -146,7 +146,7 @@ const N5_CONFIRM_RERENDER_MAX_POLLS = 90;
  * 비대칭 여백을 만들어 중앙에서 살짝 벗어나 보였다 — padding으로 억지로
  * 맞추지 않고 line-height 자체를 1로 없앴다.
  */
-function BlockNumberBadge({ index, isSelected, isDisabled = false }: { index: number; isSelected: boolean; isDisabled?: boolean }) {
+export function BlockNumberBadge({ index, isSelected, isDisabled = false }: { index: number; isSelected: boolean; isDisabled?: boolean }) {
   // Figma Icon Button Circle(20) — 기본 #171717(602:5025) · 선택 #FF6A38(602:5019) · 제외된 섹션 #F5F5F5 + #999(602:5017)
   return (
     <span
@@ -280,7 +280,7 @@ const CELL_STATUS_TEXT = {
   overflow: '글자가 넘칩니다 — 수정이 필요합니다',
 } as const;
 
-function CellFailureMessage({ kind }: { kind: keyof typeof CELL_STATUS_TEXT }) {
+export function CellFailureMessage({ kind }: { kind: keyof typeof CELL_STATUS_TEXT }) {
   return (
     <p data-testid={`n5-cell-failure-${kind}`} className="flex items-center gap-1 text-[12px] leading-[normal] tracking-[-0.24px] text-[#ff6a38]">
       <AlertGlyph />

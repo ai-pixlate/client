@@ -14,6 +14,7 @@ import dev1 from './fixtures/dev/dev-1.json';
 import dev2 from './fixtures/dev/dev-2.json';
 import dev3 from './fixtures/dev/dev-3.json';
 import dev4 from './fixtures/dev/dev-4.json';
+import devAnnotations3 from './fixtures/dev/review-annotations-dev-3.json';
 
 export const APLUS_SPEC_SOURCE = {
   version: 'aplus-spec@2026-11-24.3',
@@ -50,3 +51,6 @@ export const APLUS_FE_DEV_FIXTURES = [
   { id: 'DEV-3', raw: dev3 as unknown, cases: '2A single · 6B default(3)' },
   { id: 'DEV-4', raw: dev4 as unknown, cases: '6B timeline(4)+mirror' },
 ] as const;
+
+/** N5 A+ 모듈 검수 표시(오류·규제 칩 · 원문 · 근거) 검증용 FE 개발 데이터 — AI 판정·실제 원문이 아님. fixture 별로 하나 */
+export const APLUS_FE_DEV_REVIEW_ANNOTATIONS: Record<string, unknown> = { 'DEV-3': devAnnotations3 };

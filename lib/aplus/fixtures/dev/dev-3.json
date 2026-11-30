@@ -26,12 +26,17 @@
         "label": null,
         "headline": {
           "text": "One standout benefit stated clearly",
-          "origin_block_keys": []
+          "origin_block_keys": [
+            "dev-section-2a/blk_001"
+          ]
         },
         "subheadline": null,
         "body": {
           "text": "A single supporting paragraph explains the benefit in a few sentences without bullet points.",
-          "origin_block_keys": []
+          "origin_block_keys": [
+            "dev-section-2a/blk_002",
+            "dev-section-2a/blk_003"
+          ]
         },
         "image": {
           "section_key": "dev-section-2a-single",
@@ -95,7 +100,9 @@
         "label": null,
         "headline": {
           "text": "How to apply",
-          "origin_block_keys": []
+          "origin_block_keys": [
+            "dev-section-6b/blk_001"
+          ]
         },
         "subheadline": null,
         "body": null,
@@ -115,11 +122,16 @@
           {
             "title": {
               "text": "Take a small amount",
-              "origin_block_keys": []
+              "origin_block_keys": [
+                "dev-section-6b/blk_002"
+              ]
             },
             "body": {
               "text": "Dispense a pea-sized amount onto your fingertip.",
-              "origin_block_keys": []
+              "origin_block_keys": [
+                "dev-section-6b/blk_003",
+                "dev-section-6b/blk_004"
+              ]
             },
             "image": null,
             "color": null
@@ -127,11 +139,15 @@
           {
             "title": {
               "text": "Warm between fingers",
-              "origin_block_keys": []
+              "origin_block_keys": [
+                "dev-section-6b/blk_005"
+              ]
             },
             "body": {
               "text": "Gently warm the product before applying.",
-              "origin_block_keys": []
+              "origin_block_keys": [
+                "dev-section-6b/blk_006"
+              ]
             },
             "image": null,
             "color": null
@@ -139,11 +155,15 @@
           {
             "title": {
               "text": "Press onto skin",
-              "origin_block_keys": []
+              "origin_block_keys": [
+                "dev-section-6b/blk_007"
+              ]
             },
             "body": {
               "text": "Pat lightly until fully absorbed.",
-              "origin_block_keys": []
+              "origin_block_keys": [
+                "dev-section-6b/blk_008"
+              ]
             },
             "image": null,
             "color": null

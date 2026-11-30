@@ -1,0 +1,39 @@
+{
+  "_dev_fixture": "FE 개발용 검수 표시 예시 — AI 판정·규제 검사·실제 원문이 아님. Figma 1860:42908(번역문 오류) · 1860:47056(원문 오류) · 1860:41897(번역 근거) 표시 UI 검증용 데이터이며 문구는 의미 없는 예시다.",
+  "fixture": "DEV-3",
+  "fields": {
+    "aplus-dev:slot6/items[0].body": {
+      "translationSignals": [
+        { "label": "금지 표현", "reason": "[개발용 예시] 번역문 'pea-sized' — 금지 표현 표시 예시입니다" },
+        { "label": "조건부 규제", "reason": "[개발용 예시] 조건부 규제 표시 예시입니다" }
+      ],
+      "verifyFailed": true,
+      "sources": {
+        "dev-section-6b/blk_003": {
+          "sourceText": "[개발용 예시 원문 1] 손끝에 적당량을 덜어 주세요.",
+          "firstTranslation": "[개발용 예시 1차 번역] Take an appropriate amount on your fingertip.",
+          "evidence": { "reason": "[개발용 예시 근거] 효능 표현으로 읽힐 수 있다는 근거 표시 예시입니다.", "basisArticle": "개발용 조문 예시 (1)", "evidenceUrl": "https://example.com/aplus-dev-evidence" },
+          "sourceSignals": [{ "label": "조건부 규제" }]
+        },
+        "dev-section-6b/blk_004": {
+          "sourceText": "[개발용 예시 원문 2] 손바닥으로 가볍게 감싸 흡수시켜 주세요.",
+          "firstTranslation": null,
+          "evidence": { "reason": "[개발용 예시 근거] 근거 주소가 없는 경우 — [보기]를 그리지 않습니다.", "basisArticle": "개발용 조문 예시 (2)", "evidenceUrl": null },
+          "sourceSignals": [{ "label": "OCR 신뢰도 낮음" }]
+        }
+      }
+    },
+    "aplus-dev:slot6/items[1].body": {
+      "translationSignals": [],
+      "verifyFailed": false,
+      "sources": {
+        "dev-section-6b/blk_006": {
+          "sourceText": "[개발용 예시 원문] 바르기 전에 손끝으로 데워 주세요.",
+          "firstTranslation": "[개발용 예시 1차 번역] Warm it with your fingertips before applying.",
+          "evidence": null,
+          "sourceSignals": []
+        }
+      }
+    }
+  }
+}
