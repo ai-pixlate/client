@@ -313,3 +313,120 @@ test('지정 폰트에 없는 글자(일본어 한자)는 대체 폰트로 측�
   // 한국어·영어·가나·NBSP 는 Pretendard 글리프다
   for (const f of FIXTURES) expect((await page.evaluate((i) => window.__pixlateTypeset!.measure(i), f.input)).ok).toBe(true);
 });
+
+// ── baseline 측정이 원래 줄바꿈을 바꾸지 않는다(2026-11-30 baseline-probe-changed-layout 제보 · GS-02_006 · section 13 · block 115) ──
+// 엔진은 측정 블록 DOM 을 바꾸지 않고 별도 한 줄에서 「baseline − 글자 내용 상자 위」를 잰다(lib/n5/typeset-measurement.ts 2)).
+// 아래 OLD_IN_PLACE 는 검증 전용으로 이전 방식(측정 블록 텍스트를 줄 첫 글자마다 나눠 nowrap span · 0×0 inline-block 삽입)을
+// 같은 블록의 복제본에 그대로 실행한다 — 측정에 쓰지 않는다.
+// ⚠ 제보된 실제 입력(GS-02_006 block 115 renderInput)은 아직 받지 못했다. 아래 두 번째 테스트는 같은 기전을 일부러 만든 합성 사례이며
+//   실제 입력의 해결을 뜻하지 않는다.
+
+/** 엔진이 방금 잰 블록을 복제해 이전 in-place 방식으로 baseline 을 잰다. changed = 삽입 뒤 줄 구조가 바뀌었는가 */
+async function oldInPlaceBaselines(page: Page): Promise<{ baselines: number[]; changed: boolean }> {
+  return page.evaluate(() => {
+    const source = document.querySelector<HTMLElement>('[data-typeset-block]')!;
+    const host = source.parentElement!;
+    const block = source.cloneNode(true) as HTMLElement;
+    delete block.dataset.typesetBlock;
+    block.style.visibility = 'hidden';
+    host.appendChild(block);
+    const hostRect = host.getBoundingClientRect();
+    const top = (r: DOMRect) => r.top - hostRect.top;
+    const text = block.textContent ?? '';
+    const node0 = block.firstChild as Text;
+    const range = document.createRange();
+    type G = { index: number; length: number; top: number; bottom: number };
+    const lines: { first: G; last: G; bottom: number }[] = [];
+    for (const g of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)) {
+      range.setStart(node0, g.index);
+      range.setEnd(node0, g.index + g.segment.length);
+      const r = Array.from(range.getClientRects()).find((x) => x.width > 0);
+      if (!r) continue;
+      const glyph = { index: g.index, length: g.segment.length, top: top(r), bottom: r.bottom - hostRect.top };
+      const cur = lines[lines.length - 1];
+      if (cur && (glyph.top + glyph.bottom) / 2 < cur.bottom) {
+        cur.last = glyph;
+        cur.bottom = Math.max(cur.bottom, glyph.bottom);
+      } else lines.push({ first: glyph, last: glyph, bottom: glyph.bottom });
+    }
+    const probes: HTMLElement[] = [];
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const { index, length } = lines[i].first;
+      node0.splitText(index + length);
+      const glyph = node0.splitText(index);
+      const wrap = document.createElement('span');
+      wrap.style.whiteSpace = 'nowrap';
+      const probe = document.createElement('span');
+      Object.assign(probe.style, { display: 'inline-block', width: '0px', height: '0px', verticalAlign: 'baseline' });
+      glyph.parentNode!.insertBefore(wrap, glyph);
+      wrap.append(probe, glyph);
+      probes[i] = probe;
+    }
+    const nodes: Text[] = [];
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+    const topAt = (g: G) => {
+      let offset = 0;
+      for (const n of nodes) {
+        if (g.index < offset + n.length) {
+          range.setStart(n, g.index - offset);
+          range.setEnd(n, g.index - offset + g.length);
+          const r = Array.from(range.getClientRects()).find((x) => x.width > 0);
+          return r ? top(r) : null;
+        }
+        offset += n.length;
+      }
+      return null;
+    };
+    let changed = false;
+    const baselines = lines.map((line, i) => {
+      for (const g of [line.first, line.last]) if (topAt(g) !== g.top) changed = true;
+      return probes[i].getBoundingClientRect().bottom - hostRect.top;
+    });
+    block.remove();
+    return { baselines, changed };
+  });
+}
+
+test('baseline — 측정 블록을 바꾸지 않는 새 방식이 이전 in-place 방식과 같은 baseline 을 낸다(줄 구조가 같을 때)', async ({ page }) => {
+  await openHarness(page);
+  const cases = [
+    ...FIXTURES,
+    { name: '가운데 정렬', input: body('Center aligned body text wraps here', NARROW, { textAlign: 'center' } as Partial<TypesetMeasureInput>) },
+    { name: '오른쪽 정렬', input: body('Right aligned body text wraps here', NARROW, { textAlign: 'right' } as Partial<TypesetMeasureInput>) },
+  ];
+  let compared = 0;
+  for (const { name, input } of cases) {
+    const r = await measure(page, input);
+    const old = await oldInPlaceBaselines(page);
+    console.log(`[baseline-eq] ${name}: new=${JSON.stringify(r.lines.map((l) => l.baselineY))} old=${JSON.stringify(old.baselines)} oldChanged=${old.changed}`);
+    if (old.changed) continue; // 이전 방식이 줄을 바꾼 경우는 비교 기준이 될 수 없다(아래 테스트)
+    expect(r.lines.map((l) => l.baselineY), name).toEqual(old.baselines);
+    compared += 1;
+  }
+  expect(compared).toBeGreaterThanOrEqual(10);
+});
+
+test('baseline — 이전 방식이 줄바꿈을 바꾸는 폭(합성 사례)에서도 새 방식은 원래 줄바꿈 그대로 성공한다', async ({ page }) => {
+  await openHarness(page);
+  // kerning 쌍(To · Wa · Vo · Ye)으로 시작하는 줄이 폭 경계에 걸리는 폭을 찾는다 — 텍스트 노드를 나누면 그 쌍의 kerning 이 끊겨 줄이 넓어질 수 있다
+  const text = 'Pure serum To brighten Wa Vo Ye skin and more To every Ye tone';
+  let found: { width: number; before: string[]; newLines: string[]; oldChanged: boolean } | null = null;
+  for (let w = 80; w <= 260 && !found; w += 0.25) {
+    const input = body(text, { x: 20, y: 20, width: w, height: 300 });
+    const r = await page.evaluate((i) => window.__pixlateTypeset!.measure(i), input);
+    if (!r.ok) throw new Error(`새 방식 측정 실패 w=${w}: ${r.reason} ${r.detail}`);
+    const old = await oldInPlaceBaselines(page);
+    if (old.changed) found = { width: w, before: [], newLines: r.lines.map((l) => l.text), oldChanged: true };
+  }
+  console.log(`[baseline-synthetic] ${JSON.stringify(found)}`);
+  test.skip(!found, '이 글꼴·환경에서는 이전 방식이 줄바꿈을 바꾸는 폭을 찾지 못했다(합성 사례 재현 불가)');
+  // 새 방식은 원래 DOM 의 줄 그대로다 — 측정 뒤 블록의 줄 수가 엔진 결과와 같다
+  const lineCount = await page.evaluate(() => {
+    const block = document.querySelector<HTMLElement>('[data-typeset-block]')!;
+    const range = document.createRange();
+    range.selectNodeContents(block);
+    return new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+  });
+  expect(lineCount).toBe(found!.newLines.length);
+});
