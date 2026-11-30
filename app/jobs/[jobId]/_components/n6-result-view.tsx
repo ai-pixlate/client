@@ -676,7 +676,7 @@ function ArtifactRow({
   const desc = ARTIFACT_DESC[type] ?? '';
 
   const downloadMutation = useN6DownloadMutation(jobId);
-  const rowError = downloadMutation.error instanceof N6DownloadError ? n6DownloadErrorText(downloadMutation.error.failure, isN6FirstDownloadEnabled()) : null;
+  const rowError = downloadMutation.error instanceof N6DownloadError ? n6DownloadErrorText(downloadMutation.error.failure, isN6FirstDownloadEnabled(), downloadMutation.error.recheck) : null;
   // 빠른 연속 클릭은 isPending 이 화면에 반영되기 전에 두 번 들어올 수 있어, 생성 요청(POST /export)이
   // 한 번만 나가도록 진행 중 표시를 ref 로도 막는다.
   const inFlightRef = useRef(false);
@@ -922,7 +922,7 @@ function ExportPanel({
   const firstDownload = isN6FirstDownloadEnabled();
   const downloadError = downloadMutation.error instanceof N6DownloadError ? downloadMutation.error : null;
   const exportErrorShown = downloadError?.stage === 'export' && downloadError.failure !== 'session-changed';
-  const downloadErrorText = downloadError?.stage === 'download' ? n6DownloadErrorText(downloadError.failure, firstDownload) : null;
+  const downloadErrorText = downloadError?.stage === 'download' ? n6DownloadErrorText(downloadError.failure, firstDownload, downloadError.recheck) : null;
   // 빠른 연속 클릭 — isPending 이 화면에 반영되기 전에 두 번 들어와도 요청은 한 번이다
   const exportInFlightRef = useRef(false);
 

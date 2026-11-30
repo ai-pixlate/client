@@ -10,6 +10,7 @@
 import {
   N6_DOWNLOAD_LEGACY_ERROR,
   N6_FIRST_DOWNLOAD_NOTICE,
+  N6_FIRST_DOWNLOAD_NOTICE_RECHECK_FAILED,
   artifactKeyOf,
   canReuseArtifact,
   mayHaveCompleted,
@@ -59,6 +60,18 @@ check('꺼짐(기존 GET) → 기존 문구 그대로', n6DownloadErrorText('ser
 check('세션 전환 → 안내 없음', n6DownloadErrorText('session-changed', true) === null);
 check('켜짐 → Figma 문구', n6ExportButtonLabel(true) === '저장하고 선택 항목 내보내기');
 check('꺼짐 → 임시 문구', n6ExportButtonLabel(false) === '선택 항목 내보내기');
+
+console.log('\n안내 — 「작업 상태를 다시 확인했습니다」는 재조회가 실제로 성공했을 때만');
+for (const failure of ['conflict', 'unknown']) {
+  check(`${failure} · 재조회 성공 → 다시 확인했습니다`, n6DownloadErrorText(failure, true, 'confirmed').includes('작업 상태를 다시 확인했습니다'));
+  const failed = n6DownloadErrorText(failure, true, 'failed');
+  check(`${failure} · 재조회 실패 → 「다시 확인했습니다」 없음 · 확인하지 못했다고 안내`, !failed.includes('다시 확인했습니다') && failed.includes('확인하지 못했습니다') && failed === N6_FIRST_DOWNLOAD_NOTICE_RECHECK_FAILED[failure]);
+}
+for (const failure of ['not-found', 'server', 'no-url']) {
+  check(`${failure} · 재조회 결과와 무관하게 「다시 확인했습니다」를 쓰지 않음`, ['confirmed', 'failed', null].every((r) => !n6DownloadErrorText(failure, true, r).includes('다시 확인했습니다')));
+}
+check('계정 전환 → 안내 없음(재조회 없음)', n6DownloadErrorText('session-changed', true, 'failed') === null);
+check('꺼짐(GET 흐름) → 기존 문구 그대로', n6DownloadErrorText('unknown', false, 'failed') === N6_DOWNLOAD_LEGACY_ERROR);
 
 console.log('\n켜는 조건 — 실제 API 모드에서는 꺼짐');
 check('서버 지원 상수는 아직 false', N6_FIRST_DOWNLOAD_SERVER_RELEASED === false);

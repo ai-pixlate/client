@@ -58,10 +58,24 @@ export const N6_FIRST_DOWNLOAD_NOTICE: Record<Exclude<N6DownloadFailure, 'sessio
   'no-url': '다운로드 주소를 받지 못했습니다. 다시 시도해 주세요.',
 };
 
-/** 화면 안내 — 세션이 바뀐 경우는 안내하지 않는다(null) */
-export function n6DownloadErrorText(failure: N6DownloadFailure, firstDownloadEnabled: boolean): string | null {
+/**
+ * 실패 뒤 작업 상태(JOB-03 · JOB-05) 재조회 결과 — 「다시 확인했습니다」는 재조회가 실제로 성공했을 때만 쓴다.
+ * confirmed = 재조회 성공(화면이 서버 값으로 바뀌었다) · failed = 재조회도 실패(상태를 모른다 — 완료·취소를 추정하지 않는다) · null = 재조회하지 않음
+ */
+export type N6StatusRecheck = 'confirmed' | 'failed' | null;
+
+/** 재조회가 실패했을 때의 안내(FE 초안 — PM 문구 확인 전). 상태를 확인했다고 말하지 않는다 */
+export const N6_FIRST_DOWNLOAD_NOTICE_RECHECK_FAILED: Partial<Record<Exclude<N6DownloadFailure, 'session-changed'>, string>> = {
+  conflict: '지금 작업 상태에서는 다운로드할 수 없습니다. 작업 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  unknown: '다운로드 결과를 확인하지 못했습니다. 작업 상태도 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+};
+
+/** 화면 안내 — 세션이 바뀐 경우는 안내하지 않는다(null). 재조회에 실패했으면 「다시 확인했습니다」를 쓰지 않는다 */
+export function n6DownloadErrorText(failure: N6DownloadFailure, firstDownloadEnabled: boolean, recheck: N6StatusRecheck = null): string | null {
   if (failure === 'session-changed') return null;
-  return firstDownloadEnabled ? N6_FIRST_DOWNLOAD_NOTICE[failure] : N6_DOWNLOAD_LEGACY_ERROR;
+  if (!firstDownloadEnabled) return N6_DOWNLOAD_LEGACY_ERROR;
+  if (recheck === 'failed') return N6_FIRST_DOWNLOAD_NOTICE_RECHECK_FAILED[failure] ?? N6_FIRST_DOWNLOAD_NOTICE[failure];
+  return N6_FIRST_DOWNLOAD_NOTICE[failure];
 }
 
 /** 묶음 다운로드 버튼 문구 — 첫 다운로드가 완료를 기록할 때만 Figma 문구(「저장하고 선택 항목 내보내기」)로 되돌린다 */

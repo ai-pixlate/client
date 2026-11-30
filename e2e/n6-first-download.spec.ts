@@ -126,6 +126,39 @@ test('3. 응답 유실 → 완료를 추정하지 않고 재조회(서버는 완
   expect(await completions(page)).toBe(1);
 });
 
+test('3-1. 409 뒤 작업 조회(재조회)가 실패하면 「다시 확인했습니다」라고 하지 않는다 — 완료·취소를 추정하지 않음', async ({ page }) => {
+  // 재조회 중 작업 조회(GET /jobs/{id})만 실패시키는 fetch 감싸기 — 스위치를 켠 뒤에만 동작한다(MSW 는 앱 fetch 뒤에서 응답한다).
+  // /tasks 까지 실패하면 N6 는 화면 전체를 「렌더 상태 확인 실패」로 바꿔 안내 줄 자체가 없다 — 패널이 남는 경우의 문구를 본다
+  await page.addInitScript((path) => {
+    const w = window as unknown as { __failStatusRecheck?: boolean };
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const { pathname } = new URL(url, location.href);
+      if (w.__failStatusRecheck && (init?.method ?? 'GET') === 'GET' && pathname === path) {
+        return new Response(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'x', retryable: true, traceId: 't' } }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return original(input, init);
+    };
+  }, JOB_PATH);
+  await enableFirstDownload(page);
+  await reachN6(page);
+  await setMock(page, FIRST_DOWNLOAD_SCRIPT, ['conflict']);
+  await page.evaluate(() => {
+    (window as unknown as { __failStatusRecheck?: boolean }).__failStatusRecheck = true;
+  });
+  await page.getByTestId('n6-export-button').click();
+  const error = page.getByTestId('n6-download-error');
+  await expect(error).toHaveText('지금 작업 상태에서는 다운로드할 수 없습니다. 작업 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.', { timeout: 15_000 });
+  await expect(error).not.toContainText('다시 확인했습니다');
+  // 완료로 추정하지 않는다 — 나가기 상태가 「저장 완료」가 아니다
+  await expect(exitState(page)).not.toHaveAttribute('data-exit-state', 'saved');
+  expect(await completions(page)).toBe(0);
+});
+
 test('4. 자동 취소(inactive_24h) 안내 → 보관함 이동 · 사용자 취소·사유 없음은 일반 안내 · DELETE 없음', async ({ page }) => {
   const net = recordRequests(page);
   // cancelReason 은 JOB-03 에만 싣는다 — JOB-05 가 취소를 알리면 JOB-03 도 받아 사유를 본다

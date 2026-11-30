@@ -82,7 +82,15 @@ function retryTasksQuery(failureCount: number, error: unknown): boolean {
 import type { ApiSection } from '@/lib/api/n3-schema';
 import { isN6RenderStatusUnknown, resetN6RenderStatusTracking, resolveN6RenderPhase } from './n6-render-task';
 import { isCancelledJob } from '@/lib/api/job-status';
-import { artifactKeyOf, canReuseArtifact, mayHaveCompleted, n6DownloadFailureOf, needsStatusRecheck, type N6DownloadFailure } from '@/lib/n6/first-download';
+import {
+  artifactKeyOf,
+  canReuseArtifact,
+  mayHaveCompleted,
+  n6DownloadFailureOf,
+  needsStatusRecheck,
+  type N6DownloadFailure,
+  type N6StatusRecheck,
+} from '@/lib/n6/first-download';
 import { isN6FirstDownloadEnabled } from '@/lib/n6/release-scope';
 import { subscribeJobStateConflict } from '@/lib/api/job-state-conflict';
 
@@ -910,6 +918,8 @@ export function useValidationQuery(jobId: string, options: { enabled?: boolean }
 export class N6DownloadError extends Error {
   stage: 'export' | 'download';
   failure: N6DownloadFailure;
+  /** 실패 뒤 작업 상태 재조회 결과 — 안내 문구가 「다시 확인했습니다」를 쓸 수 있는지 정한다(first-download.ts N6StatusRecheck) */
+  recheck: N6StatusRecheck = null;
   constructor(stage: 'export' | 'download', failure: N6DownloadFailure, cause?: unknown) {
     super(`N6 download ${stage} failed: ${failure}`);
     this.name = 'N6DownloadError';
@@ -953,10 +963,42 @@ export function useN6DownloadMutation(jobId: string) {
     void queryClient.invalidateQueries({ queryKey: pixlateKeys.tasks(jobId), exact: true });
     if (withLibrary) void queryClient.invalidateQueries({ queryKey: pixlateKeys.library() });
   };
+  /**
+   * 실패 뒤 작업 상태를 실제로 다시 받고 그 결과를 돌려준다 — 하나라도 실패하면 'failed'(완료·취소 상태를 추정하지 않는다).
+   * 안내는 이 결과로 고른다: 재조회가 실패했는데 「작업 상태를 다시 확인했습니다」라고 말하지 않는다
+   */
+  const recheckStatusAndWait = async (withLibrary: boolean): Promise<Exclude<N6StatusRecheck, null>> => {
+    if (withLibrary) void queryClient.invalidateQueries({ queryKey: pixlateKeys.library() });
+    try {
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: pixlateKeys.job(jobId), exact: true }, { throwOnError: true }),
+        queryClient.refetchQueries({ queryKey: pixlateKeys.tasks(jobId), exact: true }, { throwOnError: true }),
+      ]);
+      return 'confirmed';
+    } catch {
+      return 'failed';
+    }
+  };
 
   return useMutation({
     mutationKey: n6DownloadMutationKey(jobId),
     mutationFn: async (components: string[]): Promise<ApiDownloadResponse & { firstDownload: boolean }> => {
+      try {
+        return await runDownload(components);
+      } catch (error) {
+        const failure = error instanceof N6DownloadError ? error : toN6DownloadError('download', error);
+        // 실패도 서버 상태로 정한다 — 409(취소 등) · 404(접근 불가) · 결과 모름은 JOB-03 · JOB-05 재조회가 화면을 정한다.
+        // 재조회가 끝난 뒤 오류를 내보내 안내가 재조회 결과와 맞게 한다(계정이 바뀐 경우는 재조회 없음)
+        if (needsStatusRecheck(failure.failure)) {
+          failure.recheck = await recheckStatusAndWait(isN6FirstDownloadEnabled() && mayHaveCompleted(failure.failure));
+        }
+        throw failure;
+      }
+    },
+    onSuccess: (result) => recheckStatus(result.firstDownload),
+  });
+
+  async function runDownload(components: string[]): Promise<ApiDownloadResponse & { firstDownload: boolean }> {
       const firstDownload = isN6FirstDownloadEnabled();
       const key = artifactKeyOf(components);
       const reusable = firstDownload && reusableRef.current?.key === key ? reusableRef.current.artifactId : null;
@@ -987,15 +1029,7 @@ export function useN6DownloadMutation(jobId: string) {
       }
       reusableRef.current = null;
       return { ...download, firstDownload };
-    },
-    onSuccess: (result) => recheckStatus(result.firstDownload),
-    onError: (error) => {
-      const failure = error instanceof N6DownloadError ? error.failure : 'unknown';
-      if (!needsStatusRecheck(failure)) return;
-      // 실패도 서버 상태로 정한다 — 409(취소 등) · 404(접근 불가) · 결과 모름은 JOB-03 · JOB-05 재조회가 화면을 정한다
-      recheckStatus(isN6FirstDownloadEnabled() && mayHaveCompleted(failure));
-    },
-  });
+  }
 }
 
 // ─────────────────────────────────────────────
