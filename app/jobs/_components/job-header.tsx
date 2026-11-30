@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 
+import { HOME_PATH } from '@/lib/routes';
+
 import { AccountLogoutButton } from '@/app/_components/auth/account-logout-button';
 import { isAccountLogoutEnabled } from '@/lib/auth/capability';
 
@@ -56,8 +58,8 @@ export function JobHeader({
     >
       <div className="flex h-12 items-center gap-3">
         <Link
-          href="/"
-          aria-label="보관함으로 이동"
+          href={HOME_PATH}
+          aria-label="홈으로 이동"
           data-testid="job-header-home"
           className="pointer-events-auto flex h-12 w-[102px] items-center rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
         >

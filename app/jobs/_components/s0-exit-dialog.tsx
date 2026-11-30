@@ -45,10 +45,11 @@ const COPY = {
 } as const;
 
 /** 확인 뒤 가는 곳 — 작업 취소 안내의 마지막 줄을 정한다(PRD F-JOB-07: 뒤로 가기는 보관함, 상단 메뉴는 누른 곳) */
-export type ExitDestination = 'library' | 'brand' | 'logout' | 'other';
+export type ExitDestination = 'library' | 'home' | 'brand' | 'logout' | 'other';
 
 const AFTER_CANCEL: Record<ExitDestination, string> = {
   library: '취소 후 보관함으로 이동합니다.',
+  home: '취소 후 홈으로 이동합니다.',
   brand: '취소 후 브랜드 관리로 이동합니다.',
   logout: '취소 후 로그아웃합니다.',
   other: '취소 후 선택한 화면으로 이동합니다.',
@@ -56,6 +57,7 @@ const AFTER_CANCEL: Record<ExitDestination, string> = {
 
 const AFTER_KEEP: Record<ExitDestination, string> = {
   library: '나가면 작업은 취소되지 않고 남으며, 보관함으로 이동합니다.',
+  home: '나가면 작업은 취소되지 않고 남으며, 홈으로 이동합니다.',
   brand: '나가면 작업은 취소되지 않고 남으며, 브랜드 관리로 이동합니다.',
   logout: '나가면 작업은 취소되지 않고 남으며, 로그아웃합니다.',
   other: '나가면 작업은 취소되지 않고 남으며, 선택한 화면으로 이동합니다.',

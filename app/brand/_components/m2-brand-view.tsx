@@ -1,5 +1,6 @@
 'use client';
 
+import { ARCHIVE_PATH, BRAND_SELECT_PATH, HOME_PATH } from '@/lib/routes';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -198,9 +199,10 @@ type M2CreateNext = 'n1' | null;
 
 /** 등록 화면 [취소]·이탈 목적지 — from 은 정해진 값만 받는다(쿼리의 임의 URL 로 이동하지 않는다) */
 function resolveCreateCancelHref(from: string | null, next: M2CreateNext): string {
-  if (next === 'n1') return '/';
-  if (from === 'home') return '/home';
-  return '/brand/select';
+  // next=n1 은 M1 「이미지 추가 생성」에서 브랜드가 없어 들어온 경우다 — 취소하면 M1 로 돌아간다
+  if (next === 'n1') return ARCHIVE_PATH;
+  if (from === 'home') return HOME_PATH;
+  return BRAND_SELECT_PATH;
 }
 
 type M2EditorProps =
@@ -417,8 +419,8 @@ function M2BrandEditor({ existing, create }: M2EditorProps) {
       // 쌓아 둔 항목과 M2 자신을 건너 이전 화면으로 간다
       window.history.go(-2);
     } else {
-      // M2를 새 탭에서 바로 열어 돌아갈 곳이 없다
-      router.replace('/');
+      // M2를 새 탭에서 바로 열어 돌아갈 곳이 없다 — 브랜드 관리(M0)로 간다(랜딩이 아니다)
+      router.replace(BRAND_SELECT_PATH);
     }
   };
 

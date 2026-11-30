@@ -15,7 +15,9 @@ import {
   useN6DownloadMutation,
   useSaveJobMutation,
   useN6InterimPreviewQuery,
+  useJobQuery,
 } from '@/lib/queries/pixlate';
+import { archivePath } from '@/lib/routes';
 import { toN6InterimPreview, type N6InterimPreview } from '@/lib/n6/interim-preview';
 import { isN6AbortEnabled, isN6FirstDownloadEnabled } from '@/lib/n6/release-scope';
 import { n6DownloadErrorText, n6ExportButtonLabel } from '@/lib/n6/first-download';
@@ -895,9 +897,11 @@ function ExportPanel({
   const isExporting = downloadMutation.isPending;
 
   const router = useRouter();
+  const jobQuery = useJobQuery(jobId);
   const handleSave = () => {
     if (saveMutation.isPending || saveMutation.isSuccess) return;
-    saveMutation.mutate(undefined, { onSuccess: () => router.push('/') });
+    // 저장 완료 → 그 작업 브랜드의 M1(F-JOB · 03_화면정의서 M1 진입 「N6 저장 완료」). 작업 조회는 페이지가 이미 받아 둔 값이다
+    saveMutation.mutate(undefined, { onSuccess: () => router.push(archivePath(jobQuery.data?.brandId)) });
   };
 
   // [선택 항목 내보내기] — 선택한 components 로 POST /export → artifactId → 다운로드 링크(첫 다운로드면 POST — 완료 기록 · 아니면 GET)

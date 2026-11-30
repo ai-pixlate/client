@@ -32,7 +32,8 @@ export const mockN5Job: ApiJob = {
   userFacingStatus: 'reviewing',
   productName: '비타민C 세럼',
   productCode: null,
-  brandId: 1,
+  // Mock 브랜드 목록(GET /brands · m2-brand-fixtures M2_MOCK_BRAND_ID=101)에 있는 브랜드 — 나가기·저장 뒤 그 브랜드 M1(/archive?brandId=101)이 맞물리게 한다
+  brandId: 101,
   targetCountry: 'US',
   regulatoryClass: 'cosmetic',
   targetLanguage: 'en',

@@ -1,10 +1,12 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { pixlateKeys, useCancelJobMutation } from '@/lib/queries/pixlate';
+import { ARCHIVE_PATH, HOME_PATH, archivePath } from '@/lib/routes';
 
 import { S0ExitDialog, type ExitDestination } from './s0-exit-dialog';
 
@@ -50,7 +52,8 @@ type ExitTarget =
   | { kind: 'logout'; destination: 'logout'; run: () => Promise<void> };
 
 function destinationOf(pathname: string): ExitDestination {
-  if (pathname === '/') return 'library';
+  if (pathname === ARCHIVE_PATH) return 'library';
+  if (pathname === HOME_PATH) return 'home';
   if (pathname === '/brand' || pathname.startsWith('/brand/')) return 'brand';
   return 'other';
 }
@@ -58,10 +61,13 @@ function destinationOf(pathname: string): ExitDestination {
 /** 페이지가 한 번 부르고, requestLogout 은 JobHeader 에, dialog 는 페이지 안에 그대로 둔다 */
 export function useJobExitGuard({
   jobId,
+  brandId = null,
   status,
   locked = false,
   recheck,
 }: {
+  /** 이 작업의 브랜드 — 뒤로 가기·취소 확정 뒤 그 브랜드의 M1(/archive?brandId=)로 간다. 모르면 브랜드 없는 보관함 */
+  brandId?: string | number | null;
   /** 서버 작업 id. 없으면 작업이 아직 없는 N1 이다 */
   jobId: string | null;
   /**
@@ -77,6 +83,11 @@ export function useJobExitGuard({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  // 이동 시점의 최신 브랜드(작업 조회가 늦게 와도 이벤트 처리기가 다시 등록되지 않게 ref 로 읽는다)
+  const brandIdRef = useRef(brandId);
+  useEffect(() => {
+    brandIdRef.current = brandId;
+  }, [brandId]);
   const [target, setTargetState] = useState<ExitTarget | null>(null);
   // 열린 목적지를 이벤트 처리기에서 바로 읽는다(같은 틱에 두 번 열려도 처음 것을 유지)
   const targetRef = useRef<ExitTarget | null>(null);
@@ -121,7 +132,7 @@ export function useJobExitGuard({
         void exit.run();
         return;
       }
-      router.replace(exit.kind === 'href' ? exit.href : '/');
+      router.replace(exit.kind === 'href' ? exit.href : archivePath(brandIdRef.current));
     },
     [router],
   );
@@ -259,7 +270,7 @@ export function useJobExitGuard({
       return;
     }
     // 쌓아 둔 같은 URL 항목을 목적지로 바꾼다 — 취소한 작업 화면으로 뒤로 가기가 돌아오지 않게 push 가 아니라 replace 다
-    router.replace(exit.kind === 'href' ? exit.href : '/');
+    router.replace(exit.kind === 'href' ? exit.href : archivePath(brandIdRef.current));
   };
 
   const handleConfirm = () => {

@@ -19,12 +19,12 @@ import { isAccountLogoutEnabled, isLocalAuthTestMode } from '@/lib/auth/capabili
 //
 // N1~N6 작업용 헤더(app/jobs/_components/job-header.tsx)는 작업 나가기 가드 때문에 따로 두고 여기서 바꾸지 않는다.
 // [내 계정] 드롭다운은 작업용 헤더와 같은 컴포넌트(JobHeaderAccountMenu)를, 로그아웃은 AccountLogoutButton(노출 조건·잠금·logout())을 그대로 쓴다.
-// 로고 목적지는 H 홈(/home)이다 — 기존 M1(/)·N 화면 경로는 바꾸지 않는다.
+// 로고 목적지는 H 홈(/home)이다. 경로 상수는 lib/routes.ts 한 곳에 있다(/ 랜딩 · /home H0 · /archive M1).
 // [브랜드 관리]는 M0 브랜드 선택(/brand/select)으로 간다.
 // ─────────────────────────────────────────────────────────────────
 
-export const HOME_PATH = '/home';
-export const BRAND_SELECT_PATH = '/brand/select';
+export { BRAND_SELECT_PATH, HOME_PATH } from '@/lib/routes';
+import { BRAND_SELECT_PATH, HOME_PATH } from '@/lib/routes';
 
 const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]';
 

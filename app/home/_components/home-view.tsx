@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AppHeader, BRAND_SELECT_PATH } from '@/app/_components/app-header/app-header';
@@ -13,6 +14,8 @@ import { resolveHomeEntry, resolveHomeView, toHomeRecentRows, type HomeRecentRow
 import { getAuthMode } from '@/lib/auth/capability';
 import { probeSessionForPublicEntry } from '@/lib/auth/runtime';
 import { useBrandsQuery, useLibraryQuery, useMasterCountriesQuery, useMasterLanguagesQuery } from '@/lib/queries/pixlate';
+import { AUTH_LOGIN_PATH } from '@/lib/auth/constants';
+import { HOME_PATH } from '@/lib/routes';
 
 import { HomeHeroMedia } from './home-hero-media';
 
@@ -31,12 +34,16 @@ import { HomeHeroMedia } from './home-hero-media';
 //   최근 작업: GET /library 의 저장 완료 카드(lib/home/view.ts). 상태는 모두 「완료」, 최근 변경 = savedAt.
 //   이동: 브랜드 카드 → 그 브랜드의 M1 은 계약 대기라 연결하지 않는다(GET /library 에 브랜드 조건 없음). 최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
 //     [모든 브랜드 보기] → M0 · [새 브랜드 등록] → M2 신규 등록(셀러 1:N — F-ACC-02).
-//     임시: 최근 작업 제목 행의 [전체 보관함 보기] → 전체 보관함('/'). 브랜드별 M1 이 생기기 전까지 보관함으로 가는 길이다 — Figma 에 없는 최소 보완.
-//     「전체」라는 이름으로 특정 브랜드의 보관함과 구분한다. 그 화면의 새 작업은 브랜드가 하나일 때만 그 브랜드로 시작한다(resolveNewJobEntry).
+//     최근 작업 목록은 표시 전용이다(F-ACC-09) — Figma 에 없는 [전체 보관함 보기]는 두지 않는다.
 //   푸터 링크(이용약관 등)는 목적지 페이지가 없어 글자로만 둔다.
 // ─────────────────────────────────────────────────────────────────
 
-export default function HomeView() {
+/**
+ * route — 'landing'(/): 세션이 없으면 공개 랜딩, 로그인 유지 중이면 H0(/home)로 보낸다.
+ *         'home'(/home): 계정이 확정되면 H0, 세션이 없으면 G1(/login)로 보낸다(H0 는 로그인 후 화면 — 랜딩과 섞지 않는다).
+ */
+export default function HomeView({ route }: { route: 'landing' | 'home' }) {
+  const router = useRouter();
   const { status: authStatus, epoch } = useAuthSnapshot();
   // 세션 확인 실패는 그 세대(epoch)에만 묶는다 — 다른 탭 알림 등으로 세대가 바뀌면 effect 없이 다시 확인 대상이 된다
   const [failedEpoch, setFailedEpoch] = useState<number | null>(null);
@@ -54,15 +61,21 @@ export default function HomeView() {
     };
   }, [entry, epoch]);
 
-  // 계정이 확정된 뒤에만 브랜드를 부른다 — 공개 랜딩·확인 중에는 인증이 필요한 API 를 호출하지 않는다
-  const brandsQuery = useBrandsQuery(entry === 'authenticated');
+  // 경로와 맞지 않는 상태는 이동시킨다 — 랜딩에서 로그인 확인되면 H0, H0 에서 세션이 없으면 G1
+  const redirectTo = route === 'landing' && entry === 'authenticated' ? HOME_PATH : route === 'home' && entry === 'signed-out' ? AUTH_LOGIN_PATH : null;
+  useEffect(() => {
+    if (redirectTo) router.replace(redirectTo);
+  }, [redirectTo, router]);
+
+  // 계정이 확정된 뒤에만, H0 경로에서만 브랜드를 부른다 — 공개 랜딩·확인 중에는 인증이 필요한 API 를 호출하지 않는다
+  const brandsQuery = useBrandsQuery(entry === 'authenticated' && route === 'home');
   const brands = brandsQuery.data ? toM0Brands(brandsQuery.data) : [];
   const view = resolveHomeView({
     entry,
     brands: { status: brandsQuery.isError ? 'error' : brandsQuery.isSuccess ? 'success' : 'pending', count: brands.length },
   });
 
-  if (view === 'checking') {
+  if (view === 'checking' || redirectTo) {
     return (
       <main data-testid="home-checking" data-home-view="checking" aria-busy="true" className="min-h-screen bg-white">
         <p role="status" className="sr-only">
@@ -371,8 +384,6 @@ function HomeRecentWork() {
         <SectionHeading id="home-recent-title" overline="RECENT ACTIVITY" title="최근 작업" />
         <div className="flex shrink-0 items-center gap-4">
           <p className="text-[14px] leading-[normal] tracking-[-0.14px] text-[#707070]">모든 브랜드의 최신 변경순으로 표시됩니다.</p>
-          {/* 임시 — 브랜드별 M1 계약 전까지 전체 보관함('/')으로 가는 길(Figma 에 없는 최소 보완, 「모든 브랜드 보기」와 같은 버튼) */}
-          <ChevronLink href="/" testId="home-all-library" label="전체 보관함 보기" />
         </div>
       </div>
 
