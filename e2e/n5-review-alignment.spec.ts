@@ -338,3 +338,37 @@ test('저장하지 않은 번역문 — [저장하러 가기]가 자동 저장�
   expect(blockPatches.filter((body) => body.includes(DRAFT))).toEqual([]);
   expect(saved).not.toBe(DRAFT);
 });
+
+// 번역근거는 처음 그렇게 번역한 이유(읽기 전용)다 — 사용자가 고쳐 저장해도 바꾸지 않는다(PM 11-30 N5 9차 14번).
+// 사용자 수정은 번호 행 오른쪽 「사용자 수정」(Figma 1898:36696)으로 따로 보이고, 「저장하지 않은 수정」과 독립이다(함께 있을 수 있다).
+// 근거 전용 API 필드가 없어 근거 칸은 「—」다 — 가짜 근거를 만들지 않는다. 최초 번역근거 연결은 BE 계약 대기
+test('번역근거 보존 — 수정·저장·재조회 뒤에도 근거 그대로 · 사용자 수정은 번호 행에 따로 · 저장하지 않은 수정과 공존', async ({ page }) => {
+  await reachN5(page);
+  const row = page.getByTestId('n5-block-row-9101');
+  const evidence = row.getByTestId('n5-block-evidence');
+  const before = await evidence.textContent();
+  expect(before).toBe('—');
+  await expect(row.getByTestId('n5-block-user-edited-9101')).toHaveCount(0);
+
+  // 저장하지 않은 수정 — 근거·사용자 수정 표시는 그대로(최초 저장 전에는 사용자 수정이 아니다)
+  const editor = page.getByTestId('n5-block-editor-9101');
+  await editor.fill('Evidence stays the same');
+  await expect(page.getByTestId('n5-block-unsaved-9101')).toBeVisible();
+  await expect(evidence).toHaveText(before as string);
+  await expect(row.getByTestId('n5-block-user-edited-9101')).toHaveCount(0);
+
+  // 저장 → 서버 edited → 「사용자 수정」 · 근거는 바뀌지 않는다(「사용자가 직접 수정한 문장입니다」로 덮지 않음)
+  await page.getByTestId('n5-block-save-9101').click();
+  await expect(page.getByTestId('n5-block-unsaved-9101')).toHaveCount(0);
+  await expect(row.getByTestId('n5-block-user-edited-9101')).toHaveText('사용자 수정');
+  await expect(row.getByTestId('n5-block-user-edited-9101')).toHaveCSS('color', 'rgb(112, 112, 112)');
+  await expect(row.getByText('재렌더링 중…')).toHaveCount(0, { timeout: 20_000 });
+  await expect(evidence).toHaveText(before as string);
+  await expect(row).not.toContainText('사용자가 직접 수정한 문장입니다');
+
+  // 이미 사용자 수정된 블록을 다시 고치면 두 상태가 함께 보인다
+  await editor.fill('Edited again');
+  await expect(page.getByTestId('n5-block-unsaved-9101')).toBeVisible();
+  await expect(row.getByTestId('n5-block-user-edited-9101')).toBeVisible();
+  await expect(evidence).toHaveText(before as string);
+});

@@ -219,26 +219,23 @@ function SourceField({ text, isDisabled = false }: { text: string; isDisabled?: 
 /**
  * 번역근거 — Figma(903:7265/7274-7276): 제목과 내용 박스는 번역문 모드에서 항상 보인다. 번역근거 전용 API 필드가
  * 없어 지어낸 문구를 넣지 않고 "—"로 둔다. 번역이 생성되지 않은 block만 Figma 1244:8238 문구를 보여 준다.
+ * 번역근거는 처음 그렇게 번역한 이유(읽기 전용)다 — 사용자가 번역문을 고쳐도 바꾸지 않는다(PM 11-30 N5 9차 14번).
+ * 사용자 수정 여부는 번호 행 오른쪽 「사용자 수정」으로 따로 보인다(Figma 1898:36696). 최초 번역근거 연결은 BE 계약 대기.
  */
 function EvidenceSection({
   translationFailed,
   recognitionFailed = false,
-  userEdited,
   isDisabled = false,
 }: {
   translationFailed: boolean;
   /** 인식 실패 블록 — 번역 근거가 없다(PRD v3.6.4 「번역 실패 · 인식 실패 블록의 근거는 근거 없음만」) */
   recognitionFailed?: boolean;
-  /** 서버 blockStatus=edited — Figma 1898:36665 의 근거 문구 「사용자가 직접 수정한 문장입니다」 */
-  userEdited: boolean;
   isDisabled?: boolean;
 }) {
   const text = translationFailed
     ? '번역문이 생성되지 않아 번역 근거가 없습니다.'
     : recognitionFailed
       ? '원문을 읽지 못해 번역 근거가 없습니다.'
-      : userEdited
-      ? '사용자가 직접 수정한 문장입니다'
       : null;
   return (
     <div
@@ -564,18 +561,26 @@ function TranslationEditor({
                   }}
                 />
             )}
-          {showUnsaved && (
-            // Figma 1898:44132 — 번호 행 오른쪽 끝 「저장하지 않은 수정」(12 Regular #FF6A38). 번호 행(BlockRow li, relative)에 겹쳐 놓는다
-            <span
-              role="status"
-              data-testid={`n5-block-unsaved-${block.id}`}
-              className="absolute top-[3px] right-0 text-[12px] leading-[normal] tracking-[-0.24px] text-[#ff6a38]"
-            >
-              저장하지 않은 수정
-              {hasServerChecks && (
-                <span data-testid={`n5-block-checks-basis-${block.id}`} className="text-[#999]">
-                  {' '}
-                  · 검사 결과는 마지막 저장값 기준
+          {(showUnsaved || block.userEdited) && (
+            // 번호 행 오른쪽 끝(BlockRow li, relative 에 겹쳐 놓는다) — 두 상태는 독립이며 함께 있을 수 있다(PM 11-30 N5 9차):
+            // 「저장하지 않은 수정」 = 서버 저장값과 다른 로컬 초안(Figma 1898:44132 · 12 Regular #FF6A38)
+            // 「사용자 수정」 = 서버 blockStatus=edited(Figma 1898:36696 · 12 Regular #707070). 최초 저장 전에는 사용자 수정이 아니다
+            // 함께 있을 때의 배치는 Figma 에 없다 — 같은 행에 순서대로 두는 최소 보완이다
+            <span className="absolute top-[3px] right-0 flex items-center gap-2 text-[12px] leading-[normal] tracking-[-0.24px]">
+              {showUnsaved && (
+                <span role="status" data-testid={`n5-block-unsaved-${block.id}`} className="text-[#ff6a38]">
+                  저장하지 않은 수정
+                  {hasServerChecks && (
+                    <span data-testid={`n5-block-checks-basis-${block.id}`} className="text-[#999]">
+                      {' '}
+                      · 검사 결과는 마지막 저장값 기준
+                    </span>
+                  )}
+                </span>
+              )}
+              {block.userEdited && (
+                <span data-testid={`n5-block-user-edited-${block.id}`} className="text-[#707070]">
+                  사용자 수정
                 </span>
               )}
             </span>
@@ -783,7 +788,6 @@ function BlockRow({
             <EvidenceSection
               translationFailed={getTranslationFailure(block.badges) != null}
               recognitionFailed={sourceState?.kind === 'recognition-failed'}
-              userEdited={block.userEdited}
               isDisabled={isSectionExcluded}
             />
           </div>
