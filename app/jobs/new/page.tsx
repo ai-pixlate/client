@@ -124,12 +124,6 @@ const RESPONSIBILITY_CONSENT_LINES = [
   '규제·현지 검사 결과는 참고용 권고이며, 올린 이미지와 문구가 외부 AI 서비스로 전송됨을 확인했습니다.',
 ];
 
-/** PRD v3.5.10 F-SRC-08 툴팁 두 줄 — 버튼 상태와 관계없이 같다 */
-const CERTIFICATION_TOOLTIP_LINES = [
-  '사이즈 변경을 고르면 인증 마크를 올릴 수 있어요.',
-  '인증 및 시험 정보의 적용 가능 여부는 사용자가 최종 확인해야 합니다.',
-];
-
 // ─────────────────────────────────────────────────────────────────
 // 공용 아이콘 — Figma glyph는 7일 만료 원격 asset이라 커밋 코드에 하드링크하지
 // 않는다(N5 X 아이콘과 같은 방식). 최소한의 inline SVG만 쓴다.
@@ -169,17 +163,6 @@ function CloseIcon({ size = 12 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 12 12" fill="none" aria-hidden="true">
       <path d="M3 3L9 9M9 3L3 9" stroke="#707070" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-// Figma Card/Utility/Info 20(53:1759) — Glyph 박스 inset 15%(3~17) 안의 원 + i
-function InfoIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <circle cx="10" cy="10" r="7" stroke="#171717" strokeWidth="1.25" />
-      <path d="M10 9V13.5" stroke="#171717" strokeWidth="1.25" strokeLinecap="round" />
-      <circle cx="10" cy="6.75" r="0.75" fill="#171717" />
     </svg>
   );
 }
@@ -1482,37 +1465,11 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
               </span>
             </label>
 
-            {/* 하단 버튼 — Figma(1089:10035): 인증 마크 업로드(Secondary + info) · 다음(Primary 148), gap 8.
-                인증 마크 업로드는 PRD F-SRC-08 12월 기능이고 9월은 원본 규격뿐이라 비활성이다(업로드 없음).
-                툴팁은 버튼 상태와 관계없이 hover·focus에 두 줄(PRD). 키보드로도 닿도록 disabled 대신
-                aria-disabled를 쓴다. 툴팁 위치는 Figma(1090:10048) — 버튼 왼쪽에서 64 · 버튼 위 3px 겹침, 화살표가 info를 가리킨다. */}
+            {/* 하단 버튼 — [다음](Primary 148)만 오른쪽에 둔다. 인증 마크 업로드(PRD v3.6.4 F-SRC-08)는 「이후」 기능이라
+                이번 릴리스에서는 버튼·툴팁·업로드 진입을 두지 않는다(자리도 남기지 않음 — 2026-11-30 로컬 검수).
+                원본 이미지에 이미 있는 인증 마크 처리(F-SEC-04)와 서버 데이터 모델은 그대로다. */}
             <div className="mt-10 flex shrink-0 items-center justify-end gap-2">
-              <div className="group relative">
-                <button
-                  type="button"
-                  aria-disabled="true"
-                  aria-describedby="n1-certification-tooltip"
-                  onClick={(e) => e.preventDefault()}
-                  data-testid="n1-certification-upload"
-                  className="flex h-[45px] cursor-not-allowed items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white py-3.5 pr-6 pl-4 outline-none focus-visible:border-[#ff6a38]"
-                >
-                  <span className="flex items-center opacity-40">
-                    <span className="-mr-1 px-3 text-[14px] font-medium tracking-[-0.03em] text-[#171717]">인증 마크 업로드 하기</span>
-                    <InfoIcon />
-                  </span>
-                </button>
-                <div
-                  id="n1-certification-tooltip"
-                  role="tooltip"
-                  className="invisible absolute bottom-[calc(100%-3px)] left-16 z-10 flex w-[193px] flex-col gap-1 rounded-[8px] break-keep border border-[#ff6a38] bg-white p-2.5 text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#ff6a38] group-focus-within:visible group-hover:visible"
-                >
-                  {CERTIFICATION_TOOLTIP_LINES.map((line) => (
-                    <p key={line}>- {line}</p>
-                  ))}
-                  <TooltipArrow className="left-[90px]" />
-                </div>
-              </div>
-              {/* 막힌 이유를 hover·focus에 보여주려고 인증 마크 버튼과 같이 disabled 대신 aria-disabled를 쓴다.
+              {/* 막힌 이유를 hover·focus에 보여주려고 disabled 대신 aria-disabled를 쓴다.
                   처리 조건은 handleSubmit이 막는다. 툴팁 모양은 Figma 1090:10048 패턴을 그대로 쓴다. */}
               <div className="group relative">
                 <button
