@@ -160,88 +160,87 @@ test.describe('Auto Height', () => {
     near(now.height, await textHeight(page), 'height', 1);
   });
 
-  test('모서리 — 세로로 끌면 폭과 높이를 함께 정하고(manual height), 세로로 움직이지 않으면 Auto Height 를 유지한다', async ({ page }) => {
+  // PRD v3.6.5 F-CFM-15(PM 11-30 N5 9차) — 손잡이는 박스 폭만 바꾼다. 높이는 줄바꿈·조판 결과(Auto Height)가 정하고, 사용자가 높이를 정하는 경로는 없다
+  test('모서리 — 가로 성분만 반영하고 높이는 줄바꿈 결과이며, 세로로만 끌면 아무것도 바뀌지 않는다', async ({ page }) => {
     await openQa(page);
     const start = await boxOf(page);
     const selection = page.getByTestId('n5-block-selection');
 
     // 왼쪽 모서리를 쓴다 — 낮은 Auto Height block 의 오른쪽 손잡이는 compact(가로 전용)라 모서리로 잡히지 않는다
-    // 세로 0 — 폭만 바뀌고 높이는 줄바꿈 결과
     await dragHandle(page, 'sw', 120, 0);
     const widthOnly = await boxOf(page);
     expect(widthOnly.width).toBeLessThan(start.width);
     near(widthOnly.height, await textHeight(page), 'auto height', 1);
     await expect(selection).toHaveAttribute('data-auto-height', 'true');
 
-    // 세로로 끈 모서리 — 폭과 높이 둘 다 사용자가 정한다
+    // 대각선 — 가로 40 만 반영(왼쪽 변이 오른쪽으로 40) · 세로 50 은 버린다 · 높이는 새 폭의 줄바꿈 결과 · 위쪽 그대로
     await dragHandle(page, 'sw', 40, 50);
     const corner = await boxOf(page);
     near(corner.width, widthOnly.width - 40, 'corner width', 1);
     near(corner.left, widthOnly.left + 40, 'corner left', 1);
-    near(corner.height, widthOnly.height + 50, 'corner height', 1);
+    near(corner.height, await textHeight(page), 'corner auto height', 1);
+    expect(Math.abs(corner.height - (widthOnly.height + 50))).toBeGreaterThan(1); // 세로로 끈 만큼 늘지 않는다
     near(corner.top, start.top, 'top');
-    await expect(selection).toHaveAttribute('data-manual-height', 'true');
-    await expect(selection).toHaveAttribute('data-auto-height', 'false');
+    await expect(selection).toHaveAttribute('data-auto-height', 'true');
+
+    // 세로로만 끈 모서리 — 박스가 바뀌지 않는다
+    await dragHandle(page, 'sw', 0, 60);
+    sameBox(await boxOf(page), corner);
   });
 
-  test('세로 손잡이 — 높이를 직접 정하고, 이동·가로 조절에도 그 높이를 유지하며, Undo 는 Auto Height 로·Redo 는 그 높이로 돌아간다', async ({ page }) => {
+  test('세로 손잡이 — 위아래로 끌어도 박스·이력·요청이 없고, 폭을 줄이면 줄·높이가 늘고 넓히면 줄며, 이동·Undo 뒤에도 Auto Height', async ({ page }) => {
     const writes = recordWrites(page);
     await openQa(page);
     const start = await boxOf(page);
+    const startLines = await lineCount(page);
     const selection = page.getByTestId('n5-block-selection');
     const undo = page.getByTestId('n5-undo');
-    const redo = page.getByTestId('n5-redo');
-    await expect(page.getByTestId('n5-block-handle-s')).toHaveCSS('cursor', 'ns-resize');
 
-    // s — 아래 변만 내려간다. 2026-11-30 로컬 검수 결정: 선택 테두리·손잡이는 그려진 글 박스(Auto Height)를 따른다 —
-    // 손잡이는 글 박스 아래 끝에 있어 그 높이에서 늘어난다(이전: 서버 박스 아래 끝). 클릭 영역(overlay)은 서버 박스 그대로다
-    const overlay = await overlayBoxOf(page);
-    expect(overlay.height).toBeGreaterThan(start.height); // 클릭 영역은 Auto Height 로 줄지 않는다
+    // s · n — 높이를 바꾸지 않고 이력도 만들지 않는다
     await dragHandle(page, 's', 0, 40);
-    const tall = await boxOf(page);
-    near(tall.height, start.height + 40, 's height', 1);
-    sameBox(await overlayBoxOf(page), tall); // 사용자가 정한 높이는 테두리와 글 박스가 같다
-    near(tall.top, start.top, 's top');
-    near(tall.width, start.width, 's width');
-    await expect(selection).toHaveAttribute('data-manual-height', 'true');
-
-    // n — 위 변이 올라가고 높이가 늘어난다
+    sameBox(await boxOf(page), start);
     await dragHandle(page, 'n', 0, -20);
-    const taller = await boxOf(page);
-    near(taller.top, tall.top - 20, 'n top', 1);
-    near(taller.height, tall.height + 20, 'n height', 1);
+    sameBox(await boxOf(page), start);
+    await expect(undo).toBeDisabled();
+    await expect(selection).toHaveAttribute('data-auto-height', 'true');
 
-    // 이동 — 높이 유지
+    // 폭 감소 — 다시 줄바꿈해 줄 수와 높이가 늘어난다(높이 = 실제 글 높이)
+    await dragHandle(page, 'e', -500, 0);
+    const narrow = await boxOf(page);
+    expect(narrow.width).toBeLessThan(start.width);
+    const narrowLines = await lineCount(page);
+    expect(narrowLines).toBeGreaterThan(startLines);
+    expect(narrow.height).toBeGreaterThan(start.height);
+    near(narrow.height, await textHeight(page), 'narrow auto height', 1);
+    near(narrow.top, start.top, 'narrow top');
+    near(narrow.left, start.left, 'narrow left');
+
+    // 폭 증가 — 줄 수와 높이가 다시 줄어든다
+    await dragHandle(page, 'e', 300, 0);
+    const wider = await boxOf(page);
+    expect(wider.width).toBeGreaterThan(narrow.width);
+    expect(await lineCount(page)).toBeLessThan(narrowLines);
+    expect(wider.height).toBeLessThan(narrow.height);
+    near(wider.height, await textHeight(page), 'wider auto height', 1);
+
+    // 이동 — 높이 그대로(위치만)
     const b = (await page.getByTestId(`n5-block-overlay-${BLOCK}`).boundingBox())!;
     await page.mouse.move(b.x + b.width * 0.4, b.y + b.height * 0.6);
     await page.mouse.down();
     await page.mouse.move(b.x + b.width * 0.4 + 30, b.y + b.height * 0.6 + 10, { steps: 6 });
     await page.mouse.up();
     const moved = await boxOf(page);
-    expect(moved.left).toBeGreaterThan(taller.left);
-    near(moved.height, taller.height, 'moved height');
+    expect(moved.left).toBeGreaterThan(wider.left);
+    near(moved.height, wider.height, 'moved height');
 
-    // 가로 조절 — 폭만 바뀌고 사용자 높이 유지(줄바꿈이 늘어도 다시 맞추지 않는다)
-    await dragHandle(page, 'e', -200, 0);
-    const narrow = await boxOf(page);
-    expect(narrow.width).toBeLessThan(moved.width);
-    near(narrow.height, moved.height, 'narrow keeps manual height');
-    await expect(selection).toHaveAttribute('data-manual-height', 'true');
-
-    // Undo 네 번(가로·이동·n·s) → 처음 Auto Height 상태
-    for (let i = 0; i < 4; i += 1) {
+    // Undo 세 번(이동·넓힘·좁힘) → 처음 Auto Height 상태
+    for (let i = 0; i < 3; i += 1) {
       await expect(undo).toBeEnabled();
       await undo.click();
     }
     await expect(undo).toBeDisabled();
     sameBox(await boxOf(page), start);
     await expect(selection).toHaveAttribute('data-auto-height', 'true');
-    await expect(selection).toHaveAttribute('data-manual-height', 'false');
-
-    // Redo 한 번(s) → 사용자 높이와 manual height 복귀
-    await redo.click();
-    sameBox(await boxOf(page), tall);
-    await expect(selection).toHaveAttribute('data-manual-height', 'true');
     expect(writes).toEqual([]); // 배치 조작은 local 초안만 바꾼다 — [저장하러 가기] 전에는 서버 요청 없음
   });
 
@@ -305,16 +304,22 @@ test.describe('Auto Height', () => {
     await page.screenshot({ path: test.info().outputPath('auto-height-overflow.png') });
   });
 
-  test('글이 비어 재지 못하는 block은 8방향 자유 조절을 그대로 쓴다', async ({ page }) => {
+  // 잴 수 없는 block 도 같은 규칙 — 손잡이는 폭만 바꾸고, 높이는 잴 수 없으니 그대로 둔다(사용자가 높이를 정하지 않는다)
+  test('글이 비어 재지 못하는 block — 세로 손잡이는 바꾸지 않고 가로 손잡이는 폭만 바꾼다', async ({ page }) => {
     await page.goto(QA_URL);
     await expect(page.getByTestId('n5-qa-badge')).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('n5-fit-height').click();
     const editor = page.getByTestId(`n5-block-editor-${BLOCK}`);
     await editor.fill(''); // 입력칸을 고르면 그 block이 선택된다
     await expect(page.getByTestId('n5-block-selection')).toHaveAttribute('data-auto-height', 'false');
-    const start = await boxOf(page);
+    const start = await overlayBoxOf(page);
     await dragHandle(page, 's', 0, -20);
-    expect((await boxOf(page)).height).toBeLessThan(start.height);
+    expect(await overlayBoxOf(page)).toEqual(start);
+    await dragHandle(page, 'e', -100, 0);
+    const narrow = await overlayBoxOf(page);
+    expect(narrow.width).toBeLessThan(start.width);
+    expect(narrow.height).toBe(start.height);
+    expect(narrow.top).toBe(start.top);
   });
 });
 
@@ -515,11 +520,16 @@ test.describe('낮은 block의 오른쪽 손잡이', () => {
   test('어떤 높이에서도 오른쪽 손잡이는 선택 테두리(글자 바깥 12) 오른쪽 변 가운데이고, 끌어 폭을 바꾼다', async ({ page }) => {
     await page.goto(QA_URL);
     await expect(page.getByTestId('n5-qa-badge')).toBeVisible({ timeout: 20_000 });
-    // 글이 비면 세로 조절이 되어 원하는 높이를 만들 수 있다
+    // 글이 비어 잴 수 없는 block — 높이는 서버 박스 그대로다. 손잡이로 높이를 바꾸는 경로가 없어(PRD v3.6.5 F-CFM-15)
+    // 화면 배율(zoom)로 보이는 높이를 만든다(화면 px 높이 = 서버 박스 높이 × scale × zoom)
     await page.getByTestId(`n5-block-editor-${BLOCK}`).fill('');
+    const base = (await page.getByTestId(`n5-block-overlay-${BLOCK}`).boundingBox())!;
+    const baseZoom = Number(await page.getByTestId('n5-canvas').getAttribute('data-zoom'));
     for (const target of [60, 50, 36, 24, 14]) {
-      const before = (await page.getByTestId(`n5-block-overlay-${BLOCK}`).boundingBox())!;
-      await dragHandle(page, 's', 0, target - before.height);
+      const percent = Math.round((baseZoom * target * 100) / base.height);
+      await page.getByTestId('n5-zoom-value').fill(String(percent));
+      await page.getByTestId('n5-zoom-value').press('Enter');
+      await expect(page.getByTestId('n5-zoom-value')).toHaveValue(String(percent));
       const overlay = (await page.getByTestId(`n5-block-overlay-${BLOCK}`).boundingBox())!;
       near(overlay.height, target, `height ${target}`, 1);
       const right = overlay.x + overlay.width + 12;

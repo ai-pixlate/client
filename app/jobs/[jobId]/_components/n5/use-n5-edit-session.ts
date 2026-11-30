@@ -146,11 +146,9 @@ export interface N5EditSessionApi {
   layoutBoxes: ReadonlyMap<number, BoundingBox>;
   /** 끄는 동안의 화면 박스. 서버 박스·Auto Height 표시 박스와 같으면 사용자 초안으로 남기지 않는다 */
   setBboxDraft: (blockId: number, next: BoundingBox) => void;
-  /** manualHeight = 이 조작에서 사용자가 세로 높이를 직접 정했다(n·s 손잡이·세로로 끈 모서리) — 그 block 은 Auto Height 를 끈다 */
-  commitBoxEdit: (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox, manualHeight?: boolean) => void;
-  /** 사용자가 높이를 직접 정한 block — Auto Height 가 그 높이를 덮지 않는다(이동·가로 조절·재조회·글꼴 로딩·번역 저장 모두) */
-  manualHeightIds: ReadonlySet<number>;
-  /** 이 박스·배율에서 조판이 요구하는 높이로 맞춘 결과. 잴 수 없으면 null — 그 블록은 자유 크기 조절을 쓴다 */
+  /** 손을 놓은 이동·폭 조절 한 번 = 이력 한 단계. 높이는 사용자가 정하지 않는다(PRD v3.6.5 F-CFM-15 — Auto Height 가 정한다) */
+  commitBoxEdit: (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox) => void;
+  /** 이 박스·배율에서 조판이 요구하는 높이로 맞춘 결과. 잴 수 없으면 null — 그 블록은 폭만 바꾸고 높이를 그대로 둔다 */
   fitAutoHeight: (block: BlockViewModel, box: BoundingBox) => { box: BoundingBox; overflow: boolean } | null;
   /** blockId → 절대 글자 배율 초안. 항목이 없으면 저장 입력의 fontScale(getBaseFontScale) 이다 — 저장하지 않는다 */
   fontScaleDrafts: ReadonlyMap<number, number>;
@@ -388,20 +386,7 @@ export function useN5EditSession({
   // ── 박스·글자 배율 local 초안 ─ 재조회·보기 전환으로 지우지 않는다. 서버에서 블록·섹션이 사라지면 그 초안만 정리한다
   const [bboxDrafts, setBboxDrafts] = useState<ReadonlyMap<number, BoundingBox>>(() => new Map());
   const [fontScaleDrafts, setFontScaleDrafts] = useState<ReadonlyMap<number, number>>(() => new Map());
-  // 사용자가 세로 높이를 직접 정한 block(세션 local). 이동·가로 조절은 이 상태를 바꾸지 않는다
-  const [manualHeightIds, setManualHeightIds] = useState<ReadonlySet<number>>(() => new Set());
-  const manualHeightRef = useRef<ReadonlySet<number>>(manualHeightIds);
-  const setManualHeight = useCallback((blockId: number, manual: boolean) => {
-    const current = manualHeightRef.current;
-    if (current.has(blockId) === manual) return;
-    const next = new Set(current);
-    if (manual) next.add(blockId);
-    else next.delete(blockId);
-    manualHeightRef.current = next;
-    setManualHeightIds(next);
-  }, []);
-  /** 박스 조작 이력마다 조작 전·후의 manual height 여부 — 실행 취소·다시 실행이 숫자 박스와 함께 이 상태도 되돌린다 */
-  const manualHeightByCommandRef = useRef(new WeakMap<N5EditCommand, { before: boolean; after: boolean }>());
+  // 높이를 사용자가 직접 정하는 모드는 없다(PRD v3.6.5 F-CFM-15 · PM 11-30 N5 9차) — 손잡이는 폭만, 높이는 늘 Auto Height 다
   if (bboxDrafts.size > 0 || fontScaleDrafts.size > 0) {
     const sectionIds = new Set(sections.map((section) => section.id));
     const validBlockIds = new Set(blocks.filter((block) => sectionIds.has(block.sectionId)).map((block) => block.id));
@@ -429,11 +414,11 @@ export function useN5EditSession({
   });
 
   const layoutDraggingRef = useRef(false);
-  /** 끌기 시작 순간의 사용자 초안·높이 모드 — 손을 놓을 때 이력의 「조작 전」(논리 박스·모드)으로 쓴다(끄는 동안 초안이 바뀐다) */
-  const dragStartRef = useRef<{ drafts: ReadonlyMap<number, BoundingBox>; manual: ReadonlySet<number> } | null>(null);
+  /** 끌기 시작 순간의 사용자 초안 — 손을 놓을 때 이력의 「조작 전」(논리 박스)으로 쓴다(끄는 동안 초안이 바뀐다) */
+  const dragStartRef = useRef<{ drafts: ReadonlyMap<number, BoundingBox> } | null>(null);
   const setLayoutDragging = useCallback((dragging: boolean) => {
     if (dragging && finalizingRef.current) return;
-    if (dragging && !layoutDraggingRef.current) dragStartRef.current = { drafts: latestRef.current.bboxDrafts, manual: manualHeightRef.current };
+    if (dragging && !layoutDraggingRef.current) dragStartRef.current = { drafts: latestRef.current.bboxDrafts };
     layoutDraggingRef.current = dragging;
   }, []);
 
@@ -496,17 +481,16 @@ export function useN5EditSession({
 
   // ── Auto Height · 높이 모드 ─ block 마다 개념상 세 박스가 있다:
   //   ① 서버 기준 박스 getTranslatedBaseBox(renderInput 적용 > 저장 layoutAdjust > 원본) — FE 가 바꾸지 않는다
-  //   ② 사용자 배치 초안 bboxDrafts — 사용자가 실제로 박스를 조작했을 때만 있다(이동·가로·세로·글자 배율)
+  //   ② 사용자 배치 초안 bboxDrafts — 사용자가 실제로 박스를 조작했을 때만 있다(이동·폭·글자 배율)
   //   ③ Auto Height 표시 박스 autoFitBoxes — 논리 박스(② ?? ①)의 x·y·폭에서 지금 글·배율·서버 style 로 잰 높이(파생값)
-  // 높이 모드는 manualHeightIds 로 따로 둔다(없으면 auto). 사용자 배치가 있어도 auto 면 Auto Height 를 계속 적용하고,
-  // 세로를 직접 정한 block(manual)만 논리 박스를 그대로 그린다. ③ 은 이력·commitBoxEdit·PATCH·revision 을 만들지 않는다.
+  // 높이는 늘 Auto Height 다(PRD v3.6.5 F-CFM-15) — 사용자 배치가 있어도, 저장된 layoutAdjust 높이를 불러와도 ③ 이 높이를 다시 정한다.
+  // ③ 은 이력·commitBoxEdit·PATCH·revision 을 만들지 않는다.
   // 측정은 편집 중 선택 block 의 fitAutoHeight 와 같이 렌더 중에 한다(측정기는 이미 열린 숨은 DOM 이라 화면을 바꾸지 않는다).
   // 측정기·서버 글꼴이 준비되지 않았으면(fitForText null) 논리 박스를 그대로 두고, 준비 뒤 다시 잰다.
   const autoFitBoxes = useMemo(() => {
     const boxes = new Map<number, BoundingBox>();
     if (viewMode !== 'translated' || !measurer) return boxes;
     for (const block of blocks) {
-      if (manualHeightIds.has(block.id)) continue; // 사용자가 높이를 정했다
       const section = sections.find((candidate) => candidate.id === block.sectionId);
       if (!section || section.bucket === 'exclude' || !block.editable) continue;
       const logical = bboxDrafts.get(block.id) ?? getTranslatedBaseBox(block);
@@ -517,9 +501,9 @@ export function useN5EditSession({
       if (fitted && fitted.box !== logical) boxes.set(block.id, fitted.box);
     }
     return boxes;
-  }, [viewMode, measurer, blocks, sections, bboxDrafts, manualHeightIds, fontScaleDrafts, translationDrafts, fitForText]);
+  }, [viewMode, measurer, blocks, sections, bboxDrafts, fontScaleDrafts, translationDrafts, fitForText]);
 
-  /** 「번역 후」 화면 박스 = manual ? 논리 박스 : Auto Height(논리 박스). 항목이 없으면 서버 기준 박스다 */
+  /** 「번역 후」 화면 박스 = Auto Height(논리 박스) — 잴 수 없으면 논리 박스. 항목이 없으면 서버 기준 박스다 */
   const layoutBoxes = useMemo(() => {
     if (bboxDrafts.size === 0) return autoFitBoxes;
     const merged = new Map(bboxDrafts);
@@ -649,25 +633,20 @@ export function useN5EditSession({
   );
 
   const commitBoxEdit = useCallback(
-    (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox, manualHeight = false) => {
+    (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox) => {
       if (isSameBox(before, after) || finalizingRef.current || !isLayoutEditableBlock(blockId)) return;
-      // 높이 모드 — 세로를 직접 정한 조작이면 manual 로, 이미 manual 이면 이동·가로 조절에도 유지한다(이동·가로는 auto 를 유지)
       const start = dragStartRef.current;
-      const wasManual = (start?.manual ?? manualHeightRef.current).has(blockId);
-      const isManual = wasManual || manualHeight;
       // 이력의 이전 값은 화면 박스가 아니라 끌기 시작 때의 논리 박스(사용자 초안 ?? 서버 박스)다 — 실행 취소가 「조작 전」으로
       // 돌아가고(그 위에 Auto Height 가 다시 적용된다), 서버도 원본과 같으면 layoutAdjust null 로 정규화할 수 있다
       const block = latestRef.current.blocks.find((candidate) => candidate.id === blockId);
       const base = block ? getTranslatedBaseBox(block) : null;
       const logicalBefore = (start?.drafts ?? latestRef.current.bboxDrafts).get(blockId) ?? base ?? before;
       const command: N5EditCommand = { kind, target: { type: 'block', id: blockId }, before: logicalBefore, after };
-      manualHeightByCommandRef.current.set(command, { before: wasManual, after: isManual });
-      setManualHeight(blockId, isManual);
       // 서버에는 보내지 않는다 — [저장하러 가기]에서 저장한다
       setLayoutDirty(blockId, true);
       dispatch({ type: 'edit-succeeded', command });
     },
-    [dispatch, isLayoutEditableBlock, setLayoutDirty, setManualHeight],
+    [dispatch, isLayoutEditableBlock, setLayoutDirty],
   );
 
   const changeFontScale = useCallback(
@@ -691,14 +670,9 @@ export function useN5EditSession({
         ...box,
         y: Math.min(Math.max(centerY - box.height / 2, 0), Math.max(section.height - box.height, 0)),
       });
-      // 사용자가 높이를 정한 block 은 폭·기준점만 배율 규칙을 따르고 높이는 그대로 둔다(Auto Height 로 다시 정하지 않는다) — 높이가 같으니 중심도 그대로다
-      const isManual = manualHeightRef.current.has(block.id);
-      const fitted = isManual ? null : fitForText(block, text, stepped.bbox, stepped.fontScale, section);
-      const after: N5FontScaleValue = isManual
-        ? { bbox: { ...stepped.bbox, y: bbox.y, height: bbox.height }, fontScale: stepped.fontScale }
-        : fitted
-          ? { bbox: recenterY(fitted.box), fontScale: stepped.fontScale }
-          : stepped;
+      // 높이는 새 글자 크기로 다시 줄바꿈한 결과(Auto Height). 잴 수 없으면 배율 규칙의 박스를 그대로 쓴다
+      const fitted = fitForText(block, text, stepped.bbox, stepped.fontScale, section);
+      const after: N5FontScaleValue = fitted ? { bbox: recenterY(fitted.box), fontScale: stepped.fontScale } : stepped;
       applyLayoutDraft(block.id, after);
       const command: N5EditCommand = { kind: 'font-scale', target: { type: 'block', id: block.id }, before, after };
       // 서버에는 보내지 않는다 — [저장하러 가기]에서 저장한다
@@ -716,9 +690,8 @@ export function useN5EditSession({
       const { blocks: latestBlocks, sections: latestSections, bboxDrafts: boxes, fontScaleDrafts: scales } = latestRef.current;
       const block = latestBlocks.find((candidate) => candidate.id === blockId);
       const beforeBox = boxes.get(blockId) ?? null;
-      // 사용자가 높이를 정한 block 은 글이 바뀌어도 그 높이를 다시 덮지 않는다
       const fitted =
-        block && beforeBox && !manualHeightRef.current.has(blockId)
+        block && beforeBox
           ? fitForText(block, afterText, beforeBox, scales.get(blockId) ?? getBaseFontScale(block), latestSections.find((s) => s.id === block.sectionId))
           : null;
       const afterBox = fitted && beforeBox && !isSameBox(fitted.box, beforeBox) ? fitted.box : beforeBox;
@@ -923,15 +896,6 @@ export function useN5EditSession({
     [createSectionRequest, dispatch, runSectionSave, settle],
   );
 
-  /** 박스 이력의 manual height 여부를 그 방향(실행 취소 = 조작 전, 다시 실행 = 조작 후)으로 되돌린다 */
-  const applyManualHeightFor = useCallback(
-    (command: N5EditCommand, direction: HistoryDirection) => {
-      const manual = manualHeightByCommandRef.current.get(command);
-      if (manual) setManualHeight(command.target.id, direction === 'undo' ? manual.before : manual.after);
-    },
-    [setManualHeight],
-  );
-
   // 「번역 전」에는 조정 UI가 없고 원본 bbox를 보이므로 되돌려도 보이지 않는다 — 「번역 후」에서만 동작한다
   const isHistoryAvailable = viewMode === 'translated';
 
@@ -956,7 +920,6 @@ export function useN5EditSession({
         case 'box-resize':
           applyLayoutDraft(command.target.id, { bbox: value as BoundingBox });
           setLayoutDirty(command.target.id, true);
-          applyManualHeightFor(command, direction);
           revealBlock(command.target.id);
           settle(direction, command);
           return;
@@ -970,7 +933,7 @@ export function useN5EditSession({
         }
       }
     },
-    [applyLayoutDraft, applyManualHeightFor, isHistoryAvailable, revealBlock, runSectionCommand, runTranslationCommand, setLayoutDirty, settle],
+    [applyLayoutDraft, isHistoryAvailable, revealBlock, runSectionCommand, runTranslationCommand, setLayoutDirty, settle],
   );
 
   const undo = useCallback(() => runHistory('undo'), [runHistory]);
@@ -1085,7 +1048,6 @@ export function useN5EditSession({
     layoutBoxes,
     setBboxDraft: setDragBox,
     commitBoxEdit,
-    manualHeightIds,
     fitAutoHeight,
     fontScaleDrafts,
     changeFontScale,

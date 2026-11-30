@@ -447,7 +447,8 @@ const FONT_TOOLBAR_TAIL_CENTER_PX = 26;
  * 선택 block의 선택 테두리·핸들 8개·글자크기 툴바(Figma 1512:23496). section 밖 canvas overlay에 그려서
  * section 경계와 무관하고, canvas transform을 함께 받아 zoom·pan을 그대로 따라간다. 화면 크기는 zoom과 무관하다.
  *
- * 핸들 8개(F-CFM-15)는 영역 크기만 바꾸고 section 밖으로 넓히지 못한다. [+][-]는 글자 배율과 박스를 함께 바꾼다.
+ * 핸들 8개(PRD v3.6.5 F-CFM-15 · PM 11-30 N5 9차)는 박스 폭만 바꾸고 section 밖으로 넓히지 못한다. 높이는 줄바꿈·조판 결과(Auto Height)가 정한다 —
+ * 세로 손잡이(n·s)는 아무것도 바꾸지 않고, 모서리는 가로 성분만 쓴다. [+][-]는 글자 배율과 박스를 함께 바꾼다(영역 중심).
  * 둘 다 이 세션의 local 초안만 바꾼다 — 저장 계약이 없어 서버 요청을 만들지 않는다. 캔버스의 글자는 서버 렌더 이미지라
  * 재렌더 계약이 생기기 전에는 이미지 속 글자 크기가 바뀌지 않는다.
  * 테두리·손잡이는 bbox에서 화면 12px 바깥에 그린다. 손잡이를 끈 거리는 그대로 bbox 크기 변화로 옮긴다(시작 위치만 바깥이다).
@@ -466,7 +467,6 @@ function BlockSelectionChrome({
   fontScale,
   onFontScaleChange,
   fitAutoHeight,
-  isManualHeight,
   autoHeightOverflow,
   rect,
   zoom,
@@ -487,8 +487,8 @@ function BlockSelectionChrome({
   /** preview scale */
   scale: number;
   onResize: (next: BoundingBox) => void;
-  /** 손을 놓았을 때 한 번 — 실행 취소 한 단계. manualHeight = 이 조작이 세로 높이를 직접 정했다 */
-  onResizeCommit: (before: BoundingBox, after: BoundingBox, manualHeight: boolean) => void;
+  /** 손을 놓았을 때 한 번 — 실행 취소 한 단계(가로로 움직이지 않았으면 before 와 같아 이력이 생기지 않는다) */
+  onResizeCommit: (before: BoundingBox, after: BoundingBox) => void;
   /** 서버 실행 취소·다시 실행 진행 중 — 새 조작을 시작하지 않는다 */
   isEditLocked: boolean;
   /** 끄는 동안 실행 취소·다시 실행이 끼어들지 않게 알린다 */
@@ -497,13 +497,10 @@ function BlockSelectionChrome({
   fontScale: number;
   onFontScaleChange: (direction: 'increase' | 'decrease') => void;
   /**
-   * Auto Height(Figma Text) — 조판이 요구하는 높이로 맞춘 박스. 잴 수 없는 block은 null이고 8방향 자유 조절을 그대로 쓴다.
-   * 가로만 바꾸는 조작(e·w, 세로로 움직이지 않은 모서리)은 폭만 사용자가 정하고 높이는 줄바꿈 결과로 다시 맞춘다.
-   * n·s 손잡이나 세로로 끈 모서리는 사용자가 높이를 직접 정한다(manual height) — 그 뒤로는 Auto Height 가 높이를 덮지 않는다.
+   * Auto Height(Figma Text) — 조판이 요구하는 높이로 맞춘 박스. 손잡이는 폭만 사용자가 정하고 높이는 줄바꿈 결과로 다시 맞춘다.
+   * 잴 수 없는 block(빈 글·측정기 준비 전 등)은 null — 폭만 바꾸고 높이는 그대로 둔다(사용자가 높이를 정하는 경로는 없다)
    */
   fitAutoHeight: ((box: BoundingBox) => BoundingBox | null) | null;
-  /** 사용자가 이미 높이를 정한 block — 가로 조절에도 높이를 다시 맞추지 않는다 */
-  isManualHeight: boolean;
   /** 줄바꿈 결과가 section 아래를 넘어 박스에 다 들어가지 않는다(글자를 줄이거나 자르지 않는다) */
   autoHeightOverflow: boolean;
   /** canvas 기준 block 위치 */
@@ -525,8 +522,8 @@ function BlockSelectionChrome({
     logicalStartBbox: BoundingBox;
     startZoom: number;
     lastBbox: BoundingBox;
-    /** 이번 끌기에서 세로로 움직였다(n·s·모서리) — 사용자가 높이를 정한 조작이다 */
-    verticalTouched: boolean;
+    /** 이번 끌기에서 가로로 1px 이상 움직였다 — 그 전에는 박스를 바꾸지 않는다(세로로만 끈 것은 조작이 아니다) */
+    horizontalMoved: boolean;
   } | null>(null);
   // 끌기 중 선택 UI가 사라지면 pointerup을 받지 못한다 — 잠금이 남지 않게 함께 푼다
   useEffect(() => () => onDragActiveChange(false), [onDragActiveChange]);
@@ -548,7 +545,7 @@ function BlockSelectionChrome({
       logicalStartBbox: bbox,
       startZoom: zoom,
       lastBbox: bbox,
-      verticalTouched: false,
+      horizontalMoved: false,
     };
   }
 
@@ -561,13 +558,16 @@ function BlockSelectionChrome({
       scale,
       drag.startZoom,
     );
-    // 세로 성분이 있는 손잡이를 세로로 1px 이상 움직이면 그 순간부터 사용자가 높이를 정한다(손을 놓을 때까지 유지)
-    if (drag.handle !== 'e' && drag.handle !== 'w' && Math.abs(e.clientY - drag.startClient.y) >= 1) drag.verticalTouched = true;
-    const autoHeight = fitAutoHeight && !isManualHeight && !drag.verticalTouched ? fitAutoHeight : null;
-    // null이면 폭·높이가 0 이하가 되는 위치다 — 직전 유효한 박스를 그대로 둔다
-    const next = resizeBoxWithinSection(drag.startBbox, drag.handle, autoHeight ? { x: delta.x, y: 0 } : delta, section);
+    // 손잡이는 폭만 바꾼다(PRD v3.6.5 F-CFM-15) — 세로 손잡이(n·s)는 가로 성분이 없어 아무것도 바꾸지 않고, 모서리는 가로 성분만 쓴다.
+    // 가로로 1px 이상 움직이기 전에는 박스를 건드리지 않는다 — 세로로만 끈 것은 초안·이력·저장 대상이 아니다
+    if (drag.handle === 'n' || drag.handle === 's') return;
+    if (!drag.horizontalMoved && Math.abs(e.clientX - drag.startClient.x) < 1) return;
+    drag.horizontalMoved = true;
+    // null이면 폭이 0 이하가 되는 위치다 — 직전 유효한 박스를 그대로 둔다
+    const next = resizeBoxWithinSection(drag.startBbox, drag.handle, { x: delta.x, y: 0 }, section);
     if (next) {
-      const fitted = autoHeight?.(next) ?? next;
+      // 높이는 새 폭으로 다시 줄바꿈한 결과(Auto Height). 잴 수 없으면 높이를 그대로 둔다
+      const fitted = fitAutoHeight?.(next) ?? next;
       drag.lastBbox = fitted;
       onResize(fitted);
     }
@@ -583,7 +583,7 @@ function BlockSelectionChrome({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     // 시스템이 끌기를 취소하면 시작 전 상태로 돌리고 이력에 남기지 않는다
     if (e.type === 'pointercancel') onResize(drag.logicalStartBbox);
-    else onResizeCommit(drag.logicalStartBbox, drag.lastBbox, drag.verticalTouched);
+    else onResizeCommit(drag.logicalStartBbox, drag.lastBbox);
   }
 
   const inverseScale = `scale(${1 / zoom})`;
@@ -607,15 +607,14 @@ function BlockSelectionChrome({
   // 위치는 block 높이와 무관하다
   const blockScreenHeight = rect.height * zoom;
   // compact — 낮게 보이는 Auto Height block은 오른쪽 손잡이(ne·e·se)를 따로 잡지 않고 오른쪽 변 전체가 가로 resize(e)를 받는다.
-  // 높이는 줄바꿈이 정하므로 세 손잡이의 차이는 폭뿐이다. 잴 수 없는 block은 모서리가 높이를 바꾸므로 기존 방식을 쓴다
+  // 높이는 줄바꿈이 정하므로 세 손잡이의 차이는 폭뿐이다. 잴 수 없는 block 은 높이를 재지 못해 compact 판단을 하지 않는다(기존 방식)
   const isCompact = activeDragMode ? activeDragMode === 'compact' : fitAutoHeight != null && isCompactResizeHeight(blockScreenHeight);
   const compactZone = adjustable && isCompact ? getCompactRightResizeZone(chrome, zoom) : null;
   const stopPropagation = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
     <div
       data-testid="n5-block-selection"
-      data-auto-height={fitAutoHeight && !isManualHeight ? 'true' : 'false'}
-      data-manual-height={isManualHeight ? 'true' : 'false'}
+      data-auto-height={fitAutoHeight ? 'true' : 'false'}
       data-auto-height-overflow={autoHeightOverflow}
       data-resize-mode={isCompact ? 'compact' : 'normal'}
       data-adjustable={adjustable ? 'true' : 'false'}
@@ -1413,7 +1412,7 @@ export function N5Viewport({
   // 선택 UI는 section 밖 canvas overlay에 그린다.
   const selectedBlockBbox = blocks.find((b) => b.id === selectedBlockId)?.bbox ?? null;
   // 선택 테두리 = 화면에 실제로 그려진 글 박스. 「번역 후」에서 Auto Height 표시 박스(layoutBoxes — 글 높이로 잰 파생값)가 있으면 그것을,
-  // 없으면(잴 수 없음·글꼴/측정기 준비 전·manual 높이) 논리 박스를 쓴다. 글꼴이 준비되면 측정기가 열리며 다시 계산된다.
+  // 없으면(잴 수 없음·글꼴/측정기 준비 전) 논리 박스를 쓴다. 글꼴이 준비되면 측정기가 열리며 다시 계산된다.
   // 표시 보정일 뿐 저장 배치값(bboxDrafts·layoutAdjust)을 바꾸지 않고 PATCH 도 보내지 않는다 — 넘침·경계 진단도 그대로다(2026-11-30 로컬 검수:
   // 처음 선택한 테두리가 글을 다 감싸지 못하고 한 번 조작해야 맞던 문제. ac8188d 의 「서버 박스만」 기준을 표시 박스로 바꾼다)
   const selectedBlockDisplayBbox =
@@ -2137,7 +2136,7 @@ export function N5Viewport({
                 section={selectedSection}
                 scale={preview.scale}
                 onResize={(next) => setBboxDraft(selectedBlockId, next)}
-                onResizeCommit={(before, after, manualHeight) => commitBoxEdit('box-resize', selectedBlockId, before, after, manualHeight)}
+                onResizeCommit={(before, after) => commitBoxEdit('box-resize', selectedBlockId, before, after)}
                 isEditLocked={isEditLocked}
                 onDragActiveChange={setLayoutDragging}
                 fontScale={baseFontScaleById(selectedBlockId)}
@@ -2146,7 +2145,6 @@ export function N5Viewport({
                     ? (box) => fitAutoHeight(selectedBlockForOverlap, box)?.box ?? null
                     : null
                 }
-                isManualHeight={editSession.manualHeightIds.has(selectedBlockId)}
                 autoHeightOverflow={selectedAutoFit?.overflow ?? false}
                 onFontScaleChange={(direction) => {
                   const block = serverBlocks.find((candidate) => candidate.id === selectedBlockId);
