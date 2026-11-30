@@ -1,0 +1,473 @@
+{
+  "_dev_fixture": "FE 개발용 fixture — AI 모델 출력이 아님. 규격(spec.json) 조건에 맞춰 손으로 만든 렌더 검증용 데이터이며 문구·색은 의미 없는 예시다.",
+  "schema_version": "1",
+  "status": "ok",
+  "slots": [
+    {
+      "slot": 1,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 2,
+      "template": "2B",
+      "why": "2B zigzag · 항목 4 · mirror · 항목 이미지 없음",
+      "module": {
+        "schema_version": "1",
+        "template": "2B",
+        "layout": "zigzag",
+        "mode": null,
+        "mirror": true,
+        "label": null,
+        "headline": null,
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "dev-section-2b-main-2",
+          "bbox": {
+            "x": 0,
+            "y": 0,
+            "w": 800,
+            "h": 800
+          },
+          "fit": "contain",
+          "cutout": true
+        },
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Step one",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Short supporting line",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Step two",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Short supporting line",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Step three",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Short supporting line",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Step four",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Short supporting line",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 3,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 4,
+      "template": "4B",
+      "why": "4B cards · 항목 3",
+      "module": {
+        "schema_version": "1",
+        "template": "4B",
+        "layout": "cards",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Proven in daily use",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Week 1",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": {
+              "section_key": "dev-section-4b-c1",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 600,
+                "h": 600
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Week 2",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": {
+              "section_key": "dev-section-4b-c2",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 600,
+                "h": 600
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Week 4",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": {
+              "section_key": "dev-section-4b-c3",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 600,
+                "h": 600
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 5,
+      "template": "5A",
+      "why": "5A chips · 스와치 9개(7~12 두 줄) · 하나는 image",
+      "module": {
+        "schema_version": "1",
+        "template": "5A",
+        "layout": "chips",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Pick your color",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "01",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#F7D9D9"
+          },
+          {
+            "title": {
+              "text": "02",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#F2B5B5"
+          },
+          {
+            "title": {
+              "text": "03",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#E88C8C"
+          },
+          {
+            "title": {
+              "text": "04",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#D96464"
+          },
+          {
+            "title": {
+              "text": "05",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#B94646"
+          },
+          {
+            "title": {
+              "text": "06",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#943131"
+          },
+          {
+            "title": {
+              "text": "07",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#6E2323"
+          },
+          {
+            "title": {
+              "text": "08",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#4A1717"
+          },
+          {
+            "title": {
+              "text": "09",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": {
+              "section_key": "dev-section-5a-texture",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 200,
+                "h": 200
+              },
+              "fit": "cover",
+              "cutout": false
+            },
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 6,
+      "template": "6A",
+      "why": "6A zigzag · 단계 4 · 마지막 단계 이미지 없음",
+      "module": {
+        "schema_version": "1",
+        "template": "6A",
+        "layout": "zigzag",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Four-step routine",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Prep",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Start with clean skin",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-6a-z1",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 300,
+                "h": 300
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Apply",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Use a small amount",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-6a-z2",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 300,
+                "h": 300
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Spread",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Blend outward evenly",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-6a-z3",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 300,
+                "h": 300
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Seal",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Finish with sunscreen in the morning",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 7,
+      "template": "7B",
+      "why": "7B cards · 항목 2 · 항목 이미지 없음",
+      "module": {
+        "schema_version": "1",
+        "template": "7B",
+        "layout": "cards",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Our promise",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Made with care",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Small batches, checked by hand",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Built to last",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Formulas tested for stability",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    }
+  ],
+  "checked": {
+    "input_fingerprint": "dev-fixture",
+    "spec_version": "aplus-spec@2026-11-24.3",
+    "llm_called": false
+  },
+  "error": null
+}

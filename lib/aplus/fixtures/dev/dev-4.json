@@ -1,0 +1,158 @@
+{
+  "_dev_fixture": "FE 개발용 fixture — AI 모델 출력이 아님. 규격(spec.json) 조건에 맞춰 손으로 만든 렌더 검증용 데이터이며 문구·색은 의미 없는 예시다.",
+  "schema_version": "1",
+  "status": "ok",
+  "slots": [
+    {
+      "slot": 1,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 2,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 3,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 4,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 5,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 6,
+      "template": "6B",
+      "why": "6B timeline · 단계 4 · mirror",
+      "module": {
+        "schema_version": "1",
+        "template": "6B",
+        "layout": "timeline",
+        "mode": null,
+        "mirror": true,
+        "label": null,
+        "headline": {
+          "text": "Morning routine",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "dev-section-6b-main-2",
+          "bbox": {
+            "x": 0,
+            "y": 0,
+            "w": 800,
+            "h": 1000
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Cleanse",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Rinse with water.",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Tone",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Pat on toner.",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Treat",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Apply serum.",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Protect",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Finish with SPF.",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 7,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    }
+  ],
+  "checked": {
+    "input_fingerprint": "dev-fixture",
+    "spec_version": "aplus-spec@2026-11-24.3",
+    "llm_called": false
+  },
+  "error": null
+}
