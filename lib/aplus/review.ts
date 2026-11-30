@@ -103,7 +103,11 @@ export interface AplusReviewModule {
   /** 검수 화면의 모듈 번호(빈 자리를 건너뛴 순서 · Figma 「Module1」) */
   moduleNumber: number;
   /** 표시명 — 규격 slots[n].name_ko */
-  displayName: string;
+  /**
+   * 모듈 유형명 — 우측 검수 UI 전용(결과물·렌더 이미지·산출물에 넣지 않는다). 고정 규격 slots[position].name_ko 그대로.
+   * 공개 응답에서는 작업의 규격 판이 FE 고정 사본과 다르거나 규격에 없는 구성 자리면 null(추정하지 않는다)
+   */
+  displayName: string | null;
   template: string;
   module: AplusModuleValue;
   fields: AplusReviewField[];

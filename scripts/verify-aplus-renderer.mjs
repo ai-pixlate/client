@@ -603,6 +603,36 @@ console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) �
   check('5A 는 그리지 않음(color 운영 계약 미확정)', !aplusPublicRenderInput({ ...r1.modules[0], template: '5A' }).ok);
   const dup = parseAplusPublicResult({ ...m1.aplus, modules: [m1.aplus.modules[0], { ...m1.aplus.modules[0], displayOrder: 9 }] });
   check('moduleId·position 중복은 문제로 알림', dup.issues.some((x) => x.includes('moduleId')) && dup.issues.some((x) => x.includes('position')));
+  // 모듈 유형명(N5 우측 검수 UI) — slots[position].name_ko 그대로 · position 은 구성 자리 · Module 번호와 별개 · 규격 판이 다르면 이름 없음
+  {
+    // 6B prose(GS-02 6번 자리 문구 · 이미지는 Mock) — 표시 순서 2 · 2A(position 2) 가 표시 순서 1
+    const gs6 = mod('GS-02', 6);
+    const img = m1.aplus.modules[0].images[0];
+    const m6 = {
+      moduleId: 'mod-pos6', position: 6, displayOrder: 2, state: 'ready', template: '6B', layout: gs6.layout, mode: gs6.mode, mirror: false, render: null,
+      texts: [
+        { textSlotId: 't6h', field: 'headline', itemIndex: null, order: 1, text: gs6.headline.text, sourceBlockIds: [], layoutAdjust: null, check: null, signals: [] },
+        { textSlotId: 't6b', field: 'body', itemIndex: null, order: 2, text: gs6.body.text, sourceBlockIds: [], layoutAdjust: null, check: null, signals: [] },
+      ],
+      images: [{ ...img, imageSlotId: 'i6' }],
+    };
+    const m7 = { ...m1.aplus.modules[0], moduleId: 'mod-pos2', displayOrder: 1 };
+    const r = parseAplusPublicResult({ resultId: 'r', omittedPositions: [{ position: 5, reason: 'x' }], modules: [m6, m7] });
+    const v = buildAplusPublicReviewModel(r, spec, c1, []);
+    const six = v.modules.find((m) => m.server.position === 6);
+    check('표시 순서 2 · position 6 → Module 2 · 유형명은 slots[6].name_ko(「사용법·루틴」)', six && six.moduleNumber === 2 && six.displayName === spec.slots['6'].name_ko && spec.slots['6'].name_ko === '사용법·루틴');
+    check('생략된 자리(5)가 있어도 position 은 그대로 · 이름은 position 기준', v.modules.map((m) => `${m.moduleNumber}:${m.server.position}:${m.displayName}`).join('|') === `1:2:${spec.slots['2'].name_ko}|2:6:${spec.slots['6'].name_ko}`, JSON.stringify([v.modules.map((m) => [m.moduleNumber, m.server.position, m.displayName]), v.invalidSlots]));
+    const vMismatch = buildAplusPublicReviewModel(r, spec, c2, []);
+    check('규격 판이 같고 디자인만 다르면 유형명은 그대로(이름은 규격에서만 온다)', c2.specMatches === true && vMismatch.modules.every((m) => m.displayName === spec.slots[String(m.server.position)].name_ko));
+    const otherSpec = checkAplusRenderCompatibility({ ...readAplusJobVersions(m1.jobAplus), specVersion: 'aplus-spec@2099-01-01.1' }, BUNDLE_V);
+    const vOther = buildAplusPublicReviewModel(r, spec, otherSpec, []);
+    check('작업 규격 판이 FE 사본과 다르면 유형명 null(FE 사본 이름을 쓰지 않음)', otherSpec.specMatches === false && vOther.modules.every((m) => m.displayName === null));
+    const rUnknown = parseAplusPublicResult({ resultId: 'r', omittedPositions: [], modules: [{ ...m7, moduleId: 'mod-pos9', position: 9 }] });
+
+    const vUnknown = buildAplusPublicReviewModel(rUnknown, spec, c1, []);
+    check('규격에 없는 position(9) → 모듈로 그리지 않고 규격 오류 · 이름을 만들지 않음', vUnknown.modules.length === 0 && vUnknown.invalidSlots[0]?.slot === 9);
+    check('유형명은 렌더 모듈 값에 들어가지 않는다(결과물·내부 렌더 이미지와 분리)', !JSON.stringify(g2.module).includes(spec.slots['2'].name_ko));
+  }
   check('AI fixture adapter 는 그대로(origin_block_keys 를 서버 ID 로 쓰지 않음)', plans['GS-02'].slots[0].module.headline.originBlockKeys[0].startsWith('GS-02_') && !v1.modules.some((m) => m.fields.some((f) => f.sources.some((x) => String(x.blockKey).startsWith('GS-')))));
 }
 

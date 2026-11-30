@@ -90,7 +90,9 @@ export function buildAplusPublicReviewModel(
     modules.push({
       slot: m.position,
       moduleNumber: modules.length + 1,
-      displayName: spec.slots[String(m.position)]?.name_ko ?? `구성 자리 ${m.position}`,
+      // 유형명 = 작업에 고정된 규격의 slots[position].name_ko(BE 11-30 답변 — 별도 moduleLabel 없음). 규격 판이 다르면 FE 사본 이름을 쓰지 않는다.
+      // position 은 구성 자리(1~7)라 생략된 모듈이 있어도 바뀌지 않고, Module 번호(moduleNumber · 표시 순서)와 별개다
+      displayName: compatibility.specMatches ? (spec.slots[String(m.position)]?.name_ko ?? null) : null,
       template: m.template,
       module: input.ok ? input.value.module : { template: m.template, layout: m.layout, mode: m.mode, mirror: m.mirror, label: null, headline: null, subheadline: null, body: null, image: null, mark: null, items: [] },
       fields,

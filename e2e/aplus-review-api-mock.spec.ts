@@ -33,6 +33,12 @@ test('API-MOCK-1 — 서버 ID 모듈·칸 렌더 · 다중 출처 /blocks 연�
   await expect(page.getByTestId(`aplus-review-field-${head}`)).toBeVisible();
   await expect(page.getByTestId(`aplus-review-server-${head}`)).toContainText('서버 칸 ts-mock-2001 · revision 2');
   await expect(page.getByTestId('aplus-review-group-2')).toContainText('효능');
+  // 모듈 유형명 — Module 태그 옆에 규격 slots[position].name_ko(position 2 「효능」 · 3 「성분」). Module 번호(표시 순서)와 별개다
+  await expect(page.getByTestId('aplus-review-group-name-2')).toHaveText('효능');
+  await expect(page.getByTestId('aplus-review-group-name-3')).toHaveText('성분');
+  await expect(page.getByTestId('aplus-review-group-tag-3')).toHaveText('Module2');
+  // 유형명은 검수 UI 전용 — 렌더 결과물(970×300)에 들어가지 않는다
+  await expect(page.getByTestId('aplus-review-canvas-2').locator('[data-aplus-render-root]')).not.toContainText('효능');
 
   // 기존 렌더러 — 반복 항목 순서 유지 · 이미지는 서버 url + appliedFit(cover · aiFit contain 무시)
   const canvas2 = page.getByTestId('aplus-review-canvas-2');
@@ -103,6 +109,8 @@ test('API-MOCK-2 — 판 불일치는 그리지 않고(대체 없음) 서버 isC
   await expect(page.locator('[data-aplus-render-root]')).toHaveCount(0);
   await expect(page.getByTestId('aplus-review-render-current-2')).toHaveAttribute('data-current', 'true');
   await expect(page.getByTestId('aplus-review-render-current-3')).toHaveAttribute('data-current', 'false');
+  // 디자인 판만 다르고 규격 판은 같다 — 유형명은 그대로(이름은 규격에서만 온다)
+  await expect(page.getByTestId('aplus-review-group-name-2')).toHaveText('효능');
   // 칸 목록(번역문·원문)은 그대로 볼 수 있다
   await expect(page.getByTestId(`aplus-review-source-${KEY('mod-mock-201', 'ts-mock-2001')}-0`)).toContainText('깊고 촘촘하게 흡수되어');
 });

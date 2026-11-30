@@ -576,7 +576,7 @@ const EMPTY_REVIEW: AplusReviewModel = { modules: [], emptySlots: [], invalidSlo
 function readReviewSource(fixture: (typeof FIXTURES)[number]): ReviewSource {
   if (fixture.kind === 'api-mock') {
     const mock = parseAplusApiMock(fixture.raw);
-    if (!mock) return { kind: 'api-mock', review: EMPTY_REVIEW, referencedSections: [], notice: '', resultId: null, compatibility: { status: 'unknown', problems: [] }, issues: ['Mock 표시(_mock)가 없는 문서 — 읽지 않음'] };
+    if (!mock) return { kind: 'api-mock', review: EMPTY_REVIEW, referencedSections: [], notice: '', resultId: null, compatibility: { status: 'unknown', problems: [], specMatches: false }, issues: ['Mock 표시(_mock)가 없는 문서 — 읽지 않음'] };
     const result = parseAplusPublicResult(mock.aplus);
     const compatibility = checkAplusRenderCompatibility(readAplusJobVersions(mock.jobAplus), RENDER_BUNDLE);
     return {
@@ -787,7 +787,16 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                       <section key={r.review.slot} data-testid={`aplus-review-group-${r.review.slot}`} className="flex flex-col">
                         <div className="sticky top-0 z-10 flex items-center gap-3 bg-white pb-4">
                           <ModuleTag n={r.review.moduleNumber} selected={selectedSlot === r.review.slot} onSelect={() => setSelectedSlot(r.review.slot)} testId={`aplus-review-group-tag-${r.review.slot}`} />
-                          <p className="text-[16px] leading-[normal] tracking-[-0.03em] text-[#171717]">{r.review.displayName}</p>
+                          {/* 모듈 유형명(우측 검수 UI 전용) — 고정 규격 slots[position].name_ko. 규격 판이 달라 이름을 정할 수 없으면 이름 대신 개발 안내 */}
+                          {r.review.displayName ? (
+                            <p data-testid={`aplus-review-group-name-${r.review.slot}`} className="text-[16px] leading-[normal] tracking-[-0.03em] text-[#171717]">
+                              {r.review.displayName}
+                            </p>
+                          ) : (
+                            <p data-testid={`aplus-review-group-name-missing-${r.review.slot}`} className="text-[11px] leading-[normal] text-[#999]">
+                              유형명 확인 불가 — 작업 규격 판이 FE 규격과 다르거나 규격에 없는 구성 자리
+                            </p>
+                          )}
                         </div>
                         <ul className="flex flex-col gap-6">
                           {r.review.fields.map((f) => (
