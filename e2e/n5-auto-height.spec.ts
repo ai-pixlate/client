@@ -252,8 +252,9 @@ test.describe('Auto Height', () => {
     await page.getByTestId('n5-font-scale-increase').click();
     const after = await boxOf(page);
     near(after.width, before.width * 1.05, 'width');
-    near(after.left, before.left);
-    near(after.top, before.top);
+    // [+][−] 는 영역 중심 기준(PRD v3.6.4 F-CFM-15 · f078916 2026-11-26) — 이 단언의 이전 판(11-05)은 왼쪽 위 고정 규칙이었다
+    near(after.left + after.width / 2, before.left + before.width / 2, 'center x', 1);
+    near(after.top + after.height / 2, before.top + before.height / 2, 'center y', 1);
     near(after.height, await textHeight(page), 'height', 1);
     await page.screenshot({ path: test.info().outputPath('auto-height-font.png') });
     await page.getByTestId('n5-undo').click();
@@ -609,7 +610,8 @@ test.describe('일반 N5(renderInput 조판 화면)', () => {
     await page.getByTestId('n5-font-scale-increase').click();
     const scaled = await boxOf(page);
     expect(scaled.height).toBeGreaterThan(fromLeft.height);
-    near(scaled.top, fromLeft.top);
+    // 영역 중심 기준(PRD v3.6.4 F-CFM-15 · f078916) — 이전 판(11-05)은 위 끝 고정이었다
+    near(scaled.top + scaled.height / 2, fromLeft.top + fromLeft.height / 2, 'center y', 1);
     expect(writes).toEqual([]);
 
     // 번역 저장 — 다시 재서 높이가 바뀌고 서버에는 글만 간다

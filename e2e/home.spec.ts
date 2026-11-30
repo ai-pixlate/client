@@ -53,6 +53,18 @@ test('로그인 후 · 브랜드 있음(Home / scroll 1776:4171) — 1920 기준
 
   const brands = await box(page, 'home-brands');
   expect([brands.y, brands.height]).toEqual([679, 313]);
+  // 제목 ↔ 카드(Figma 1776:4171 · 2026-11-30 로컬 검수 실측): 섹션 x60 y679 · 제목 영역 높이 55(하단 734) · 목록 자리 y750 h242 ·
+  // 카드 264 는 자리보다 위아래 11 씩 나와 외곽 y739 — 제목 ↔ 카드 외곽 5 · 제목 ↔ 목록 자리 16. 카드 보더가 잘리지 않는다
+  const titleArea = (await page.locator('#home-brands-title').locator('xpath=..').boundingBox())!;
+  expect([titleArea.y, titleArea.height]).toEqual([679, 55]);
+  const scroller = await box(page, 'home-brand-scroller');
+  const firstCard = (await page.getByTestId(/^brand-card-\d+$/).first().boundingBox())!;
+  expect([firstCard.y, firstCard.height]).toEqual([739, 264]);
+  expect(firstCard.y - (titleArea.y + titleArea.height)).toBe(5);
+  expect([scroller.y, scroller.height]).toEqual([739, 264]);
+  expect(await page.getByTestId('home-brand-scroller').evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+  const newCard = await box(page, 'home-new-brand');
+  expect(Math.round(newCard.y + newCard.height / 2)).toBe(Math.round(firstCard.y + firstCard.height / 2));
   const recent = await box(page, 'home-recent');
   expect([recent.y, recent.height]).toEqual([1052, 403]);
   const footer = await box(page, 'home-footer');

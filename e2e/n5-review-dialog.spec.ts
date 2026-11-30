@@ -43,9 +43,9 @@ test('확인창 — Figma 구조·실제 데이터 집계, 돌아가기는 요�
   await expect(page.getByTestId('n5-review-continue')).toHaveText('저장하러 가기');
   await expect(page.getByTestId('n5-review-group-verification-failed').locator('h3')).toHaveText('검사 실패');
 
-  // geometry — 이 fixture 는 10건(6건 이상)이다. 정책(a56dcca): 6건 이상이면 목록을 5번째 항목까지 보이는 높이로 제한하고
-  // 목록만 스크롤한다. 모달 높이는 710 고정이 아니라 그 내용에 맞추고(최대 710), 화면 가운데에 둔다.
-  await expect(dialog.locator('[data-review-issue]')).toHaveCount(10);
+  // geometry — 이 fixture 는 9건(6건 이상)이다(위 총건수 「9건」과 같다 — 769c332 · 2026-11-29 규제 경고를 블록 단위로 세면서 10 → 9).
+  // 정책(a56dcca): 6건 이상이면 목록을 5번째 항목까지 보이는 높이로 제한하고 목록만 스크롤한다. 모달 높이는 내용에 맞추고(최대 710), 화면 가운데에 둔다.
+  await expect(dialog.locator('[data-review-issue]')).toHaveCount(9);
   const d = await box(page, 'n5-review-dialog');
   const viewport = page.viewportSize()!;
   expect(Math.round(d.width)).toBe(518);
