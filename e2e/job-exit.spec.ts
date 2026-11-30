@@ -18,7 +18,7 @@ import { reachN6 } from './helpers/reach-n6';
 // - 완료된 작업(N6 서버 job.isSaved=true — [저장] 또는 첫 다운로드)은 묻지 않는다
 // - 새로고침은 취소하지 않는다
 // - 상태 조회 중 나가기는 잡아 두었다가 조회 뒤 처리한다(진행 중 = 작업 취소 확인 · 완료·404 = 취소 없이 이동 ·
-//   조회 실패 = 「상태를 확인하지 못함」 창 — DELETE 없음, [계속하기]·[다시 확인]·[작업 남기고 나가기])
+//   조회 실패 = 「작업 상태 확인 불가」 창(PM 확정 11-30) — DELETE 없음, [계속하기]·[작업 상태 재확인]·[페이지에서 나가기])
 // - 취소한 작업 주소로 돌아오면 cache 없이 다시 묻고, archived 200(구 서버)·cancelled 200(새 서버 PR #157)·404 어느 쪽이든 편집 화면을 다시 그리지 않는다
 // N2~N6 은 폴링 응답의 currentStep 만 고정해 바로 연다. 작업 있는 N1 은 n1-source-upload.spec.ts 가 맡는다.
 // ─────────────────────────────────────────────────────────────────
@@ -155,7 +155,7 @@ test.describe('작업 없는 N1 — 미저장 확인 · 요청 없음', () => {
 
   for (const [name, trigger, expected] of [
     ['로고', logo, /\/home$/],
-    ['브랜드관리', brand, /\/brand$/],
+    ['브랜드관리', brand, /\/brand\/select$/],
   ] as const) {
     test(`${name} — 미저장 확인 뒤 누른 곳으로`, async ({ page }) => {
       const writes = recordWrites(page);
@@ -240,7 +240,7 @@ test('뒤로 가기 취소 실패 — 작업·화면·확인창을 유지하고 
 
 const MENU = [
   { name: '로고', trigger: logo, after: '취소 후 홈으로 이동합니다.', arrive: (url: URL) => url.pathname === '/home' },
-  { name: '브랜드관리', trigger: brand, after: '취소 후 브랜드 관리로 이동합니다.', arrive: (url: URL) => url.pathname === '/brand' },
+  { name: '브랜드관리', trigger: brand, after: '취소 후 브랜드 관리로 이동합니다.', arrive: (url: URL) => url.pathname === '/brand/select' },
   { name: '로그아웃', trigger: logout, after: '취소 후 로그아웃합니다.', arrive: (url: URL) => url.pathname === '/login' },
 ] as const;
 
@@ -340,7 +340,7 @@ test('확인창 없이 자동 전환만 일어나면 확인창이 뜨지 않는�
 test.describe('완료된 N6(서버 job.isSaved=true) — 묻지 않는다', () => {
   for (const [name, trigger, arrive] of [
     ['로고', logo, (url: URL) => url.pathname === '/home'],
-    ['브랜드관리', brand, (url: URL) => url.pathname === '/brand'],
+    ['브랜드관리', brand, (url: URL) => url.pathname === '/brand/select'],
   ] as const) {
     test(`${name} — 확인창·DELETE 없이 이동`, async ({ page }) => {
       const writes = recordWrites(page);
@@ -552,7 +552,7 @@ test.describe('상태 조회 중 나가기 — 통과시키지도 취소하지�
     expect(cancels(writes)).toEqual([]);
   });
 
-  test('조회 중 뒤로 가기 뒤 조회 실패(500)로 끝나면 이동하지 않고 「상태를 확인하지 못함」 창을 연다', async ({ page }) => {
+  test('조회 중 뒤로 가기 뒤 조회 실패(500)로 끝나면 이동하지 않고 「작업 상태 확인 불가」 창을 연다', async ({ page }) => {
     await failGet(page, `/jobs/${MOCK_JOB_ID}/tasks`, 500, 'INTERNAL_ERROR');
     const writes = recordWrites(page);
     await page.goto(JOB_ARCHIVE_PATH);
@@ -561,7 +561,7 @@ test.describe('상태 조회 중 나가기 — 통과시키지도 취소하지�
     await expect(page.getByText('작업 상태를 확인하고 있습니다.')).toBeVisible();
     await pressBack(page);
     // 재시도 1회 뒤 실패로 정해지면 잡아 둔 뒤로 가기를 처리한다 — 무한 대기 없이 창이 열린다
-    await expectUnknownDialog(page, '나가면 작업은 취소되지 않고 남으며, 보관함으로 이동합니다.');
+    await expectUnknownDialog(page, '보관함으로 이동합니다.');
     await expect(exitState(page)).toHaveAttribute('data-exit-state', 'error');
     await expect(page).toHaveURL(JOB_URL);
     expect(cancels(writes)).toEqual([]);
@@ -589,10 +589,13 @@ test.describe('상태 조회 중 나가기 — 통과시키지도 취소하지�
 // ── 조회 실패 — 취소하지 않고, 조용히 보내 주지도 않는다 ──────────────
 
 async function expectUnknownDialog(page: Page, after: string) {
-  await expect(dialog(page)).toHaveAccessibleName('작업 상태를 확인하지 못했습니다', { timeout: 15_000 });
-  await expect(dialog(page)).toContainText('작업이 완료됐는지 확인할 수 없어 작업을 취소하지 않습니다.');
+  await expect(dialog(page)).toHaveAccessibleName('작업 상태 확인 불가', { timeout: 15_000 });
+  await expect(dialog(page)).toContainText('작업이 완료됐는지 확인하지 못했습니다. 이 페이지를 떠날까요?');
   await expect(dialog(page)).toContainText(after);
-  await expect(dialog(page).getByRole('button')).toHaveText(['계속하기', '다시 확인', '작업 남기고 나가기']);
+  await expect(dialog(page).getByRole('button')).toHaveText(['계속하기', '작업 상태 재확인', '페이지에서 나가기']);
+  // 정상 작업 취소 창·이전 초안 문구와 섞이지 않는다
+  await expect(dialog(page)).not.toContainText('취소 후');
+  await expect(dialog(page)).not.toContainText('취소되지 않고 남으며');
 }
 
 /** tasks 첫 조회부터 실패한 작업 화면(헤더 없음 — 뒤로 가기만 있다) */
@@ -615,12 +618,12 @@ async function openN6JobFailed(page: Page, isSaved = false) {
   await expect(exitState(page)).toHaveAttribute('data-exit-state', 'error', { timeout: 15_000 });
 }
 
-test.describe('작업 상태 조회 실패 — 실패를 알리고, 계속·다시 확인·작업 남기고 나가기 중에서 고른다', () => {
-  test('뒤로 가기 — [계속하기]는 머물고, [작업 남기고 나가기]는 DELETE 없이 보관함으로', async ({ page }) => {
+test.describe('작업 상태 조회 실패 — 실패를 알리고, 계속·작업 상태 재확인·페이지에서 나가기 중에서 고른다', () => {
+  test('뒤로 가기 — [계속하기]는 머물고, [페이지에서 나가기]는 DELETE 없이 보관함으로', async ({ page }) => {
     const writes = recordWrites(page);
     await openTasksFailed(page);
     await pressBack(page);
-    await expectUnknownDialog(page, '나가면 작업은 취소되지 않고 남으며, 보관함으로 이동합니다.');
+    await expectUnknownDialog(page, '보관함으로 이동합니다.');
     await dialog(page).getByRole('button', { name: '계속하기' }).click();
     await expect(dialog(page)).toHaveCount(0);
     await page.waitForTimeout(300);
@@ -628,24 +631,24 @@ test.describe('작업 상태 조회 실패 — 실패를 알리고, 계속·다�
 
     // 계속한 뒤에도 뒤로 가기는 같은 창을 연다(history 항목이 다시 쌓여 있다)
     await pressBack(page);
-    await expectUnknownDialog(page, '나가면 작업은 취소되지 않고 남으며, 보관함으로 이동합니다.');
-    await dialog(page).getByRole('button', { name: '작업 남기고 나가기' }).click();
+    await expectUnknownDialog(page, '보관함으로 이동합니다.');
+    await dialog(page).getByRole('button', { name: '페이지에서 나가기' }).click();
     await expect(page).toHaveURL(JOB_ARCHIVE_URL);
     await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
     expect(cancels(writes)).toEqual([]);
   });
 
-  test('[다시 확인]이 또 실패하면 창에 알리고 머문다 · 성공해 진행 중이면 그때 작업 취소 확인으로 바뀐다', async ({ page }) => {
+  test('[작업 상태 재확인]이 또 실패하면 창에 알리고 머문다 · 성공해 진행 중이면 그때 작업 취소 확인으로 바뀐다', async ({ page }) => {
     const writes = recordWrites(page);
     await openTasksFailed(page);
     await pressBack(page);
-    await dialog(page).getByRole('button', { name: '다시 확인' }).click();
+    await dialog(page).getByRole('button', { name: '작업 상태 재확인' }).click();
     await expect(dialog(page).getByRole('alert')).toHaveText('작업 상태를 다시 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.', { timeout: 15_000 });
-    await expect(dialog(page)).toHaveAccessibleName('작업 상태를 확인하지 못했습니다');
+    await expect(dialog(page)).toHaveAccessibleName('작업 상태 확인 불가');
     await expect(page).toHaveURL(JOB_URL);
 
     await page.evaluate(() => ((window as unknown as { __failGetOff: boolean }).__failGetOff = true));
-    await dialog(page).getByRole('button', { name: '다시 확인' }).click();
+    await dialog(page).getByRole('button', { name: '작업 상태 재확인' }).click();
     await expectCancelDialog(page, '취소 후 보관함으로 이동합니다.');
     expect(cancels(writes)).toEqual([]);
     await dialog(page).getByRole('button', { name: '작업 취소' }).click();
@@ -654,11 +657,11 @@ test.describe('작업 상태 조회 실패 — 실패를 알리고, 계속·다�
   });
 
   for (const item of [
-    { name: '로고', trigger: logo, after: '나가면 작업은 취소되지 않고 남으며, 홈으로 이동합니다.', arrive: (url: URL) => url.pathname === '/home' },
-    { name: '브랜드관리', trigger: brand, after: '나가면 작업은 취소되지 않고 남으며, 브랜드 관리로 이동합니다.', arrive: (url: URL) => url.pathname === '/brand' },
-    { name: '로그아웃', trigger: logout, after: '나가면 작업은 취소되지 않고 남으며, 로그아웃합니다.', arrive: (url: URL) => url.pathname === '/login' },
+    { name: '로고', trigger: logo, after: '홈으로 이동합니다.', arrive: (url: URL) => url.pathname === '/home' },
+    { name: '브랜드관리', trigger: brand, after: '브랜드 관리로 이동합니다.', arrive: (url: URL) => url.pathname === '/brand/select' },
+    { name: '로그아웃', trigger: logout, after: '로그아웃합니다.', arrive: (url: URL) => url.pathname === '/login' },
   ] as const) {
-    test(`N6 완료 여부 조회 실패 · ${item.name} — 이동하지 않고 묻는다 · [작업 남기고 나가기]는 DELETE 없이 누른 곳으로`, async ({ page }) => {
+    test(`N6 완료 여부 조회 실패 · ${item.name} — 이동하지 않고 묻는다 · [페이지에서 나가기]는 DELETE 없이 누른 곳으로`, async ({ page }) => {
       const writes = recordWrites(page);
       await openN6JobFailed(page);
       await item.trigger(page).click();
@@ -666,21 +669,21 @@ test.describe('작업 상태 조회 실패 — 실패를 알리고, 계속·다�
       await page.waitForTimeout(300);
       await expect(page).toHaveURL(JOB_URL);
       expect(writes).toEqual([]);
-      await dialog(page).getByRole('button', { name: '작업 남기고 나가기' }).click();
+      await dialog(page).getByRole('button', { name: '페이지에서 나가기' }).click();
       await page.waitForURL(item.arrive);
       expect(cancels(writes)).toEqual([]);
       expect(writes).toEqual(item.name === '로그아웃' ? ['POST /auth/logout'] : []);
     });
   }
 
-  test('N6 완료 여부 조회 실패 · [다시 확인]으로 저장 완료가 확인되면 묻지 않고 누른 곳으로', async ({ page }) => {
+  test('N6 완료 여부 조회 실패 · [작업 상태 재확인]으로 저장 완료가 확인되면 묻지 않고 누른 곳으로', async ({ page }) => {
     const writes = recordWrites(page);
     await openN6JobFailed(page, true);
     await brand(page).click();
-    await expectUnknownDialog(page, '나가면 작업은 취소되지 않고 남으며, 브랜드 관리로 이동합니다.');
+    await expectUnknownDialog(page, '브랜드 관리로 이동합니다.');
     await page.evaluate(() => ((window as unknown as { __failGetOff: boolean }).__failGetOff = true));
-    await dialog(page).getByRole('button', { name: '다시 확인' }).click();
-    await page.waitForURL((url) => url.pathname === '/brand');
+    await dialog(page).getByRole('button', { name: '작업 상태 재확인' }).click();
+    await page.waitForURL((url) => url.pathname === '/brand/select');
     expect(cancels(writes)).toEqual([]);
   });
 });

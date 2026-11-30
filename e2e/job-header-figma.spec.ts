@@ -140,6 +140,9 @@ test.describe('1920×1080 — header 1809:42006 작업용', () => {
       near(1920 - (actions.x + actions.width), 124, 'right margin');
       nearBox(await box(page, 'job-header-brand'), [1539, 24, 72, 24], 'brand');
       await expect(page.getByTestId('job-header-brand')).toHaveText('브랜드 관리');
+      // 이동 경로(PM 11-30) — 로고 /home · 브랜드 관리 /brand/select(N1~N6 같음)
+      await expect(page.getByTestId('job-header-home')).toHaveAttribute('href', '/home');
+      await expect(page.getByTestId('job-header-brand')).toHaveAttribute('href', '/brand/select');
       nearBox(await box(page, 'job-header-account'), [1623, 24, 80, 24], 'account');
       await expect(page.getByTestId('job-header-account')).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByTestId('job-header-account-menu')).toBeHidden();
@@ -199,11 +202,11 @@ test.describe('헤더 동작', () => {
     await page.waitForURL((url) => url.pathname === '/home');
   });
 
-  test('브랜드관리 → 미저장 확인 → /brand', async ({ page }) => {
+  test('브랜드관리 → 미저장 확인 → /brand/select', async ({ page }) => {
     await openStep(page, 'N1');
     await page.getByTestId('job-header-brand').click();
     await page.getByTestId('s0-exit-dialog').getByRole('button', { name: '나가기' }).click();
-    await page.waitForURL((url) => url.pathname === '/brand');
+    await page.waitForURL((url) => url.pathname === '/brand/select');
   });
 
   test('로그아웃 — 작업 취소 확인 뒤 기존 logout() 흐름(POST /auth/logout 1회 → G1)을 그대로 쓴다', async ({ page }) => {

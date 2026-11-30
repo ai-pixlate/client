@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 
-import { HOME_PATH } from '@/lib/routes';
+import { BRAND_SELECT_PATH, HOME_PATH } from '@/lib/routes';
 
 import { AccountLogoutButton } from '@/app/_components/auth/account-logout-button';
 import { isAccountLogoutEnabled } from '@/lib/auth/capability';
@@ -75,7 +75,7 @@ export function JobHeader({
       <div data-testid="job-header-actions" className="flex h-6 items-center gap-4">
         <div className="flex items-center gap-3">
           <Link
-            href="/brand"
+            href={BRAND_SELECT_PATH}
             data-testid="job-header-brand"
             className="pointer-events-auto flex h-6 w-[72px] items-center justify-center rounded-[4px] text-[14px] leading-[normal] tracking-[-0.14px] whitespace-nowrap text-[#171717] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
           >

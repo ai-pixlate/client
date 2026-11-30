@@ -11,9 +11,9 @@ import { useModalDialog } from '@/app/_components/use-modal-dialog';
 // - 작업 없음(N1 [다음] 전): 입력값과 고른 로컬 이미지가 남지 않는다는 안내 → [나가기]로 이동. 서버 요청 없음.
 // - 작업 있음(N1 draft · N2~N6): 삭제 대상을 열거하고 되돌릴 수 없음을 밝힌다 → DELETE /jobs/{jobId}(API-JOB-04).
 //   성공해야 이동하고(뒤로 가기는 보관함 · 상단 메뉴는 누른 곳), 실패하면 창과 화면을 그대로 두어 다시 시도할 수 있다.
-// - 상태를 확인하지 못함(작업 상태 조회 실패): 저장 완료인지 몰라 취소하지 않는다. 실패를 알리고 [계속하기] · [다시 확인] ·
-//   [작업 남기고 나가기]를 둔다. 나가도 작업이 취소되지 않고 남는다는 것을 밝힌다. 서버 요청은 재조회(GET)뿐이다.
-//   전용 Figma 가 없어 같은 모달의 버튼 두 종류(흰 테두리 · 검정)만 써서 2단으로 둔다(PM 문구 확인 전 초안).
+// - 상태를 확인하지 못함(작업 상태 조회 실패): 저장 완료인지 몰라 취소하지 않는다. 실패를 알리고 [계속하기] · [작업 상태 재확인] ·
+//   [페이지에서 나가기]를 둔다(PM 확정 문구 11-30). 서버 요청은 재조회(GET)뿐이다 — 나가기는 취소 요청 없이 목적지로 간다.
+//   전용 Figma 가 없어 같은 모달의 버튼 두 종류(흰 테두리 · 검정)만 써서 2단으로 둔다.
 //
 // 전용 Figma 프레임이 없어 M1 보관함 다운로드 모달(Figma 1056:9744)의 dim·모달·제목/설명·footer 버튼 값과
 // 동작(useModalDialog: 배경 inert, focus trap, Escape=닫기, 닫히면 연 요소로 포커스 복귀)을 그대로 쓴다.
@@ -36,10 +36,10 @@ const COPY = {
     pending: '취소 중...',
   },
   statusUnknown: {
-    title: '작업 상태를 확인하지 못했습니다',
-    description: ['작업이 완료됐는지 확인할 수 없어 작업을 취소하지 않습니다.'],
+    title: '작업 상태 확인 불가',
+    description: ['작업이 완료됐는지 확인하지 못했습니다. 이 페이지를 떠날까요?'],
     dismiss: '계속하기',
-    confirm: '작업 남기고 나가기',
+    confirm: '페이지에서 나가기',
     pending: '나가는 중...',
   },
 } as const;
@@ -55,12 +55,13 @@ const AFTER_CANCEL: Record<ExitDestination, string> = {
   other: '취소 후 선택한 화면으로 이동합니다.',
 };
 
-const AFTER_KEEP: Record<ExitDestination, string> = {
-  library: '나가면 작업은 취소되지 않고 남으며, 보관함으로 이동합니다.',
-  home: '나가면 작업은 취소되지 않고 남으며, 홈으로 이동합니다.',
-  brand: '나가면 작업은 취소되지 않고 남으며, 브랜드 관리로 이동합니다.',
-  logout: '나가면 작업은 취소되지 않고 남으며, 로그아웃합니다.',
-  other: '나가면 작업은 취소되지 않고 남으며, 선택한 화면으로 이동합니다.',
+/** 조회 실패 창의 목적지 안내(PM 확정 11-30). 로고(/home)는 PM 목록에 없어 같은 형식으로 둔다 */
+const AFTER_UNKNOWN: Record<ExitDestination, string> = {
+  library: '보관함으로 이동합니다.',
+  home: '홈으로 이동합니다.',
+  brand: '브랜드 관리로 이동합니다.',
+  logout: '로그아웃합니다.',
+  other: '선택한 화면으로 이동합니다.',
 };
 
 const SECONDARY_BUTTON =
@@ -98,7 +99,7 @@ export function S0ExitDialog({
   useModalDialog(dialogRef, { onClose: onDismiss, returnFocusRef });
   const copy = statusUnknown ? COPY.statusUnknown : hasJob ? COPY.cancelJob : COPY.leave;
   const description = statusUnknown
-    ? [...copy.description, AFTER_KEEP[destination]]
+    ? [...copy.description, AFTER_UNKNOWN[destination]]
     : hasJob
       ? [...copy.description, AFTER_CANCEL[destination]]
       : copy.description;
@@ -137,13 +138,13 @@ export function S0ExitDialog({
           )}
         </div>
         {statusUnknown && onRecheck && (
-          // 조회 실패 창 — [계속하기] · [다시 확인]을 위 줄에, 작업을 남기고 나가는 동작을 아래 줄에 둔다
+          // 조회 실패 창 — [계속하기] · [작업 상태 재확인]을 위 줄에, [페이지에서 나가기](취소 없이 이동)를 아래 줄에 둔다
           <div className="-mb-5 flex w-full items-center gap-3">
             <button type="button" onClick={onDismiss} disabled={isBusy} className={SECONDARY_BUTTON}>
               <span className={SECONDARY_LABEL}>{copy.dismiss}</span>
             </button>
             <button type="button" onClick={onRecheck} disabled={isBusy} className={SECONDARY_BUTTON}>
-              <span className={SECONDARY_LABEL}>{recheckState === 'running' ? '확인 중...' : '다시 확인'}</span>
+              <span className={SECONDARY_LABEL}>{recheckState === 'running' ? '확인 중...' : '작업 상태 재확인'}</span>
             </button>
           </div>
         )}
