@@ -19,7 +19,7 @@ import { VerdictBadge } from './verdict-card';
 //
 // 카드 클릭은 선택만, 버튼은 bucket 변경만 한다(버튼 click은 카드로 올리지 않는다).
 // 판정 배지는 목록 카드에도 보인다(Figma 1759:11529 SECTION 03~06 — 상세 설명은 왼쪽 판정 상세가 맡는다).
-// 배지는 목록 응답의 verdicts만 그린다. 12월 판정(channel_policy)은 filterN3VisibleVerdicts로 거른다. 카드마다 상세 API를 부르지 않는다.
+// 배지는 목록 응답의 verdicts만 그린다. 채널 정책(channel_policy)은 강조 배지로 보이고, 계약 밖 값만 filterN3VisibleVerdicts로 거른다. 카드마다 상세 API를 부르지 않는다.
 // 폭은 Figma 600(verdict 602)을 상한으로 두고 노트북에서는 목록 폭에 맞춰 줄어든다.
 // ─────────────────────────────────────────────────────────────────
 

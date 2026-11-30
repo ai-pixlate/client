@@ -14,7 +14,7 @@ import { VerdictCard } from './verdict-card';
 // 판정 목록만 스크롤하고 bucket 버튼은 본문 아래에 늘 보이게 둔다(카드 버튼과 같은 동작).
 // 상태 칩은 목록 카드가 보여 준다 — 최신 Figma 상세에는 제목 아래 칩이 없다.
 // 제외 사유 요약 배지는 두지 않는다 — 최신 Figma/PRD는 사유를 카드 칩과 판정 행으로만 보여 준다.
-// 12월 판정(channel_policy)은 filterN3VisibleVerdicts로 거른다.
+// 채널 정책(channel_policy)도 서버가 준 판정 행 그대로 보인다(F-SEC-04 12월 6종). 계약 밖 값만 filterN3VisibleVerdicts로 거른다.
 //
 // 판정은 선택 섹션 1개의 상세 API(SEC-02) 결과를 쓴다 — 목록은 포함 섹션의 verdicts를
 // 빈 배열로 주기 때문이다. 상세가 오기 전에는 목록의 verdicts를 먼저 보여 주고,
