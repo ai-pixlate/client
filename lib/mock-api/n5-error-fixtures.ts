@@ -85,6 +85,54 @@ export function applyN3CardVariant(section: ApiSection): ApiSection {
 }
 
 /**
+ * n3-channel-policy — 판매 사이트를 고른 작업의 N3 채널 정책 판정(PRD v3.6.4 F-LOC-03 · F-SEC-04·06) 표시 확인용 Mock.
+ * 서버가 판정을 내려준 상태를 흉내낼 뿐 실제 채널 정책 데이터가 아니다. 목록·상세 응답에 같이 덮는다.
+ * - section 2: channel_policy 판정으로 자동 제외(auto_channel) · 근거 링크 있음
+ * - section 3: 채널 정책 AI 판정 실패로 자동 제외(auto_channel_failed — 공개 OpenAPI 3.5.10 enum 에 아직 없는 PRD 값) · 판정 행 없음
+ * 나머지 섹션은 기본 fixture 그대로다.
+ */
+export const N3_CHANNEL_POLICY_SCENARIO = 'n3-channel-policy';
+
+export function isN3ChannelPolicyScenario(referrer: string): boolean {
+  return scenarioOf(referrer) === N3_CHANNEL_POLICY_SCENARIO;
+}
+
+export function applyN3ChannelPolicyVariant(section: ApiSection): ApiSection {
+  switch (section.id) {
+    case 2:
+      return {
+        ...section,
+        bucket: 'exclude',
+        exclusionReason: 'auto_channel',
+        excludedStage: 'N3',
+        verdicts: [
+          {
+            id: 9201,
+            verdictStatus: 'policy',
+            verdictType: 'channel_policy',
+            problemText: '구매 후기 캡처',
+            reason: '판매 사이트 상세 이미지에서 반려될 수 있는 고객 후기 인용입니다.',
+            basisArticle: 'Mock 채널 정책 항목',
+            evidenceUrl: 'https://example.com/mock/channel-policy',
+            alternativeExpression: null,
+          },
+        ],
+      };
+    case 3:
+      return {
+        ...section,
+        bucket: 'exclude',
+        // 공개 계약 enum 밖 값이라 타입을 넓혀 싣는다(lib/n3/section-card-state.ts N3ExclusionReason)
+        exclusionReason: 'auto_channel_failed' as unknown as ApiSection['exclusionReason'],
+        excludedStage: 'N3',
+        verdicts: [],
+      };
+    default:
+      return section;
+  }
+}
+
+/**
  * Mock 글 검사 대역 — 번역문이 바뀌면 금지 표현 signal 을 새 번역문으로 다시 판단한다. 금지 표현이 남아 있을 때만 유지한다.
  * 글만으로 다시 판단할 수 없는 signal(필수 고지 누락 등)은 그대로 둔다. 실제 검사 규칙이 아니라 계약 의미
  * (저장 응답 block 이 최신 검사 결과이고, 해결된 signal 은 이후 /blocks 에도 다시 나오지 않는다)의 대역이다.

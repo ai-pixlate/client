@@ -279,7 +279,7 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await expect(tabs).toHaveText(['원본 유지', '사이즈 변경']);
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     for (const stale of ['결과물 규격', '원본 사이즈', '사이트 맞춤']) await expect(page.getByText(stale, { exact: true })).toHaveCount(0);
-    await expect(page.getByText('원본 크기와 배치를 유지하고 글자만 번역해요.', { exact: false })).toBeVisible();
+    await expect(page.getByText('올린 이미지의 크기와 배치를 그대로 두고 글자만 번역해요.', { exact: false })).toBeVisible();
 
     const tab = (await tabs.nth(0).boundingBox())!;
     expect(Math.round(tab.height)).toBe(32);
@@ -300,21 +300,11 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await expect(page.getByText('베이직(기본 등록)', { exact: false })).toBeVisible();
     const specs = page.getByRole('radiogroup', { name: '판매처 규격' }).getByRole('radio');
     await expect(specs).toHaveText(['Premium A+(1464 x 600)', 'Basic A+(970 x 300)', 'Basic']);
+    // PRD v3.6.4 F-CH-02 — 템플릿 없는 규격(Premium A+ · Basic)과 커스텀은 보이되 고를 수 없다(e2e/n1-sales-site.spec.ts 1)
     await expect(specs.nth(1)).toHaveAttribute('aria-checked', 'true');
-    await specs.nth(0).click();
-    await expect(specs.nth(0)).toHaveAttribute('aria-checked', 'true');
-    await expect(specs.nth(1)).toHaveAttribute('aria-checked', 'false');
+    await expect(specs.nth(0)).toBeDisabled();
     await expect(page.getByRole('textbox', { name: '가로 크기(px)' })).toHaveCount(0);
-
-    // 커스텀(1093:10290) — W/H만, 판매처 없음
-    await page.getByRole('radio', { name: '커스텀' }).check();
-    await expect(page.getByRole('combobox', { name: '판매처' })).toHaveCount(0);
-    const width = page.getByRole('textbox', { name: '가로 크기(px)' });
-    await expect(width).toHaveValue('80');
-    await expect(page.getByRole('textbox', { name: '세로 크기(px)' })).toHaveValue('80');
-    expect(Math.round((await width.locator('xpath=..').boundingBox())!.height)).toBe(48);
-    await width.fill('12a0');
-    await expect(width).toHaveValue('120');
+    await expect(page.getByRole('radio', { name: '커스텀' })).toBeDisabled();
 
     // Figma에 없는 설명을 평소 레이아웃에 두지 않는다
     await expect(page.getByText('준비 중', { exact: false })).toHaveCount(0);
@@ -324,7 +314,7 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await page.getByRole('tab', { name: '원본 유지' }).click();
     await expect(page.getByRole('radio', { name: '커스텀' })).toHaveCount(0);
     await page.getByRole('tab', { name: '사이즈 변경' }).click();
-    await expect(width).toHaveValue('120');
+    await expect(specs.nth(1)).toHaveAttribute('aria-checked', 'true');
   });
 
   test('사이즈 변경이면 [다음]을 막고 이유를 알리며, 서버 요청 없이 선택을 그대로 둔다', async ({ page }) => {
@@ -365,7 +355,6 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await page.goto('/jobs/new');
     await fillRequired(page);
     await page.getByRole('tab', { name: '사이즈 변경' }).click();
-    await page.getByRole('radio', { name: '커스텀' }).check();
     await page.getByRole('tab', { name: '원본 유지' }).click();
     await expect(page.locator('#n1-size-error')).toHaveCount(0);
     await nextButton(page).click();

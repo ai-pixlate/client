@@ -29,6 +29,8 @@ import {
   n5ErrorTranslationRecovered,
   getProcessingErrorScenarioStep,
   isN3CardVariantsScenario,
+  isN3ChannelPolicyScenario,
+  applyN3ChannelPolicyVariant,
   isN5CleanScenario,
   isN5ErrorScenario,
   isN5OverlapScenario,
@@ -1609,6 +1611,7 @@ export const handlers = [
         state?.exclusionReason ?? sec.exclusionReason,
         state?.excludedStage ?? sec.excludedStage,
       );
+      if (isN3ChannelPolicyScenario(request.referrer)) return applyN3ChannelPolicyVariant(wire);
       return isN3CardVariantsScenario(request.referrer) ? applyN3CardVariant(wire) : wire;
     });
 
@@ -1638,14 +1641,13 @@ export const handlers = [
     if (!sec) return notFound(`Section '${params.sectionId}' not found`);
 
     const state = sectionState.get(sec.sectionId);
-    return HttpResponse.json(
-      toWireSection(
-        sec,
-        state?.bucket ?? sec.bucket,
-        state?.exclusionReason ?? sec.exclusionReason,
-        state?.excludedStage ?? sec.excludedStage,
-      ),
+    const wire = toWireSection(
+      sec,
+      state?.bucket ?? sec.bucket,
+      state?.exclusionReason ?? sec.exclusionReason,
+      state?.excludedStage ?? sec.excludedStage,
     );
+    return HttpResponse.json(isN3ChannelPolicyScenario(request.referrer) ? applyN3ChannelPolicyVariant(wire) : wire);
   }),
 
   // ──────────────────────────────────────────

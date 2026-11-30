@@ -107,17 +107,18 @@ console.log('\n[4] verdictType -> N3 배지 라벨 (9월 표시 5종 + 12월 cha
   }
 }
 
-console.log('\n[4-1] N3 현재 화면 표시 필터 — channel_policy(12월)는 N3 화면에서만 거른다');
+console.log('\n[4-1] N3 화면 표시 필터 — 12월 6종(channel_policy 포함)은 보이고 계약 밖 값·verdictType 없음만 거른다');
 {
   const fixture = [
     { id: 1, verdictType: 'regulatory' },
     { id: 2, verdictType: 'channel_policy' },
     { id: 3, verdictType: 'local_irrelevant' },
     { id: 4, verdictType: null },
+    { id: 5, verdictType: 'unknown_future_type' },
   ];
   const visible = filterN3VisibleVerdicts(fixture);
-  check('channel_policy·verdictType 없음은 빠지고 순서는 유지', visible.map((v) => v.id).join(',') === '1,3', visible.map((v) => v.id).join(','));
-  check('라벨 map에는 channel_policy가 그대로 남는다(N5·12월 화면용)', getN3VerdictBadgeLabel('channel_policy') === '채널 정책');
+  check('channel_policy는 보이고 verdictType 없음·계약 밖 값은 빠지며 순서는 유지', visible.map((v) => v.id).join(',') === '1,2,3', visible.map((v) => v.id).join(','));
+  check('channel_policy 배지 문구는 「채널 정책」', getN3VerdictBadgeLabel('channel_policy') === '채널 정책');
   check('null/undefined 입력은 빈 배열', filterN3VisibleVerdicts(undefined).length === 0 && filterN3VisibleVerdicts(null).length === 0);
 }
 
