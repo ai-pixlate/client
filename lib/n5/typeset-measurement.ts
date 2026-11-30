@@ -91,7 +91,10 @@ export type TypesetMeasureFailureReason =
   | 'non-unit-scale'
   | 'canvas-unavailable'
   | 'canvas-letter-spacing-unsupported'
+  /** baseline 을 재는 동안 측정 블록의 줄 구조가 바뀜(안전장치) — 지금 방식은 측정 블록 DOM 을 바꾸지 않는다 */
   | 'baseline-probe-changed-layout'
+  /** 줄 첫 글자를 baseline 전용 줄에서 그리지 못함 — baseline 을 추정하지 않고 실패 */
+  | 'baseline-probe-failed'
   | 'glyph-fallback'
   | 'measurer-disposed';
 
@@ -240,6 +243,11 @@ export async function openTypesetMeasurer(options: OpenTypesetMeasurerOptions = 
   const block = doc.createElement('div');
   block.dataset.typesetBlock = '';
   host.appendChild(block);
+  // baseline 전용 한 줄 — 측정 블록과 같은 글꼴·크기·굵기·자간·행간으로 그 줄 첫 글자 하나만 놓는다(측정 블록 DOM 은 건드리지 않는다)
+  const baselineLine = doc.createElement('div');
+  baselineLine.dataset.typesetBaselineProbe = '';
+  baselineLine.setAttribute('aria-hidden', 'true');
+  host.appendChild(baselineLine);
   const canvas = doc.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
@@ -353,56 +361,66 @@ export async function openTypesetMeasurer(options: OpenTypesetMeasurerOptions = 
       };
     }
 
-    // 2) 실제 baseline — 각 줄 첫 글자를 nowrap span 으로 묶고 그 앞에 0×0 inline-block 을 둔다. inline-block 의 아래 경계가 baseline 이다.
-    //    inline-block 단독이면 앞 줄 끝으로 붙을 수 있어 첫 글자와 묶는다.
-    //    넣은 뒤 줄 구조가 그대로인지 확인한다: 각 줄의 첫·마지막 글자가 같은 줄(top)에 있으면 줄 경계와 줄 수가 같다.
-    //    텍스트 노드를 나누면 가로 위치·정렬 오프셋이 LayoutUnit(1/64px) 단위로 움직일 수 있어 가로는 비교하지 않는다 —
-    //    probe DOM 에서는 baseline 세로 위치만 쓰고, 줄 조각·가로 위치는 probe 전 DOM 값을 쓴다.
+    // 2) 실제 baseline — 측정 블록의 줄바꿈 DOM 은 그대로 두고, 별도 한 줄(baselineLine)에서 「baseline − 글자 내용 상자 위」를 잰다.
+    //    이전 방식(측정 블록의 텍스트 노드를 줄 첫 글자마다 나눠 nowrap span · 0×0 inline-block 을 넣음)은 텍스트 노드 경계에서
+    //    shaping·kerning 이 끊기고 atomic inline 이 줄바꿈 기회를 바꿔, 폭 경계에 걸린 줄이 다시 줄바꿈될 수 있었다
+    //    (baseline-probe-changed-layout — 2026-11-30 제보 GS-02_006 · section 13 · block 115). 측정이 원래 레이아웃을 바꾸면 안 된다.
+    //    같은 글꼴·크기의 글자 내용 상자(Range rect)는 baseline 에서 늘 같은 거리(ascent)에 있다 — 대체 폰트 글자는 위 1) 에서 이미 막았다.
+    //    그래서 baseline = 원래 DOM 의 그 줄 첫 글자 rect.top + (baselineLine 의 0×0 inline-block 아래 − 같은 글자 rect.top).
+    //    줄 위치·줄바꿈·가로 위치는 모두 원래 DOM 값이다. 이전 in-place 방식과 같은 값인지는 e2e/n5-typeset-measurement.spec.ts 가 대조한다.
     const baselines: number[] = [];
-    if (lines.length > 0 && textNode) {
-      const probes: HTMLElement[] = [];
-      for (let i = lines.length - 1; i >= 0; i -= 1) {
-        const { index, length } = lines[i].first;
-        const node = textNode as Text;
-        node.splitText(index + length);
-        const glyph = node.splitText(index);
-        const wrap = doc.createElement('span');
-        wrap.style.whiteSpace = 'nowrap';
-        const probe = doc.createElement('span');
-        Object.assign(probe.style, { display: 'inline-block', width: '0px', height: '0px', verticalAlign: 'baseline' });
-        glyph.parentNode!.insertBefore(wrap, glyph);
-        wrap.append(probe, glyph);
-        probes[i] = probe;
-      }
-      // 원문 offset 의 글자가 지금 그려진 rect — 나뉜 텍스트 노드를 순서대로 따라간다
-      const textNodes: Text[] = [];
-      const walker = doc.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) textNodes.push(n as Text);
-      const rectAt = ({ index, length }: Glyph): LocalRect | null => {
-        let offset = 0;
-        for (const n of textNodes) {
-          if (index < offset + n.length) {
-            range.setStart(n, index - offset);
-            range.setEnd(n, index - offset + length);
-            const visible = Array.from(range.getClientRects()).find((r) => r.width > 0);
-            return visible ? toLocal(visible) : null;
-          }
-          offset += n.length;
-        }
-        return null;
-      };
-      let changed = '';
-      lines.forEach((line, i) => {
-        for (const g of [line.first, line.last]) {
-          const now = rectAt(g);
-          if (!now || now.top !== g.rect.top || now.bottom !== g.rect.bottom) {
-            changed ||= `line ${i} glyph@${g.index} ${JSON.stringify(g.rect)} → ${JSON.stringify(now)}`;
-          }
-        }
-        baselines[i] = toLocal(probes[i].getBoundingClientRect()).bottom;
+    if (lines.length > 0) {
+      baselineLine.style.cssText = '';
+      Object.assign(baselineLine.style, blockStyle, {
+        left: '0px',
+        top: '0px',
+        width: 'auto',
+        height: 'auto',
+        whiteSpace: 'pre',
+        textAlign: 'left',
+        visibility: 'hidden',
+        pointerEvents: 'none',
       });
-      block.textContent = input.text;
-      if (changed) return { ok: false, reason: 'baseline-probe-changed-layout', detail: changed };
+      const offsetByGrapheme = new Map<string, number | null>();
+      const offsetOf = (grapheme: string): number | null => {
+        if (offsetByGrapheme.has(grapheme)) return offsetByGrapheme.get(grapheme)!;
+        baselineLine.textContent = '';
+        const mark = doc.createElement('span');
+        Object.assign(mark.style, { display: 'inline-block', width: '0px', height: '0px', verticalAlign: 'baseline' });
+        const glyphNode = doc.createTextNode(grapheme);
+        baselineLine.append(mark, glyphNode);
+        range.setStart(glyphNode, 0);
+        range.setEnd(glyphNode, grapheme.length);
+        const visible = Array.from(range.getClientRects()).find((r) => r.width > 0);
+        const offset = visible ? mark.getBoundingClientRect().bottom - visible.top : null;
+        offsetByGrapheme.set(grapheme, offset);
+        return offset;
+      };
+      let missing = '';
+      lines.forEach((line, i) => {
+        const offset = offsetOf(input.text.slice(line.first.index, line.first.index + line.first.length));
+        if (offset == null) missing ||= `line ${i} glyph@${line.first.index}`;
+        else baselines[i] = line.first.rect.top + offset;
+      });
+      baselineLine.textContent = '';
+      // 원래 줄 첫 글자를 별도 줄에서 그리지 못했다 — baseline 을 추정하지 않고 실패한다
+      if (missing) return { ok: false, reason: 'baseline-probe-failed', detail: missing };
+      // 안전장치(이전과 같은 판정) — baseline 을 재는 동안 측정 블록의 줄 구조가 그대로인지 각 줄 첫·마지막 글자 위치로 다시 확인한다
+      if (textNode && textNode.nodeType === Node.TEXT_NODE) {
+        let changed = '';
+        lines.forEach((line, i) => {
+          for (const g of [line.first, line.last]) {
+            range.setStart(textNode, g.index);
+            range.setEnd(textNode, g.index + g.length);
+            const visible = Array.from(range.getClientRects()).find((r) => r.width > 0);
+            const now = visible ? toLocal(visible) : null;
+            if (!now || now.top !== g.rect.top || now.bottom !== g.rect.bottom) {
+              changed ||= `line ${i} glyph@${g.index} ${JSON.stringify(g.rect)} → ${JSON.stringify(now)}`;
+            }
+          }
+        });
+        if (changed) return { ok: false, reason: 'baseline-probe-changed-layout', detail: changed };
+      }
     }
 
     // 3) Canvas TextMetrics — DOM 과 같은 글꼴·크기·자간·kerning 으로 줄마다 실제 glyph 경계를 잰다
@@ -470,6 +488,7 @@ export async function openTypesetMeasurer(options: OpenTypesetMeasurerOptions = 
       dispose() {
         disposed = true;
         block.remove();
+        baselineLine.remove();
         if (ownsHost) host.remove();
       },
     },
