@@ -179,3 +179,38 @@ test('겹침 진단은 Mock 시나리오 없이는 보이지 않는다', async (
   await page.getByTestId('n5-block-pin-9102').click();
   await expect(page.getByTestId('n5-overlap-hud')).toHaveCount(0);
 });
+
+// ── 확인창에서 돌아온 뒤 저장 버튼 위 안내(Figma 1702:11583 「저장 차단 안내」 · 2026-11-30 로컬 검수) ──────────
+test('[돌아가서 확인하기] 뒤 — 남은 항목이 [저장하러 가기] 바로 위에 보이고, 해결하면 그 줄이 사라진다(버튼은 막지 않는다)', async ({ page }) => {
+  await reachN5(page, { mockScenario: 'n5-clean' });
+  const posts = confirmPosts(page);
+  const editor = page.getByTestId('n5-block-editor-9101');
+  const saved = await editor.inputValue();
+  await editor.fill('Unsaved draft — review notice');
+  const notice = page.getByTestId('n5-confirm-check-notice');
+  await expect(notice).toHaveCount(0); // 확인창을 거치기 전에는 없다
+
+  await page.getByTestId('n5-confirm-button').click();
+  await expect(page.getByTestId('n5-review-dialog')).toBeVisible();
+  await page.getByTestId('n5-review-cancel').click();
+  await expect(page.getByTestId('n5-review-dialog')).toHaveCount(0);
+
+  const row = page.getByTestId('n5-confirm-issue-row-unsaved-translation-9101');
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('섹션 1 -1');
+  await expect(row).toContainText('저장되지 않은 번역문');
+  await expect(row).toContainText('저장 이전 문장으로 들어갑니다');
+  // 안내는 버튼 바로 위(12)에 있고 버튼과 겹치지 않는다 · 버튼은 그대로 누를 수 있다(확인 후 진행할 수 있는 항목)
+  const noticeBox = await box(page, 'n5-confirm-check-notice');
+  const buttonBox = await box(page, 'n5-confirm-button');
+  expect(Math.round(buttonBox.y - (noticeBox.y + noticeBox.height))).toBe(12);
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId('n5-confirm-button')).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath('n5-review-returned-notice-1920x1080.png') });
+
+  // 해결 — 초안을 서버 문장으로 되돌리면 항목이 사라지고 안내도 사라진다
+  await editor.fill(saved);
+  await expect(row).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  expect(posts).toEqual([]);
+});

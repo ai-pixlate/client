@@ -33,7 +33,16 @@ import {
   type ConfirmSaveBarrierResult,
   type ExpectedSavedBlock,
 } from '@/lib/n5/confirm-preview-barrier';
-import { buildN5ReviewIssues, formatN5ReviewIssueLocation, groupN5ReviewIssues, type N5ReviewIssue } from '@/lib/n5/review-issues';
+import { buildN5ReviewIssues, formatN5ReviewIssueLocation, groupN5ReviewIssues, type N5ReviewIssue, type N5ReviewIssueKind } from '@/lib/n5/review-issues';
+
+/** 저장 버튼 위 안내의 상태 칸 — 확인창(Figma 1313:12384) 묶음 제목과 같은 말 */
+const REVIEW_ISSUE_STATUS_LABEL: Record<N5ReviewIssueKind, string> = {
+  'regulatory-warning': '규제 경고',
+  'verification-failed': '검사 실패',
+  'empty-translation': '번역문 비어 있음',
+  'execution-failed': '실행 실패',
+  'unsaved-translation': '저장되지 않은 번역문',
+};
 import type { N5ViewMode } from '@/lib/n5/viewport';
 import { isUnexpectedConfirmStep } from '@/lib/n5/confirm-response';
 import {
@@ -934,7 +943,13 @@ export function N5Panel({
   // [저장하러 가기] 때 확인받을 항목(F-CFM-09). 항목이 없으면 확인창 없이 바로 확정한다. 항목은 열리는 순간의 값으로 고정한다.
   const [reviewIssues, setReviewIssues] = useState<N5ReviewIssue[] | null>(null);
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
-  const closeReviewDialog = useCallback(() => setReviewIssues(null), []);
+  // [돌아가서 확인하기]로 돌아왔는가 — 그 뒤로는 남은 확인 항목을 [저장하러 가기] 바로 위 안내(Figma 1702:11583)로 계속 보인다.
+  // 항목은 매 렌더 다시 계산해 해결되면 줄이 빠지고, 남은 항목이 없으면 안내도 사라진다. 확인창처럼 확인 후 진행할 수 있는 항목이라 버튼을 막지 않는다.
+  const [reviewReturned, setReviewReturned] = useState(false);
+  const returnFromReviewDialog = useCallback(() => {
+    setReviewIssues(null);
+    setReviewReturned(true);
+  }, []);
   // 포함 섹션 블록의 규칙 검사가 진행 중(check.state=in_progress)이면 확정하지 않는다(confirmReview 「규칙 검사 연결」 — 버튼 비활성).
   // missing·outdated 는 버튼을 막지 않는다 — 확정 요청이 서버의 보조 복구 경로다(409 check_not_settled 로 답한다)
   const includedSectionIds = new Set(sections.filter((section) => section.bucket !== 'exclude').map((section) => section.id));
@@ -1086,7 +1101,7 @@ export function N5Panel({
     `${issue.kind}|${issue.sectionId}|${issue.blockId ?? ''}|${issue.stageLabel ?? ''}|${issue.message}`;
   /** 확인 항목 — 블록은 최신 /blocks 캐시(서버 정본, 제외 블록 포함 — 항목 집합은 그대로), 섹션 상태는 이 화면 값(기존 입력 구성 그대로).
    *  블록 번호만 화면에 보이는 블록(blocks — 제외 블록 없음)의 섹션 안 번호로 맞춘다(패널·캔버스 번호와 같게) */
-  const buildIssuesNow = () => {
+  const buildIssuesNow = (unsavedDraftBlockIds: ReadonlySet<number> = new Set(editSession.listUnsavedTranslationBlockIds())) => {
     const blockOrderById = new Map<number, number>();
     const countBySection = new Map<number, number>();
     for (const block of blocks) {
@@ -1100,10 +1115,22 @@ export function N5Panel({
       sectionStatusById,
       blockTaskFailuresById,
       // [확인]으로 저장하지 않은 번역문 초안 — 확정 때 저장하지 않고 서버에 저장된 이전 문장으로 들어간다(F-CFM-09)
-      unsavedDraftBlockIds: new Set(editSession.listUnsavedTranslationBlockIds()),
+      unsavedDraftBlockIds,
       blockOrderById,
     });
   };
+
+  // 확인창에서 돌아온 뒤 남은 항목(검사 중 줄과 같은 블록은 검사 중 줄이 이미 보이므로 겹쳐 쓰지 않는다)
+  const checkingBlockIds = new Set(checkingBlocks.map((block) => block.id));
+  // 렌더 중에는 이번 렌더의 초안(translationDrafts)과 서버 번역문을 바로 비교한다 — 편집 세션의 목록 함수는 렌더 뒤 갱신되는 ref 를 읽어 한 박자 늦다
+  const renderUnsavedDraftIds = new Set(
+    [...translationDrafts].flatMap(([blockId, draft]) => {
+      const block = blocks.find((candidate) => candidate.id === blockId);
+      return block && draft.draft !== block.translatedText ? [blockId] : [];
+    }),
+  );
+  const returnedIssues = reviewReturned && !allSectionsExcluded ? buildIssuesNow(renderUnsavedDraftIds) : [];
+  const returnedIssueRows = returnedIssues.filter((issue) => issue.blockId == null || !checkingBlockIds.has(issue.blockId));
 
   async function handleConfirmClick() {
     // ① 같은 tick 의 연속 클릭·강제 이벤트도 막도록 ref 로 다시 확인한다
@@ -1411,8 +1438,9 @@ export function N5Panel({
             {confirmError}
           </p>
         )}
-        {!confirmError && !allSectionsExcluded && isCheckInProgress && (
+        {!confirmError && !allSectionsExcluded && (isCheckInProgress || returnedIssueRows.length > 0) && (
           // Figma 1702:11583 「저장 차단 안내」 — 행 간격 4 · 버튼 위 12. 위치(12 Light #707070, 44) · 상태(12 Regular #FF6A38, 120) · 안내(12 Light #171717)
+          // 검사 중(버튼 비활성) 줄과 확인창에서 돌아온 뒤 남은 확인 항목 줄을 함께 둔다. 스크롤 패널 밖(버튼 바로 위)이라 목록에 밀려 가려지지 않는다
           <div data-testid="n5-confirm-check-notice" role="status" className="mb-3 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
             {checkingBlocks.map((block) => (
               <div key={block.id} data-testid={`n5-confirm-block-row-${block.id}`} className="flex items-center gap-4 text-[12px]">
@@ -1423,6 +1451,22 @@ export function N5Panel({
                   <span className="w-[120px] shrink-0 tracking-[-0.24px] text-[#ff6a38]">확인 중</span>
                 </div>
                 <span className="min-w-0 font-light tracking-[-0.48px] text-[#171717]">끝나면 저장할 수 있습니다</span>
+              </div>
+            ))}
+            {returnedIssueRows.map((issue) => (
+              <div
+                key={issueKeyOf(issue)}
+                data-testid={`n5-confirm-issue-row-${issue.kind}-${issue.blockId ?? `s${issue.sectionId}`}`}
+                data-issue-kind={issue.kind}
+                className="flex items-center gap-4 text-[12px]"
+              >
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="w-[44px] shrink-0 font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]">{formatN5ReviewIssueLocation(issue)}</span>
+                  <span className="w-[120px] shrink-0 truncate tracking-[-0.24px] text-[#ff6a38]">{REVIEW_ISSUE_STATUS_LABEL[issue.kind]}</span>
+                </div>
+                <span title={issue.message} className="min-w-0 truncate font-light tracking-[-0.48px] text-[#171717]">
+                  {issue.message}
+                </span>
               </div>
             ))}
           </div>
@@ -1465,7 +1509,7 @@ export function N5Panel({
       {reviewIssues && (
         <ReviewIssuesDialog
           issues={reviewIssues}
-          onCancel={closeReviewDialog}
+          onCancel={returnFromReviewDialog}
           onContinue={handleReviewContinue}
           returnFocusRef={confirmButtonRef}
         />
