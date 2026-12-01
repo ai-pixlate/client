@@ -114,6 +114,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:n4-resume` | N4 오류 작업 단위 재시도(POST `/resume` · JOB-05 `jobRetry`) 판단(`jobRetry.available` 만 기준 · 모르는 차단 값 미표시 · 섹션은 순서로 표시 · 결과는 재조회로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-failed-drafts` | N5 번역문 미저장 초안(편집·저장 성공/실패 전이, 실패 칸 집계) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-review-issues` | N5 저장 전 확인 항목 집계(F-CFM-09)·겹침 진단 계산 자동 검증 (브라우저 불필요) |
+| `npm run verify:n5-signal-locations` | 규제 신호 문제 표현 위치(`lib/n5/signal-locations.ts` — BE 12-01 제안 계약 준비 · 운영 미연결) — 정상 · null · 잘못된 좌표 구분, UTF-16 범위와 실제 글자 일치, 좌표 없는 표현 검색 강조 없음, 미저장 초안 · 최신 아닌 검사 결과에 강조 없음, 응답 안 목록 키 (blockId, code, itemKey) (브라우저 불필요) |
 | `npm run verify:n5-typeset` | N5 HTML/CSS 조판 확정 규칙(역할별 기준 style·원본 폭 배율·사용자 글자 배율·박스 선택·ink overflow 경계와 방향·최종 이미지 경계 이탈 감지·CSS 계약) 순수 함수 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-final-output` | 조판 최종 출력 좌표(include 섹션만 `sectionOrder` 순서로 누적)·최종 이미지 경계 평가·블록 넘침과의 분리·렌더 모델 변환 순수 함수 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/n5-typeset-measurement.spec.ts --project=chromium` | N5 조판 브라우저 측정 엔진(`lib/n5/typeset-measurement.ts`) 검증 — dev 전용 harness `/spike/typeset-measure`에서 실제 줄바꿈·DOM baseline·Canvas ink·Pretendard 로딩을 확인하고 픽셀·clean 문서와 대조 (Chromium, dev 서버·Pretendard CDN 필요) |
