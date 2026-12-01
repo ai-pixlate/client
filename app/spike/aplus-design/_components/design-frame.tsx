@@ -5,8 +5,10 @@ import { useEffect, useState } from 'react';
 import type { AplusModule as AplusModuleComponent } from '@/app/_components/aplus/aplus-module';
 import type { AplusDesign } from '@/lib/aplus/design';
 import type { buildAplusModule as BuildAplusModule } from '@/lib/aplus/layout';
-import { type AplusSlotValue, adaptAplusPlan } from '@/lib/aplus/plan-adapter';
+import { type AplusModuleValue, type AplusSlotValue, adaptAplusPlan } from '@/lib/aplus/plan-adapter';
 import { APLUS_DEV_FIXTURES, APLUS_FE_DEV_FIXTURES, APLUS_SPEC } from '@/lib/aplus/spec-source';
+import type { AplusVcenterPlan } from '@/lib/aplus/vcenter';
+import { APLUS_VCENTER_DEV_CASES } from '@/lib/aplus/vcenter-dev-cases';
 
 // ─────────────────────────────────────────────────────────────────
 // 디자인 판 하나로 fixture 의 모든 구성 자리를 그리는 iframe 본문(개발 전용).
@@ -64,15 +66,37 @@ async function loadRenderer(design: 'active' | 'candidate'): Promise<Loaded> {
   };
 }
 
-function slotsOf(fixture: string): AplusSlotValue[] | null {
+function slotsOf(fixture: string, vcenter: boolean): AplusSlotValue[] | null {
+  if (fixture === 'VCENTER') {
+    return APLUS_VCENTER_DEV_CASES.map(
+      (c, i): AplusSlotValue => ({ slot: i + 1, template: c.module.template, why: c.note, module: c.module, sources: [], dropped: [], flags: [], errors: [], issues: [], state: 'module' }),
+    );
+  }
   const raw = [...APLUS_DEV_FIXTURES, ...APLUS_FE_DEV_FIXTURES].find((f) => f.id === fixture)?.raw;
-  return raw === undefined ? null : adaptAplusPlan(raw, APLUS_SPEC).slots;
+  if (raw === undefined) return null;
+  const slots = adaptAplusPlan(raw, APLUS_SPEC).slots;
+  // vcenter=1: 1A·3A·4A·7A 를 세로 가운데 배치로 바꿔 그린다(규격 허용 layout)
+  if (!vcenter) return slots;
+  return slots.map((sl) =>
+    sl.module && ['1A', '3A', '4A', '7A'].includes(sl.module.template) ? { ...sl, module: { ...sl.module, layout: 'vcenter' } as AplusModuleValue } : sl,
+  );
 }
 
-export function AplusDesignFrame({ design, fixture }: { design: 'active' | 'candidate'; fixture: string }) {
+function VcenterStatus({ slot, plan }: { slot: number; plan: AplusVcenterPlan | undefined }) {
+  if (!plan) return <p data-testid={`aplus-design-vcenter-${slot}`} data-status="pending" className="text-gray-500">vcenter 측정 중</p>;
+  return (
+    <p data-testid={`aplus-design-vcenter-${slot}`} data-status={plan.status} className={plan.status === 'ok' ? 'text-gray-600' : 'text-red-600'}>
+      vcenter {plan.status === 'unmeasurable' ? `측정 실패 — ${plan.reason}` : plan.status === 'ok' ? '배치' : '여백 부족(252 초과 — 배치 실패)'}
+      {plan.status !== 'unmeasurable' && ` · 묶음 높이 ${plan.groupHeight.toFixed(2)} · deltaY ${plan.deltaY.toFixed(2)}`}
+    </p>
+  );
+}
+
+export function AplusDesignFrame({ design, fixture, vcenter = false }: { design: 'active' | 'candidate'; fixture: string; vcenter?: boolean }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fonts, setFonts] = useState<string>('확인 중');
+  const [vcPlans, setVcPlans] = useState<Record<number, AplusVcenterPlan>>({});
 
   useEffect(() => {
     let alive = true;
@@ -98,7 +122,9 @@ export function AplusDesignFrame({ design, fixture }: { design: 'active' | 'cand
     };
   }, [loaded]);
 
-  const slots = slotsOf(fixture);
+  const slots = slotsOf(fixture, vcenter);
+  // 4A·7A vcenter(개발 경로 전용 변형)는 B안 후보 판에서만 켠다 — 활성 판은 운영과 같이 미구현으로 둔다
+  const devVariants = design === 'candidate';
   if (error) return <p className="p-3 text-sm text-red-600">렌더러를 불러오지 못했다 — {error}</p>;
   if (!loaded) return <p className="p-3 text-sm text-gray-500">렌더러 불러오는 중…</p>;
   if (!slots) return <p className="p-3 text-sm text-red-600">없는 fixture: {fixture}</p>;
@@ -126,7 +152,7 @@ export function AplusDesignFrame({ design, fixture }: { design: 'active' | 'cand
               </p>
             );
           }
-          const result = build(APLUS_SPEC, slot.module);
+          const result = build(APLUS_SPEC, slot.module, undefined, { devVariants });
           return (
             <section key={slot.slot} data-testid={`aplus-design-slot-${slot.slot}`} data-template={slot.module.template} className="space-y-1">
               <p className="text-gray-600">
@@ -134,9 +160,12 @@ export function AplusDesignFrame({ design, fixture }: { design: 'active' | 'cand
                 {slot.module.mirror ? ' · mirror' : ''}
               </p>
               {result.status === 'ok' ? (
-                <div style={{ width: 970 * SCALE, height: 300 * SCALE }}>
-                  <Module model={result.model} scale={SCALE} />
-                </div>
+                <>
+                  {result.model.vcenterGroup && <VcenterStatus slot={slot.slot} plan={vcPlans[slot.slot]} />}
+                  <div style={{ width: 970 * SCALE, height: 300 * SCALE }}>
+                    <Module model={result.model} scale={SCALE} onVcenter={(plan) => setVcPlans((prev) => ({ ...prev, [slot.slot]: plan }))} />
+                  </div>
+                </>
               ) : (
                 <p className="text-gray-500">
                   {result.status} — {result.reason}

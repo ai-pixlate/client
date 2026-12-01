@@ -99,6 +99,84 @@ test.describe('A+ 조판 측정', () => {
   }
 });
 
+test.describe('A+ 4A·7A vcenter(개발 경로)', () => {
+  // DOM 좌표 대조만 2/64px(Chromium 1/64px 반올림 2회) 허용 — ink 넘침 판정의 허용 오차 0 은 바꾸지 않는다
+  const LU2 = 2 / 64;
+  test('측정 경로: 묶음 가운데 150 · 여백 24 · 줄 수 · mirror · 인증 마크 제외 · 252 초과 · DOM 일치', async ({ page }) => {
+    await page.goto('/spike/aplus-typeset-measure?fixture=VCENTER');
+    await expect(page.getByTestId('aplus-typeset-measure')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
+    const r = await page.evaluate(() => window.__aplusTypesetMeasure!);
+    const mod = (label: string) => r.modules.find((m) => m.label === label)!;
+    const field = (label: string, f: string) => mod(label).texts.find((t) => t.field === f)!;
+    for (const m of r.modules) {
+      for (const t of m.texts.filter((x) => x.status === 'measured')) {
+        expect(Math.abs(t.domDiff!.top), `${m.label} ${t.field} Δy`).toBeLessThanOrEqual(LU2);
+        expect(Math.abs(t.domDiff!.height), `${m.label} ${t.field} Δh`).toBeLessThanOrEqual(LU2);
+      }
+      expect(m.texts.filter((x) => x.status === 'failed'), m.label).toHaveLength(0);
+      const status = await page.getByTestId(`aplus-measure-module-${m.label}`).locator('[data-aplus-module]').getAttribute('data-vcenter');
+      expect(status, m.label).toBe(m.vcenter!.status);
+      const inks = m.texts.filter((x) => m.vcenterMembers.includes(`text:${x.field}`) && x.ink).map((x) => x.ink!);
+      const top = Math.min(...inks.map((i) => i.top));
+      const bottom = Math.max(...inks.map((i) => i.bottom));
+      if (m.label === '7A-too-tall') {
+        expect(m.vcenter!.status).toBe('too_tall');
+        continue;
+      }
+      expect(m.vcenter!.status, m.label).toBe('ok');
+      // 이동 뒤 최종 좌표에서 잰 ink 묶음 — 가운데 150, 위·아래 여백 24 이상
+      expect(Math.abs((top + bottom) / 2 - 150), `${m.label} 가운데`).toBeLessThanOrEqual(LU2);
+      expect(top, `${m.label} 위 여백`).toBeGreaterThanOrEqual(24 - LU2);
+      expect(bottom, `${m.label} 아래 여백`).toBeLessThanOrEqual(276 + LU2);
+    }
+    expect(field('4A-1line', 'headline').lines).toHaveLength(1);
+    expect(field('4A-2line', 'headline').lines).toHaveLength(2);
+    expect(field('4A-many', 'headline').lines.length).toBeGreaterThanOrEqual(3);
+    expect(mod('7A').vcenterMembers).toEqual(['text:label', 'text:headline', 'text:body']);
+    // mirror: 가로만 485 이동, 세로 이동값은 같다
+    expect(field('4A-1line-mirror', 'headline').box.x).toBe(field('4A-1line', 'headline').box.x + 485);
+    expect(Math.abs((mod('4A-1line-mirror').vcenter as { deltaY: number }).deltaY - (mod('4A-1line').vcenter as { deltaY: number }).deltaY)).toBeLessThanOrEqual(LU2);
+    // 인증 마크: 묶음에 없고 규격 자리(y 48) 그대로
+    expect(mod('4A-mark').vcenterMembers).not.toContain('image:mark');
+    const markTop = await page
+      .getByTestId('aplus-measure-module-4A-mark')
+      .locator('[data-aplus-el="image:mark"]')
+      .evaluate((el) => (el.closest('[data-aplus-vgroup-member]') ? 'moved' : getComputedStyle(el).top));
+    expect(markTop).toBe('48px');
+    await expect(page.getByTestId('aplus-measure-vcenter-7A-too-tall')).toHaveAttribute('data-status', 'too_tall');
+  });
+
+  test('디자인 판 비교: 후보 판만 그리고, 측정 뒤 화면이 안정된다', async ({ page }) => {
+    await page.goto('/spike/aplus-design?fixture=VCENTER');
+    const cand = await frameOf(page, 'candidate');
+    const active = await frameOf(page, 'active');
+    await expect(cand.getByTestId('aplus-design-vcenter-1')).toHaveAttribute('data-status', 'ok', { timeout: 30_000 });
+    await expect(cand.getByTestId('aplus-design-vcenter-6')).toHaveAttribute('data-status', 'ok');
+    await expect(cand.getByTestId('aplus-design-vcenter-8')).toHaveAttribute('data-status', 'too_tall');
+    // 활성 판은 운영과 같이 미구현 — 그리지 않는다
+    await expect(active.locator('[data-aplus-module]')).toHaveCount(0);
+    await expect(active.getByText('not_implemented').first()).toBeVisible();
+    const rect = () => cand.locator('[data-aplus-module]').first().locator('[data-aplus-el="text:headline"]').evaluate((el) => JSON.stringify(el.getBoundingClientRect()));
+    const first = await rect();
+    await page.waitForTimeout(500);
+    expect(await rect()).toBe(first);
+  });
+
+  test('실제 fixture(GS-02) 4A·7A 를 vcenter 로: DOM 과 측정 일치', async ({ page }) => {
+    await page.goto('/spike/aplus-typeset-measure?fixture=GS-02&vcenter=1');
+    await expect(page.getByTestId('aplus-typeset-measure')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
+    const r = await page.evaluate(() => window.__aplusTypesetMeasure!);
+    const vc = r.modules.filter((m) => ['4A', '7A'].includes(m.template));
+    expect(vc).toHaveLength(2);
+    for (const m of vc) {
+      expect(m.vcenter?.status, m.label).toBe('ok');
+      for (const t of m.texts.filter((x) => x.status === 'measured')) {
+        expect(Math.abs(t.domDiff!.top), `${m.label} ${t.field}`).toBeLessThanOrEqual(LU2);
+      }
+    }
+  });
+});
+
 test.describe('N5 자리 맞춤 판정 표시', () => {
   test('정책 시나리오 6건', async ({ page }) => {
     await page.goto('/spike/n5-fit-judgement');

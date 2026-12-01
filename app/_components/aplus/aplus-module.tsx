@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 
 import type { AplusImageValue } from '@/lib/aplus/plan-adapter';
 import {
@@ -20,6 +20,7 @@ import {
   APLUS_PROVISIONAL_THEME as THEME,
 } from '@/lib/aplus/provisional-style';
 import { APLUS_DESIGN as DESIGN } from '@/lib/aplus/design-source';
+import type { AplusVcenterPlan } from '@/lib/aplus/vcenter';
 
 // ─────────────────────────────────────────────────────────────────
 // A+ 모듈 HTML/CSS 렌더러 — 원본 규격(N5 섹션 조판) 렌더 경로와 분리된 A+ 전용 렌더러.
@@ -303,6 +304,8 @@ function measureText(root: HTMLElement, scale: number, boxes: Map<string, AplusB
  * @param clip true 면 970×300 밖을 자른다(최종 출력과 같음). 개발 화면에서는 false 로 넘침을 보이게 할 수 있다
  * @param onMeasured 폰트 준비 뒤 글 요소 상자를 렌더 좌표로 넘긴다(안정된 참조로 넘긴다)
  * @param placeholder 이미지가 없을 때 개발용 placeholder 를 그릴지. 운영 렌더(내부 렌더 경로)는 false — 결과물에 넣지 않는다
+ * @param onVcenter 4A·7A vcenter 묶음(model.vcenterGroup, 개발 경로 전용)의 이동 계획을 넘긴다. 묶음은 측정이 끝나기 전 ·
+ *   측정 실패면 그리지 않는다(이동 전 좌표를 vcenter 결과처럼 보이지 않는다). 252 초과(too_tall)는 가운데에 두고 상태로 알린다
  */
 export function AplusModule({
   model,
@@ -311,6 +314,7 @@ export function AplusModule({
   clip = true,
   placeholder = true,
   onMeasured,
+  onVcenter,
 }: {
   model: AplusRenderModel;
   resolve?: AplusImageResolver;
@@ -318,11 +322,49 @@ export function AplusModule({
   clip?: boolean;
   placeholder?: boolean;
   onMeasured?: (measured: Record<string, AplusBox | null>) => void;
+  onVcenter?: (plan: AplusVcenterPlan) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  // vcenter 묶음 계획 — 어떤 model 의 결과인지 함께 둔다(model 이 바뀌면 이전 결과를 쓰지 않는다)
+  const [vc, setVc] = useState<{ model: AplusRenderModel; plan: AplusVcenterPlan } | null>(null);
+  const vcPlan = model.vcenterGroup && vc?.model === model ? vc.plan : null;
+  const vcPending = !!model.vcenterGroup && vcPlan === null;
+  const onVcenterRef = useRef(onVcenter);
+  useEffect(() => {
+    onVcenterRef.current = onVcenter;
+  }, [onVcenter]);
+  const vcMembers = new Set(model.vcenterGroup?.members ?? []);
+
+  useEffect(() => {
+    if (!model.vcenterGroup) return;
+    let alive = true;
+    let dispose: (() => void) | null = null;
+    // 측정기는 vcenter 묶음이 있을 때만 불러온다(운영 · 내부 렌더 경로는 묶음이 없어 이 경로를 타지 않는다)
+    void Promise.all([import('@/lib/n5/typeset-measurement'), import('@/lib/aplus/typeset-measure'), import('@/lib/aplus/vcenter')]).then(
+      async ([{ openTypesetMeasurer }, { resolveAplusVcenter }, { planAplusVcenter }]) => {
+        const opened = await openTypesetMeasurer({ fontFamily: DESIGN.fonts.family, fontWeights: DESIGN.fonts.weightsUsed });
+        if (!alive) {
+          if (opened.ok) opened.measurer.dispose();
+          return;
+        }
+        let plan: AplusVcenterPlan;
+        if (!opened.ok) plan = { status: 'unmeasurable', reason: '글꼴 준비 안 됨', deltaY: null };
+        else {
+          dispose = () => opened.measurer.dispose();
+          plan = resolveAplusVcenter(opened.measurer, model, DESIGN.fonts.family) ?? planAplusVcenter([], model.canvas.height);
+        }
+        setVc({ model, plan });
+        onVcenterRef.current?.(plan);
+      },
+    );
+    return () => {
+      alive = false;
+      dispose?.();
+    };
+  }, [model]);
 
   useLayoutEffect(() => {
-    if (!onMeasured) return;
+    if (!onMeasured || vcPending) return;
     let cancelled = false;
     void document.fonts.ready.then(() => {
       if (!cancelled && rootRef.current) onMeasured(measureText(rootRef.current, scale, new Map(aplusTextElements(model).map((t) => [t.id, t.box]))));
@@ -330,12 +372,13 @@ export function AplusModule({
     return () => {
       cancelled = true;
     };
-  }, [model, scale, onMeasured]);
+  }, [model, scale, onMeasured, vcPending, vcPlan]);
 
   return (
     <div
       data-aplus-module={model.template}
       data-mirror={model.mirror}
+      data-vcenter={model.vcenterGroup ? (vcPlan?.status ?? 'pending') : undefined}
       style={{ width: model.canvas.width * scale, height: model.canvas.height * scale, overflow: clip ? 'hidden' : 'visible', position: 'relative' }}
     >
       <div
@@ -357,9 +400,28 @@ export function AplusModule({
           overflow: clip ? 'hidden' : 'visible',
         }}
       >
-        {model.elements.map((e) => (
-          <Element key={e.id} e={e} resolve={resolve} placeholder={placeholder} />
-        ))}
+        {model.elements.map((e) =>
+          vcMembers.has(e.id) ? (
+            // vcenter 묶음: 같은 deltaY 로 세로만 옮긴다(가로 · 크기 · 간격 · 정렬 그대로). 측정 전 · 실패면 그리지 않는다
+            <div
+              key={e.id}
+              data-aplus-vgroup-member={e.id}
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: model.canvas.width,
+                height: model.canvas.height,
+                transform: vcPlan?.deltaY != null ? `translateY(${vcPlan.deltaY}px)` : undefined,
+                visibility: vcPlan?.deltaY != null ? undefined : 'hidden',
+              }}
+            >
+              <Element e={e} resolve={resolve} placeholder={placeholder} />
+            </div>
+          ) : (
+            <Element key={e.id} e={e} resolve={resolve} placeholder={placeholder} />
+          ),
+        )}
       </div>
     </div>
   );

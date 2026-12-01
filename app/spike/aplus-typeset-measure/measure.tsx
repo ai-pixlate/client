@@ -5,9 +5,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AplusModule } from '@/app/_components/aplus/aplus-module';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE } from '@/lib/aplus/design-source';
 import { type AplusBox, type AplusRenderModel, buildAplusModule } from '@/lib/aplus/layout';
-import { adaptAplusPlan } from '@/lib/aplus/plan-adapter';
+import { type AplusModuleValue, adaptAplusPlan } from '@/lib/aplus/plan-adapter';
 import { APLUS_DEV_FIXTURES, APLUS_FE_DEV_FIXTURES, APLUS_SPEC } from '@/lib/aplus/spec-source';
-import { type AplusTypesetGraphic, aplusFlowLayout, aplusTypesetGraphics, aplusTypesetTexts, aplusVcenterTop } from '@/lib/aplus/typeset-input';
+import { type AplusTypesetGraphic, aplusFlowLayout, aplusTypesetGraphics, aplusTypesetTexts } from '@/lib/aplus/typeset-input';
+import { measureAplusText, resolveAplusVcenter } from '@/lib/aplus/typeset-measure';
+import type { AplusVcenterPlan } from '@/lib/aplus/vcenter';
+import { APLUS_VCENTER_DEV_CASES } from '@/lib/aplus/vcenter-dev-cases';
 import { type TypesetMeasurer, openTypesetMeasurer } from '@/lib/n5/typeset-measurement';
 import { type InkBounds, type OverflowSides, inkOverflowSides } from '@/lib/n5/typeset-rules';
 
@@ -25,6 +28,7 @@ const DOM_TOLERANCE = 2 * LAYOUT_UNIT;
 interface TextRecord {
   field: string;
   placement: string;
+  /** 판정 상자(최종 좌표) — flow 글은 쌓인 칸, vcenter 묶음 글은 deltaY 를 더한 상자 */
   box: AplusBox;
   drawTop: number | null;
   textHeightPx: number | null;
@@ -39,9 +43,13 @@ interface TextRecord {
 
 interface ModuleRecord {
   slot: number;
+  label: string;
   template: string;
   layout: string;
   mirror: boolean;
+  /** 4A·7A vcenter 묶음 계획(개발 경로). 묶음이 없으면 null */
+  vcenter: AplusVcenterPlan | null;
+  vcenterMembers: string[];
   texts: TextRecord[];
   graphics: AplusTypesetGraphic[];
 }
@@ -52,66 +60,92 @@ declare global {
   }
 }
 
-function measureModule(measurer: TypesetMeasurer, model: AplusRenderModel, slot: number, dom: Record<string, AplusBox | null>): ModuleRecord {
+function measureModule(measurer: TypesetMeasurer, model: AplusRenderModel, slot: number, label: string, dom: Record<string, AplusBox | null>): ModuleRecord {
+  const W = model.canvas.width;
   const texts = aplusTypesetTexts(model, APLUS_DESIGN.fonts.family);
-  const input = (text: string, style: (typeof texts)[number]['style'], x: number, y: number, w: number, h: number) => ({
-    text,
-    role: 'body' as const,
-    sourceImageWidth: model.canvas.width,
-    bbox: { x, y, width: w, height: h },
-    serverStyle: style,
-  });
-  const heights = new Map(texts.map((t) => [t.id, t.unsupported ? null : measurer.measureTextHeight(input(t.text, t.style, t.box.x, t.box.y, t.box.w, t.box.h))]));
+  // vcenter 묶음: 렌더러와 같은 함수(resolveAplusVcenter)로 이동값을 정하고, 측정 결과는 이동 뒤 최종 좌표로 남긴다
+  const plan = resolveAplusVcenter(measurer, model, APLUS_DESIGN.fonts.family);
+  const members = new Set(model.vcenterGroup?.members ?? []);
   const flow = model.elements.find((e) => e.kind === 'flow');
-  const flowLayout =
-    flow && flow.kind === 'flow' ? aplusFlowLayout(flow, Object.fromEntries(flow.slots.map((s) => [s.key, s.text ? (heights.get(s.text.id) ?? null) : 0]))) : null;
+  const flowHeights =
+    flow && flow.kind === 'flow'
+      ? Object.fromEntries(
+          flow.slots.map((sl) => {
+            const t = sl.text ? texts.find((x) => x.id === sl.text!.id) : undefined;
+            const r = t ? measureAplusText(measurer, t, W) : null;
+            return [sl.key, !sl.text ? 0 : r?.status === 'measured' ? r.textHeightPx : null];
+          }),
+        )
+      : null;
+  const flowLayout = flow && flow.kind === 'flow' && flowHeights ? aplusFlowLayout(flow, flowHeights) : null;
 
   const records = texts.map((t): TextRecord => {
-    const base = { field: t.field, placement: t.placement, box: t.box, lines: [], ink: null, overflow: null, domDiff: null };
-    if (t.unsupported) return { ...base, drawTop: null, textHeightPx: null, status: 'unsupported', detail: t.unsupported };
-    if (!t.text.trim()) return { ...base, drawTop: null, textHeightPx: null, status: 'empty' };
-    const th = heights.get(t.id) ?? null;
-    if (th === null) return { ...base, drawTop: null, textHeightPx: null, status: 'failed', detail: '글 높이를 재지 못함' };
-    // 판정 상자: flow 글은 쌓인 칸, 그 밖은 모델 상자
+    const base = { field: t.field, placement: t.placement, box: t.box, lines: [], ink: null, overflow: null, domDiff: null, drawTop: null, textHeightPx: null };
     let judge = t.box;
-    let top = t.box.y;
-    if (t.placement === 'vcenter') top = aplusVcenterTop(t.box, th);
-    if (t.placement === 'flow') {
-      const r = flowLayout?.slots.find((s) => s.key === t.flowSlot);
-      if (!r) return { ...base, drawTop: null, textHeightPx: th, status: 'failed', detail: 'flow 칸 위치를 계산하지 못함' };
-      top = r.y;
-      judge = { x: t.box.x, y: r.y, w: t.box.w, h: r.h };
+    let opts: { dy?: number; top?: number } = {};
+    if (members.has(t.id)) {
+      if (plan === null || plan.deltaY === null) return { ...base, status: 'failed', detail: `vcenter 이동값 없음 — ${plan?.status === 'unmeasurable' ? plan.reason : '계획 없음'}` };
+      opts = { dy: plan.deltaY };
+      judge = { ...t.box, y: t.box.y + plan.deltaY };
     }
-    const m = measurer.measure(input(t.text, t.style, t.box.x, top, t.box.w, t.box.h));
-    if (!m.ok) return { ...base, drawTop: top, textHeightPx: th, status: 'failed', detail: `${m.reason} ${m.detail}` };
+    if (t.placement === 'flow') {
+      const r = flowLayout?.slots.find((x) => x.key === t.flowSlot);
+      if (t.text.trim() && !t.unsupported && !r) return { ...base, status: 'failed', detail: 'flow 칸 위치를 계산하지 못함' };
+      if (r) {
+        opts = { top: r.y };
+        judge = { x: t.box.x, y: r.y, w: t.box.w, h: r.h };
+      }
+    }
+    const m = measureAplusText(measurer, t, W, opts);
+    if (m.status === 'unsupported') return { ...base, status: 'unsupported', detail: t.unsupported ?? undefined };
+    if (m.status === 'empty') return { ...base, status: 'empty' };
+    if (m.status === 'failed') return { ...base, status: 'failed', detail: m.detail };
     const d = dom[t.id];
     return {
       ...base,
       box: judge,
-      drawTop: top,
-      textHeightPx: th,
-      lines: m.lines.map((l) => ({ text: l.text, ...l.rect })),
+      drawTop: m.top,
+      textHeightPx: m.textHeightPx,
+      lines: m.lines,
       ink: m.ink,
       overflow: m.ink ? inkOverflowSides(m.ink, { x: judge.x, y: judge.y, width: judge.w, height: judge.h }) : { left: false, right: false, top: false, bottom: false, any: false },
       status: 'measured',
-      domDiff: d ? { top: d.y - top, height: d.h - th } : null,
+      domDiff: d ? { top: d.y - m.top, height: d.h - m.textHeightPx } : null,
     };
   });
-  return { slot, template: model.template, layout: model.layout, mirror: model.mirror, texts: records, graphics: aplusTypesetGraphics(APLUS_SPEC, model) };
+  return {
+    slot,
+    label,
+    template: model.template,
+    layout: model.layout,
+    mirror: model.mirror,
+    vcenter: plan,
+    vcenterMembers: [...members],
+    texts: records,
+    graphics: aplusTypesetGraphics(APLUS_SPEC, model),
+  };
 }
 
 const near = (v: number) => Math.abs(v) <= DOM_TOLERANCE;
 
 export function AplusTypesetMeasure({ fixture, vcenter = false }: { fixture: string; vcenter?: boolean }) {
   const models = useMemo(() => {
+    // 개발 경로 전용 변형(4A·7A vcenter)을 켠다 — 운영 · 내부 렌더 경로의 기본 호출은 그대로 미구현이다
+    const build = (m: AplusModuleValue) => buildAplusModule(APLUS_SPEC, m, undefined, { devVariants: true });
+    if (fixture === 'VCENTER') {
+      return APLUS_VCENTER_DEV_CASES.flatMap((c, i) => {
+        const r = build(c.module);
+        return r.status === 'ok' ? [{ slot: i + 1, label: c.id, model: r.model }] : [];
+      });
+    }
     const raw = [...APLUS_DEV_FIXTURES, ...APLUS_FE_DEV_FIXTURES].find((f) => f.id === fixture)?.raw;
     if (raw === undefined) return null;
     return adaptAplusPlan(raw, APLUS_SPEC).slots.flatMap((s) => {
       if (!s.module) return [];
-      // vcenter=1: 1A·3A 를 세로 가운데 배치로 바꿔 쌓는 칸의 묶음 높이 계산을 렌더 DOM 과 대조한다(규격 허용 layout)
-      const mod = vcenter && (s.module.template === '1A' || s.module.template === '3A') ? { ...s.module, layout: 'vcenter' } : s.module;
-      const r = buildAplusModule(APLUS_SPEC, mod);
-      return r.status === 'ok' ? [{ slot: s.slot, model: r.model }] : [];
+      // vcenter=1: 1A·3A·4A·7A 를 세로 가운데 배치로 바꿔 잰다(규격 허용 layout)
+      const mod = vcenter && ['1A', '3A', '4A', '7A'].includes(s.module.template) ? { ...s.module, layout: 'vcenter' } : s.module;
+      const r = build(mod);
+      return r.status === 'ok' ? [{ slot: s.slot, label: `${fixture}-${s.slot}`, model: r.model }] : [];
     });
   }, [fixture, vcenter]);
   const [dom, setDom] = useState<Record<number, Record<string, AplusBox | null>>>({});
@@ -125,14 +159,14 @@ export function AplusTypesetMeasure({ fixture, vcenter = false }: { fixture: str
     if (!models || !allDom) return;
     let alive = true;
     let close: (() => void) | null = null;
-    void openTypesetMeasurer({ fontFamily: APLUS_DESIGN.fonts.family }).then((opened) => {
+    void openTypesetMeasurer({ fontFamily: APLUS_DESIGN.fonts.family, fontWeights: APLUS_DESIGN.fonts.weightsUsed }).then((opened) => {
       if (!alive) return;
       if (!opened.ok) {
         setError(`글꼴 준비 안 됨 — ${JSON.stringify(opened.fonts)}`);
         return;
       }
       close = () => opened.measurer.dispose();
-      const out = models.map(({ slot, model }) => measureModule(opened.measurer, model, slot, dom[slot]));
+      const out = models.map(({ slot, label, model }) => measureModule(opened.measurer, model, slot, label, dom[slot]));
       window.__aplusTypesetMeasure = { fixture, designVersion: APLUS_DESIGN_SOURCE.version, modules: out };
       setRecords(out);
     });
@@ -152,14 +186,22 @@ export function AplusTypesetMeasure({ fixture, vcenter = false }: { fixture: str
         측정기 = N5 조판 측정 엔진(DOM 줄바꿈 · Canvas ink). 글꼴은 개발용 Pretendard(서버 고정 글꼴 SHA 미확보). 넘침 허용 오차 0. 자동 조정 · 저장 · 운영 API 없음.
       </p>
       {error && <p className="text-red-600">{error}</p>}
-      {models.map(({ slot, model }) => {
+      {models.map(({ slot, label, model }) => {
         const rec = records?.find((r) => r.slot === slot);
+        const vc = rec?.vcenter;
         return (
-          <section key={slot} className="space-y-1">
+          <section key={slot} data-testid={`aplus-measure-module-${label}`} className="space-y-1">
             <p className="font-medium">
-              구성 자리 {slot} · {model.template} {model.layout}
+              {label} · {model.template} {model.layout}
               {model.mirror ? ' · mirror' : ''}
             </p>
+            {vc && (
+              <p data-testid={`aplus-measure-vcenter-${label}`} data-status={vc.status} className={vc.status === 'ok' ? 'text-gray-600' : 'text-red-600'}>
+                vcenter {vc.status === 'unmeasurable' ? `측정 실패 — ${vc.reason}` : vc.status === 'ok' ? '배치' : '여백 부족(252 초과 — 배치 실패로 기록)'}
+                {vc.status !== 'unmeasurable' &&
+                  ` · 묶음 ${vc.groupTop.toFixed(2)}~${vc.groupBottom.toFixed(2)}(높이 ${vc.groupHeight.toFixed(2)}) · deltaY ${vc.deltaY.toFixed(2)} · 여백 부족 위 ${vc.marginShortfall.top.toFixed(2)} 아래 ${vc.marginShortfall.bottom.toFixed(2)}`}
+              </p>
+            )}
             <AplusModule model={model} scale={0.5} onMeasured={handlers[slot]} />
             {rec && (
               <table className="border-collapse text-[11px]">

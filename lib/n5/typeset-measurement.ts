@@ -192,6 +192,8 @@ export interface OpenTypesetMeasurerOptions {
   host?: HTMLElement;
   /** 기본 TYPESET_COMMON.fontFamily. 폰트 미준비 실패 경로 검증용으로만 바꾼다 */
   fontFamily?: string;
+  /** 준비를 확인할 굵기. 기본 TYPESET_FONT_WEIGHTS(N5). A+ 개발 경로는 디자인 판의 weightsUsed 를 넘긴다 */
+  fontWeights?: readonly number[];
 }
 
 export type OpenTypesetMeasurerResult =
@@ -217,7 +219,7 @@ const GLYPH_PROBE_PX = 100;
 export async function openTypesetMeasurer(options: OpenTypesetMeasurerOptions = {}): Promise<OpenTypesetMeasurerResult> {
   const doc = options.document ?? document;
   const family = options.fontFamily ?? TYPESET_COMMON.fontFamily;
-  const fonts = await checkTypesetFontReady(doc, family);
+  const fonts = await checkTypesetFontReady(doc, family, options.fontWeights);
   if (!fonts.ok) return { ok: false, reason: 'font-not-ready', fonts };
 
   const ownsHost = !options.host;

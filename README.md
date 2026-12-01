@@ -106,6 +106,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:n5-history` | N5 실행 취소·다시 실행 이력 엔진(저장 성공 뒤 commit, 실패 시 불변) 자동 검증 (브라우저 불필요) |
 | `npm run verify:save-idempotency` | 블록·섹션 PATCH 멱등 저장(요청 기록 보존·새 조작 새 키·키 생성 불가 시 미전송·layoutAdjust 형식·재생 헤더·409/5xx/503 분류·no-op 구분)과 응답 유실 복구(같은 키·같은 본문 재전송·결과 불명 동안 잠금 유지·보관 기한·계정 전환·이력 중복 방지) 자동 검증 — 서버는 Mock 멱등 기록 (브라우저 불필요) |
 | `npm run verify:aplus-typeset-input` | A+ 조판 자동 조정(BE 개발용 v1)에 FE 가 줄 측정 입력(`lib/aplus/typeset-input.ts`) — 스타일 8키·사진/장식/1B 글 상자 구역·1A·3A 쌓는 칸 위치·상자 안 세로 가운데 (브라우저 불필요) |
+| `npm run verify:aplus-vcenter` | A+ 4A·7A vcenter 묶음 세로 가운데(`lib/aplus/vcenter.ts` · `typeset-measure.ts`, 개발 경로 전용 — 운영·내부 렌더 비활성) — 묶음 ink 위·아래끝, 가운데 150, 상하 여백 24, 252 초과 too_tall, 인증 마크는 묶음에서 제외(데이터가 있으면 규격 자리에 그대로 — 활성 시 정책 미결), 측정 실패 시 이동값 없음, default·mirror 유지 (가짜 측정기, 브라우저 불필요) |
 | `npm run verify:n6-interim-preview` | N6 최종 렌더 진행·실패 중 `/preview` 미리보기 변환(포함 섹션만·근거 없는 이미지 미사용·이전 미리보기 표시·null 빈 상태) 자동 검증 (브라우저 불필요) |
 | `npm run verify:processing-abort` | N2·N4 [중단](POST `/abort`) 결과 판단(복귀 여부는 재조회 `currentStep` 으로만 · 409·응답 유실·재조회 실패 구분)과 기존 작업 N1 복원 초기값(서버 값만 · 선택지 밖 값 비움) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n6-recovery` | N5 확정 200 응답(세 필드 · 전체 Job 호환 · 모르는 값 null)과 N6 최종 렌더 실패 [중단] → N5 복귀 판단(재조회 `currentStep` 으로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
@@ -169,7 +170,7 @@ A+ 모듈(970×300) 렌더러와 N5 A+ 검수 화면은 **개발용 구현**이�
 | 공개 조회 응답 | `GET /v1/jobs/{jobId}/aplus` **BE 제안 구조** adapter(`lib/aplus/public-response.ts` · `public-review.ts`). 실제 요청은 보내지 않는다 — 개발 화면은 Mock(`lib/aplus/fixtures/mock/api-mock-*.json`, `_mock` 표시)만 읽는다. 렌더는 `appliedFit`만 쓰고(`aiFit` 대체 없음), 칸 신호는 `check.state=settled`일 때만 최신으로 본다. 판(규격·디자인·렌더러)이 FE와 다르면 그리지 않고 서버 `render.isCurrent`는 그대로 보인다 |
 | 개발 화면 | `/spike/aplus-render`(템플릿 렌더) · `?view=review&fixture=…`(N5 A+ 검수 — GS-01~03 AI fixture · DEV-1~4 FE 개발용 · API-MOCK-1~3 공개 응답 Mock) · `?view=compress`(2차 번역 압축 전후 렌더 비교 — 측정 전용) · `/spike/aplus-design`(디자인 판 비교 — B안 후보는 iframe 안 메모리에만 주입, 개발 전용·비활성) · `/spike/aplus-typeset-measure?fixture=…`(조판 측정). 모두 dev 전용이다 — production(`next start`)에서는 not-found 화면만 나가고 개발 화면 내용은 그리지 않는다. 다만 정적 미리 렌더라 HTTP 상태는 404가 아니라 200이다(12-01 확인) |
 | 글꼴 | Pretendard v1.3.9 400·600·700. BE 서버 고정본은 400·600뿐이라 **Bold 700 고정본 추가가 BE에 필요하다** — 그 전에는 서버 렌더러의 요청 허용 목록에 700이 없어 서버에서 글꼴 준비 확인이 실패한다. FE는 700을 600으로 낮추지 않는다 |
-| 개발 측정 한계 | `/spike/aplus-typeset-measure`: pill 글 측정 제외 · 4A·7A vcenter 미지원(규격에 세로 가운데 기준 영역 없음) · 서버 고정 글꼴 미확보(개발용 Pretendard로 잼) · AI 조판 측정 호출 계약 · autoAdjust 저장 계약 미확정. 렌더 DOM 좌표 대조만 2/64px(Chromium 1/64px 반올림 2회)를 허용하고, ink 넘침 판정의 허용 오차 0은 그대로다. N5 자동 높이(`lib/n5/auto-height.ts`)는 운영 넘침 판정에 쓰지 않고, 자리 맞춤 판정 표시(`lib/n5/fit-judgement.ts`)는 실제 API·운영 N5 화면에 연결하지 않았다 |
+| 개발 측정 한계 | `/spike/aplus-typeset-measure`: pill 글 측정 제외 · 4A·7A vcenter 는 개발 경로 전용(`devVariants` — B안 후보 판 비교·측정 화면만, 운영·내부 렌더 경로 비활성, 묶음 높이 252 초과는 too_tall 로 기록) · 서버 고정 글꼴 미확보(개발용 Pretendard로 잼) · AI 조판 측정 호출 계약 · autoAdjust 저장 계약 미확정. 렌더 DOM 좌표 대조만 2/64px(Chromium 1/64px 반올림 2회)를 허용하고, ink 넘침 판정의 허용 오차 0은 그대로다. N5 자동 높이(`lib/n5/auto-height.ts`)는 운영 넘침 판정에 쓰지 않고, 자리 맞춤 판정 표시(`lib/n5/fit-judgement.ts`)는 실제 API·운영 N5 화면에 연결하지 않았다 |
 | 미연결·미확정 | 실제 `/aplus` 조회·슬롯 PATCH·저장, `layoutAdjust`·`fontScale`, 5A color, 오류 모듈 제외·복원, 규제 재검사, N6 산출물 — 모두 미구현(계약 대기). 출시 플래그는 바꾸지 않았다 |
 
 ---

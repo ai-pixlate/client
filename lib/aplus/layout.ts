@@ -118,6 +118,11 @@ export interface AplusRenderModel {
   notes: string[];
   /** 데이터는 있지만 이 배치가 그리지 않는 칸 — 숨기지 않고 알린다 */
   omitted: { field: string; reason: string }[];
+  /**
+   * 4A·7A vcenter(개발 경로 전용) — 같은 deltaY 로 세로 이동할 묶음 요소 id. elements 의 상자는 이동 전 좌표다.
+   * 이동값은 실제 ink 측정 뒤 lib/aplus/vcenter.ts planAplusVcenter 로 정한다(렌더러·측정 경로 공통). 없으면 이동 없음.
+   */
+  vcenterGroup?: { members: string[] };
 }
 
 export type AplusBuildResult =
@@ -183,6 +188,8 @@ class Frame {
   readonly elements: AplusElement[] = [];
   readonly notes: string[] = [];
   readonly omitted: { field: string; reason: string }[] = [];
+  /** vcenter 묶음 요소 id(개발 경로 4A·7A vcenter 만) */
+  vgroup: string[] | null = null;
   private readonly photoNames: Set<string> | null;
   private readonly dx: number;
   readonly t: AplusSpecTemplate;
@@ -417,7 +424,17 @@ const build4A: Builder = (f, m) => {
   f.text('headline', m.headline?.text, f.take('Headline - Main'), ts(T.headline, { align }));
   f.text('body', m.body?.text, f.take('Body Text - Main'), ts(T.body, { align }));
   if (m.layout === 'center') f.notes.push('가운데 정렬: 글만 가운데 정렬, 상자 위치는 그대로(참고 렌더러)');
+  if (m.layout === 'vcenter') {
+    setVcenterGroup(f, ['text:headline', 'text:body']);
+    if (m.mark) f.notes.push('세로 가운데 묶음에 인증 마크를 넣지 않는다 — 마크는 규격 자리 그대로(데이터 담당 기준은 FE 가 그리지 않는 마크 제외, 마크가 있을 때의 처리는 확인 필요)');
+  }
 };
+
+/** vcenter 묶음 — 실제로 그려진 요소만(빈 칸은 빼고, 제목 밑줄 장식이 생기면 여기에 넣는다) */
+function setVcenterGroup(f: Frame, candidates: string[]) {
+  f.vgroup = candidates.filter((id) => f.elements.some((e) => e.id === id));
+  f.notes.push(`세로 가운데(vcenter): 묶음 ${f.vgroup.join(' · ') || '없음'} 의 실제 ink 위끝~아래끝을 캔버스 가운데로 같은 deltaY 만큼 옮긴다(상하 여백 24, 개발 경로 전용)`);
+}
 
 // ---------------------------------------------------------------- 4B
 const build4B: Builder = (f, m) => {
@@ -641,12 +658,13 @@ const build7A: Builder = (f, m) => {
   f.text('headline', m.headline?.text, f.take('Headline - Main'), ts(T.headline, { align }));
   f.text('body', m.body?.text, f.take('Body Text - Main'), ts(T.body, { align }));
   if (m.layout === 'center') f.notes.push('가운데 정렬: 글만 가운데 정렬, 상자 위치는 그대로(참고 렌더러)');
+  if (m.layout === 'vcenter') setVcenterGroup(f, ['text:label', 'text:headline', 'text:body']);
 };
 
 /**
  * 템플릿별 빌더와 구현한 layout·mode. 키 = `${template}:${layout}:${mode}`.
  * 모두 「규격 좌표 + 참고 렌더러 잠정 계산」이다(디자인 확정 전).
- * 4A·7A vcenter 는 참고 렌더러가 그린 뒤 글 높이를 재서 옮기는 방식(fit.js)이라 순수 배치 계산으로 옮기지 않았다 — 미구현.
+ * 4A·7A vcenter 는 그린 뒤 글 ink 를 재서 옮기는 배치라 개발 경로 전용(DEV_BUILDERS)이다 — 기본 호출에서는 미구현 그대로.
  */
 const BUILDERS: Record<string, Builder> = {
   '1A:default:null': buildS1,
@@ -684,20 +702,36 @@ const BUILDERS: Record<string, Builder> = {
 
 export const APLUS_IMPLEMENTED_VARIANTS = Object.keys(BUILDERS);
 
+/**
+ * 개발 경로 전용 변형 — buildAplusModule(…, { devVariants: true }) 일 때만 그린다(개발 화면 /spike/aplus-design 후보 판 ·
+ * /spike/aplus-typeset-measure). 기본 호출(운영 · 내부 렌더 경로 · 기존 개발 화면)에서는 not_implemented 그대로다.
+ * 4A·7A vcenter: 기본 배치 상자로 그린 뒤 묶음을 실제 ink 로 재서 세로 가운데로 옮긴다(model.vcenterGroup).
+ */
+const DEV_BUILDERS: Record<string, Builder> = {
+  '4A:vcenter:null': build4A,
+  '7A:vcenter:null': build7A,
+};
+export const APLUS_DEV_VARIANTS = Object.keys(DEV_BUILDERS);
+
 /** 규격이 허용하지만 이번에 만들지 않은 변형과 이유 */
 export const APLUS_UNIMPLEMENTED_VARIANTS: Record<string, string> = {
-  '4A:vcenter:null': '참고 렌더러가 그린 뒤 글 높이를 재서 묶음을 옮기는 방식(fit.js) — 순수 배치 계산 구조에 옮기지 않음',
-  '7A:vcenter:null': '참고 렌더러가 그린 뒤 글 높이를 재서 묶음을 옮기는 방식(fit.js) — 순수 배치 계산 구조에 옮기지 않음',
+  '4A:vcenter:null': '그린 뒤 글 ink 를 재서 묶음을 옮기는 배치 — 개발 경로 전용(devVariants), 운영 · 내부 렌더 경로 비활성',
+  '7A:vcenter:null': '그린 뒤 글 ink 를 재서 묶음을 옮기는 배치 — 개발 경로 전용(devVariants), 운영 · 내부 렌더 경로 비활성',
 };
 
-export function buildAplusModule(spec: AplusSpec, m: AplusModuleValue, resolve: AplusImageResolver = NO_APLUS_IMAGES): AplusBuildResult {
+export function buildAplusModule(
+  spec: AplusSpec,
+  m: AplusModuleValue,
+  resolve: AplusImageResolver = NO_APLUS_IMAGES,
+  options: { devVariants?: boolean } = {},
+): AplusBuildResult {
   const t = getAplusTemplate(spec, m.template);
   if (!t) return { status: 'spec_missing', reason: `규격에 없는 템플릿 ${m.template}` };
   // 규격 조건과 맞지 않는 조합은 그리지 않는다(허용 밖 layout·mode, before_after + cards, single·prose 의 항목, 항목 수 등)
   const issues = checkAplusModuleAgainstSpec(spec, t.slot, m);
   if (issues.length > 0) return { status: 'spec_error', reason: '규격 조건과 맞지 않는 조합', issues };
   const key = `${m.template}:${m.layout}:${m.mode}`;
-  const builder = BUILDERS[key];
+  const builder = BUILDERS[key] ?? (options.devVariants ? DEV_BUILDERS[key] : undefined);
   if (!builder) return { status: 'not_implemented', reason: APLUS_UNIMPLEMENTED_VARIANTS[key] ?? `${m.template} · layout ${m.layout} · mode ${m.mode ?? '없음'} 은 아직 구현하지 않은 변형` };
   const f = new Frame(t, m.mirror, resolve);
   try {
@@ -708,6 +742,16 @@ export function buildAplusModule(spec: AplusSpec, m: AplusModuleValue, resolve: 
   }
   return {
     status: 'ok',
-    model: { template: m.template, layout: m.layout, mode: m.mode, mirror: m.mirror, canvas: { ...APLUS_CANVAS }, elements: f.elements, notes: f.notes, omitted: f.omitted },
+    model: {
+      template: m.template,
+      layout: m.layout,
+      mode: m.mode,
+      mirror: m.mirror,
+      canvas: { ...APLUS_CANVAS },
+      elements: f.elements,
+      notes: f.notes,
+      omitted: f.omitted,
+      ...(f.vgroup ? { vcenterGroup: { members: f.vgroup } } : {}),
+    },
   };
 }
