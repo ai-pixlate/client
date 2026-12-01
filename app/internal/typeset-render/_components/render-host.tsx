@@ -154,7 +154,8 @@ export function RenderHost() {
         });
       }
 
-      // 폰트 — 측정기 기본 weight(400/600)와 블록이 쓰는 weight 가 모두 실제 FontFace 로 로드돼야 한다. fallback 으로 그리지 않는다
+      // 폰트 — 측정기 기본 weight(400/600)와 블록이 쓰는 weight 가 모두 실제 FontFace 로 로드돼야 한다. 문장 전체를 대체 폰트로 그리지 않는다
+      // (지정 폰트에 없는 개별 글자만 브라우저 대체 폰트로 그리고, N5 와 같은 측정기가 같은 조건으로 잰다)
       const weightsByFamily = new Map<string, Set<number>>();
       for (const model of models) {
         const style = model.serverStyle!;
@@ -198,7 +199,7 @@ export function RenderHost() {
         return { ok: false, reason: 'measurer-failed', detail: `그린 블록 ${drawn}/${models.length}` };
       }
 
-      // 측정 — N5 와 같은 측정기. 실패를 fallback 결과로 바꾸지 않는다
+      // 측정 — N5 와 같은 측정기. 실패를 fallback 결과로 바꾸지 않는다(대체 폰트 글자는 실패 사유가 아니다 · 어떤 폰트로도 못 그린 글자는 실패)
       const blocks: InternalRenderBlockResult[] = [];
       for (const model of models) {
         const measurer = measurers.get(model.serverStyle!.fontFamily)!;

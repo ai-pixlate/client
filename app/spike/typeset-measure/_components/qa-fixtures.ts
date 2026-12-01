@@ -26,7 +26,7 @@ export const QA_BLOCKS: readonly TypesetRenderModel[] = [
   { ...base, blockId: 301, sectionId: 3, role: 'caution', text: '이미지 경계 밖으로', originalBBox: { x: 24, y: 390, width: 200, height: 40 } },
   { ...base, blockId: 302, sectionId: 3, role: 'body', text: '양쪽넘침', originalBBox: { x: 260, y: 392, width: 20, height: 10 } },
   { ...base, blockId: 303, sectionId: 3, role: 'body', text: '블록 제외 예시', excluded: true, originalBBox: { x: 24, y: 120, width: 200, height: 40 } },
-  // Pretendard 에 없는 한자 — 대체 폰트로 측정하지 않고 실패해야 한다
+  // Pretendard 에 없는 한자 — 브라우저 대체 폰트로 그린 그대로 측정한다(2026-12-01 정책, 실패 사유가 아니다)
   { ...base, blockId: 304, sectionId: 3, role: 'body', text: '実際', originalBBox: { x: 24, y: 200, width: 200, height: 40 } },
 ];
 

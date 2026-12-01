@@ -179,11 +179,10 @@ test('bbox·DOM·ink 표시가 측정값 위치에 그려진다', async ({ page 
   expect(ink.x + ink.width).toBeGreaterThan(bbox.x + bbox.width);
 });
 
-test('Pretendard 에 없는 글자는 glyph-fallback 으로 실패하고 평가를 내지 않는다', async ({ page }) => {
+test('Pretendard 에 없는 글자는 대체 폰트로 그린 그대로 측정해 평가한다(glyph-fallback 은 실패 사유가 아니다)', async ({ page }) => {
   await openQa(page);
-  await expect(block(page, 304)).toHaveAttribute('data-failure', 'glyph-fallback');
-  await expect(block(page, 304)).toHaveAttribute('data-block-overflow', '');
-  await expect(block(page, 304)).toHaveAttribute('data-image-boundary', '');
+  await expect(block(page, 304)).toHaveAttribute('data-failure', '');
+  await expectEvaluation(page, 304, 'none', 'none');
 });
 
 test('없는 폰트를 지정하면 font-not-ready 로 측정하지 않고, 되돌리면 다시 측정한다', async ({ page }) => {

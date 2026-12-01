@@ -54,6 +54,10 @@ const CASES: Case[] = [
   { name: '한국어 공백 없음 320px', text: KO_NO_SPACE, width: 320, height: 120, style: { ...BODY_STYLE, align: 'right' } },
   { name: '일본어 가나 공백 없음 240px', text: JA_KANA, width: 240, height: 120, style: BODY_STYLE },
   { name: '명시적 개행', text: 'first line\nsecond line', width: 480, height: 60, style: BODY_STYLE },
+  // 혼합 글꼴(2026-12-01 GS-01 N6) — U+2217 ∗ 는 Pretendard 에 없다. glyph-fallback 만으로 실패하지 않고 N5 와 같은 결과여야 한다
+  { name: '혼합 a∗ value body', text: 'Brightness a\u2217 value increased', width: 480, height: 60, style: BODY_STYLE },
+  { name: '혼합 줄 첫 글자 body', text: '\u2217one \u2217two \u2217three \u2217four \u2217five', width: 70, height: 160, style: BODY_STYLE },
+  { name: '혼합 여러 줄 title 600', text: 'a\u2217 value with b\u2217 and c\u2217 across lines', width: 200, height: 200, style: TITLE_STYLE },
 ];
 
 const SECTION = { sectionId: 9001, width: 600, height: 400 };
@@ -156,11 +160,12 @@ test.describe('render 계약', () => {
       reason: 'background-failed',
     });
     await expect(page.locator('[data-render-section]')).toHaveCount(0);
-    // Pretendard 에 없는 한자는 대체 폰트로 측정하지 않는다
-    expect(await render(page, { ...SECTION, backgroundUrl: WHITE_PNG, blocks: [renderBlock({ ...c, text: '実際の改行' })] })).toMatchObject({
-      ok: false,
-      reason: 'measurer-failed',
-    });
+    // Pretendard 에 없는 글자(한자 · U+2217)는 대체 폰트로 그린 그대로 성공한다 — glyph-fallback 은 실패 사유가 아니다(2026-12-01)
+    expect(await render(page, { ...SECTION, backgroundUrl: WHITE_PNG, blocks: [renderBlock({ ...c, text: '実際の改行 a\u2217 value' })] })).toMatchObject({ ok: true });
+    // 어떤 폰트로도 그리지 못하는 글자(.notdef)는 계속 실패다
+    const missing = await render(page, { ...SECTION, backgroundUrl: WHITE_PNG, blocks: [renderBlock({ ...c, text: 'a\u0379 value' })] });
+    expect(missing).toMatchObject({ ok: false, reason: 'measurer-failed' });
+    expect(missing.ok ? '' : missing.detail).toContain('glyph-missing');
     await expect(page.locator('[data-render-section]')).toHaveCount(0);
   });
 
