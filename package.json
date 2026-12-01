@@ -30,6 +30,7 @@
     "verify:n5-failed-drafts": "node --experimental-strip-types scripts/verify-n5-failed-drafts.mjs",
     "verify:n5-typeset": "node --experimental-strip-types scripts/verify-n5-typeset-rules.mjs",
     "verify:n5-final-output": "node --experimental-strip-types scripts/verify-n5-typeset-final-output.mjs",
+    "verify:n5-auto-height": "node --experimental-strip-types scripts/verify-n5-auto-height.mjs",
     "verify:library-adapter": "node --experimental-strip-types scripts/verify-library-adapter.mjs",
     "verify:library-view": "node --experimental-strip-types scripts/verify-library-view.mjs",
     "verify:msw-flag": "node --experimental-strip-types scripts/verify-msw-mocking-flag.mjs",
