@@ -160,13 +160,21 @@ test('겹침 진단 — 어떤 block이 어디서 겹치는지 보이고 실제 
   await expect(page.getByTestId('n5-overlap-block-9111')).toHaveCSS('border-top-style', 'dashed');
   await expect(page.getByTestId('n5-overlap-block-9111')).toHaveCSS('pointer-events', 'none');
 
+  // 겹침은 BE 와 같은 자동 높이 판정 박스(글 줄 상자 높이 · 0.5px 규칙 없음) 기준이다(2026-12-01 합의). 점선 상자가 상대 블록의 판정 박스다.
+  // 위치 · 폭은 논리 박스와 같고 높이만 글 높이로 바뀐다 — 그래서 겹친 높이는 논리 박스(클릭 영역) 교차보다 작을 수 있다
   const area = await box(page, 'n5-overlap-area-9111');
   const selected = await box(page, 'n5-block-overlay-9102');
   const other = await box(page, 'n5-block-overlay-9111');
-  expect(Math.round(area.x)).toBe(Math.round(Math.max(selected.x, other.x)));
-  expect(Math.round(area.y)).toBe(Math.round(Math.max(selected.y, other.y)));
-  expect(Math.round(area.width)).toBe(Math.round(other.width));
-  expect(Math.abs(area.height - (Math.min(selected.y + selected.height, other.y + other.height) - other.y))).toBeLessThanOrEqual(1);
+  const judged = await box(page, 'n5-overlap-block-9111');
+  expect(Math.round(judged.x)).toBe(Math.round(other.x));
+  expect(Math.round(judged.y)).toBe(Math.round(other.y));
+  expect(Math.round(judged.width)).toBe(Math.round(other.width));
+  expect(Math.round(area.x)).toBe(Math.round(Math.max(selected.x, judged.x)));
+  expect(Math.round(area.y)).toBe(Math.round(Math.max(selected.y, judged.y)));
+  expect(Math.round(area.width)).toBe(Math.round(judged.width));
+  expect(area.height).toBeGreaterThan(0);
+  expect(area.y + area.height).toBeLessThanOrEqual(judged.y + judged.height + 1);
+  console.log(`[overlap] 논리 박스 높이 ${other.height.toFixed(2)} · 판정 박스 높이 ${judged.height.toFixed(2)} · 겹침 높이 ${area.height.toFixed(2)}(화면 px)`);
   await page.screenshot({ path: test.info().outputPath('n5-overlap.png') });
 
   // hit testing은 그대로 — 겹친 영역을 누르면 DOM 순서대로 위에 있는 block이 잡힌다

@@ -5,7 +5,9 @@
  * 실행: npm run verify:n5-auto-height
  */
 
-import { computeAutoHeightOverlaps, computeN5AutoHeight } from '../lib/n5/auto-height.ts';
+import { readFileSync, readdirSync } from 'node:fs';
+
+import { applyAutoHeightOverflow, autoHeightJudgeBox, computeAutoHeightOverlaps, computeJudgeBoxOverlaps, computeN5AutoHeight } from '../lib/n5/auto-height.ts';
 
 let pass = 0;
 let fail = 0;
@@ -82,6 +84,67 @@ const u = { id: 5, result: computeN5AutoHeight({ savedBox: { x: 100, y: 150, wid
 const withU = computeAutoHeightOverlaps(1, [a, u]);
 check('측정 불가 블록은 저장 박스로 참여 · 원래 겹침은 grownOnly 아님', withU.overlaps.length === 1 && withU.grownOnly.length === 0);
 check('없는 선택 id → 빈 결과', computeAutoHeightOverlaps(99, [a, b]).overlaps.length === 0);
+
+console.log('\n[운영 연결] 내부 렌더 measure.overflow 를 자동 높이로(applyAutoHeightOverflow)');
+const sec = { width: 1000, height: 600 };
+/** 측정기 결과 모양(TypesetMeasureSuccess 필요한 필드만) — overflow 는 측정기의 저장 박스 판정 */
+const meas = (bbox, ink, over = {}) => ({ ok: true, coordinateSpace: 'section-local-original-px', bbox, fontPx: 16, fontWeight: 400, letterSpacingPx: 0, blockRect: null, domBounds: null, lines: [], ink, overflow: { left: false, right: false, top: false, bottom: ink ? ink.bottom > bbox.y + bbox.height : false, any: false, ...over } });
+const fix = (m) => ({ ...m, overflow: { ...m.overflow, any: m.overflow.left || m.overflow.right || m.overflow.top || m.overflow.bottom } });
+const B = (h, y = 100, w = 300) => ({ x: 100, y, width: w, height: h });
+const inkB = (bottom, top = 104) => ({ left: 102, top, right: 390, bottom });
+{
+  const r = applyAutoHeightOverflow(fix(meas(B(60), inkB(186))), 90, false, sec);
+  check('원본 bbox(60)가 실제 글(90)보다 작다 → 측정기는 아래 넘침, 운영 판정은 넘침 아님', r.ok && r.measure.overflow.bottom === false && r.measure.overflow.any === false && r.autoHeight === 90);
+  check('응답 구조 그대로 — bbox 는 저장 박스(높이 60), 다른 필드 유지', r.ok && r.measure.bbox.height === 60 && r.measure.fontPx === 16 && Object.keys(r.measure).join() === Object.keys(meas(B(60), inkB(186))).join());
+  const manual = applyAutoHeightOverflow(fix(meas(B(200), inkB(141))), 40, false, sec);
+  check('과거 수동 높이(200)는 판정을 가리지 않는다 — 글 40 · ink 아래 141 > 100+40 → 넘침', manual.ok && manual.measure.overflow.bottom === true && manual.measure.overflow.any === true);
+  const longer = applyAutoHeightOverflow(fix(meas(B(60), inkB(216))), 120, false, sec);
+  check('번역문만 길어짐(줄 상자 120) — 저장 높이 60 그대로, ink 216 ≤ 220 → 넘침 아님', longer.ok && !longer.measure.overflow.bottom && longer.measure.bbox.height === 60);
+  const moved = applyAutoHeightOverflow(fix(meas(B(90.4, 300), inkB(386, 304))), 90, false, sec);
+  check('박스 이동 후 저장(높이 90.4 = 화면 0.5px 안정화 값) — 판정은 y 300 + 줄 상자 90 = 390', moved.ok && moved.autoHeight === 90 && !moved.measure.overflow.bottom);
+  const moved2 = applyAutoHeightOverflow(fix(meas(B(90.4, 300), inkB(390.2, 304))), 90, false, sec);
+  check('같은 저장 높이 90.4 여도 ink 390.2 > 390 이면 넘침(저장 높이 기준 아님)', moved2.ok && moved2.measure.overflow.bottom === true);
+  const narrow = applyAutoHeightOverflow(fix(meas(B(60, 100, 150), inkB(256))), 160, false, sec);
+  check('폭 조절 후(줄 상자 160) — 자동 높이 160 으로 판정', narrow.ok && narrow.autoHeight === 160 && !narrow.measure.overflow.bottom);
+  const bottomClip = applyAutoHeightOverflow(fix(meas(B(30, 560), inkB(645, 564))), 90, false, sec);
+  check('섹션 하단 제한 — y 560 · 섹션 600 → 자동 높이 40, ink 645 > 600 → 넘침', bottomClip.ok && bottomClip.autoHeight === 40 && bottomClip.measure.overflow.bottom === true);
+  const hair = applyAutoHeightOverflow(fix(meas(B(60), inkB(190.115))), 90, false, sec);
+  check('0.5px 미만(0.115px) 실제 ink 넘침도 넘침(허용 오차 0)', hair.ok && hair.measure.overflow.bottom === true);
+  const exactEdge = applyAutoHeightOverflow(fix(meas(B(60), inkB(190))), 90, false, sec);
+  check('ink 아래 = y + 자동 높이 → 넘침 아님', exactEdge.ok && !exactEdge.measure.overflow.bottom);
+  const sides = applyAutoHeightOverflow(fix(meas(B(60), inkB(150), { left: true, top: true })), 90, false, sec);
+  check('좌·위 넘침은 측정기 값 그대로 유지', sides.ok && sides.measure.overflow.left && sides.measure.overflow.top && !sides.measure.overflow.right && sides.measure.overflow.any);
+  const empty = applyAutoHeightOverflow(fix(meas(B(60), null)), null, true, sec);
+  check('빈 글 → 넘침 없음 · 측정 결과 그대로', empty.ok && empty.measure.overflow.any === false && empty.autoHeight === null);
+  const unmeasured = applyAutoHeightOverflow(fix(meas(B(60), inkB(150))), null, false, sec);
+  check('글이 있는데 높이 측정 실패 → 실패(넘침 없음으로 바꾸지 않음)', !unmeasured.ok);
+  check('섹션 높이가 잘못되면 실패', !applyAutoHeightOverflow(fix(meas(B(60), inkB(150))), 90, false, { width: 1000, height: 0 }).ok);
+}
+
+console.log('\n[겹침] 판정 박스(0.5px 규칙 없음)');
+{
+  check('판정 박스 = 높이만 min(줄 상자, 섹션 − y)', JSON.stringify(autoHeightJudgeBox(B(60), 90.3, sec)) === JSON.stringify(B(90.3)) && autoHeightJudgeBox(B(60, 580), 90, sec).height === 20);
+  const one = { id: 1, savedBox: B(40, 100), judgeBox: autoHeightJudgeBox(B(40, 100), 70, sec) };
+  const two = { id: 2, savedBox: B(40, 150), judgeBox: autoHeightJudgeBox(B(40, 150), 40, sec) };
+  const r = computeJudgeBoxOverlaps(1, [one, two]);
+  check('한 블록 높이가 늘어 인접 블록과 겹침 — grownOnly 에 표시', r.overlaps.length === 1 && r.overlaps[0].blockId === 2 && r.grownOnly.join() === '2' && r.overlaps[0].intersection.height === 20);
+  const three = { id: 3, savedBox: B(40, 100), judgeBox: autoHeightJudgeBox(B(40, 100), 60.2, sec) };
+  const four = { id: 4, savedBox: B(40, 160), judgeBox: autoHeightJudgeBox(B(40, 160), 50, sec) };
+  const both = computeJudgeBoxOverlaps(3, [three, four]);
+  check('0.2px 늘어도 판정 박스로 겹침(0.5px 안정화 규칙 없음)', both.overlaps.length === 1 && Math.abs(both.overlaps[0].intersection.height - 0.2) < 1e-9);
+  check('두 블록 모두 대상 — 반대쪽 선택도 같은 겹침', computeJudgeBoxOverlaps(4, [three, four]).overlaps[0]?.blockId === 3);
+  check('렌더 대상 아닌 블록(호출자가 뺌)은 참여하지 않는다', computeJudgeBoxOverlaps(1, [one]).overlaps.length === 0);
+}
+
+console.log('\n[분리] A+ 측정 경로는 자동 높이 판정을 쓰지 않는다');
+{
+  const aplus = readdirSync(new URL('../lib/aplus/', import.meta.url)).filter((f) => f.endsWith('.ts'));
+  check('lib/aplus/*.ts 가 auto-height 를 불러오지 않는다(고정 슬롯 네 방향 판정 유지)', aplus.every((f) => !readFileSync(new URL(`../lib/aplus/${f}`, import.meta.url), 'utf8').includes('auto-height')));
+  const measurer = readFileSync(new URL('../lib/n5/typeset-measurement.ts', import.meta.url), 'utf8');
+  check('공통 측정기 overflow 는 저장 박스 기준 그대로(inkOverflowSides(ink, bbox))', measurer.includes('overflow: ink ? inkOverflowSides(ink, bbox) : NO_OVERFLOW_SIDES') && !measurer.includes('auto-height'));
+  const host = readFileSync(new URL('../app/internal/typeset-render/_components/render-host.tsx', import.meta.url), 'utf8');
+  check('원본 규격 내부 렌더만 applyAutoHeightOverflow 를 쓴다', host.includes('applyAutoHeightOverflow(measure, textHeightPx'));
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

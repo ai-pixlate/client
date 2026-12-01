@@ -1,9 +1,11 @@
 /**
- * N5 자동 높이 공통 계산(준비 단계 · 운영 화면·BE 연결 없음) — 순수 함수(scripts/verify-n5-auto-height.mjs).
+ * N5 자동 높이 공통 계산 — 순수 함수(scripts/verify-n5-auto-height.mjs).
  *
  * PM 승인 정책(2026-12-01): 박스 높이는 실제 텍스트 줄 수로 자동 계산, 이미지 경계 이탈은 별도 판정,
- * 기존 저장 높이는 일괄 변경하지 않는다.
- * BE 제안 산식(최종 계약 전):
+ * 기존 저장 높이는 일괄 변경하지 않는다. 자동 높이 기준 아래쪽 넘침 판정 PM 동의 · BE 제안(FE 측정 엔진에서 처리, 2026-12-01).
+ * 운영 연결: 원본 규격 내부 렌더(/internal/typeset-render)가 applyAutoHeightOverflow 로 measure.overflow 를 정한다.
+ * A+ 는 고정 슬롯 상자 네 방향 판정이라 쓰지 않는다 — 공통 측정기(openTypesetMeasurer().measure)의 overflow 는 여전히 저장 박스 기준이다.
+ * 산식:
  *   자동 높이 = min(textHeightPx, 섹션 높이 − y)
  *   하단 넘침 = ink.bottom > y + 자동 높이   (허용 오차 0)
  *   좌·우·위 넘침 = 기존 기준(저장 박스, inkOverflowSides) 유지
@@ -18,6 +20,7 @@
 import type { BoundingBox } from '../api/types';
 import { fitBoxToTextHeight } from './layout-edit.ts';
 import { computeBlockOverlaps, type BlockOverlap } from './overlap.ts';
+import type { TypesetMeasureSuccess } from './typeset-measurement.ts';
 import { inkOverflowSides, type InkBounds, type OverflowSides } from './typeset-rules.ts';
 import type { Size } from './viewport';
 
@@ -64,8 +67,8 @@ export function computeN5AutoHeight(input: N5AutoHeightInput): N5AutoHeightResul
     return { status: 'unmeasurable', savedBox, autoHeight: null, judgeBox: savedBox, displayBox: savedBox, clippedBySection: null, overflow: null };
   }
   const available = Math.max(0, section.height - savedBox.y);
-  const autoHeight = Math.min(textHeightPx, available);
-  const judgeBox: BoundingBox = { ...savedBox, height: autoHeight };
+  const judgeBox = autoHeightJudgeBox(savedBox, textHeightPx, section);
+  const autoHeight = judgeBox.height;
   const displayBox = fitBoxToTextHeight(savedBox, textHeightPx, section).box;
   let overflow: OverflowSides = { ...NONE };
   if (ink) {
@@ -74,6 +77,28 @@ export function computeN5AutoHeight(input: N5AutoHeightInput): N5AutoHeightResul
     overflow = { left: kept.left, right: kept.right, top: kept.top, bottom, any: kept.left || kept.right || kept.top || bottom };
   }
   return { status: 'measured', savedBox, autoHeight, judgeBox, displayBox, clippedBySection: textHeightPx > available, overflow };
+}
+
+/** 판정용 자동 높이 박스 — 저장(논리) 박스의 높이만 min(textHeightPx, 섹션 높이 − y)(0 미만이면 0)로 바꾼다. 0.5px 규칙 없음 */
+export function autoHeightJudgeBox(savedBox: BoundingBox, textHeightPx: number, section: Size): BoundingBox {
+  return { ...savedBox, height: Math.min(textHeightPx, Math.max(0, section.height - savedBox.y)) };
+}
+
+/**
+ * 판정 박스끼리 겹침(진단 · 화면 확인용 — 서버 판정 필드 없음, 확정 차단 조건 아님).
+ * blocks 는 렌더 대상만 넘긴다(제외 섹션 · 렌더 대상 아닌 블록은 호출자가 뺀다). grownOnly = 저장 박스끼리는 안 겹쳤는데 자동 높이로 생긴 겹침.
+ */
+export function computeJudgeBoxOverlaps(
+  selectedId: number,
+  blocks: readonly { id: number; savedBox: BoundingBox; judgeBox: BoundingBox }[],
+): { overlaps: BlockOverlap[]; grownOnly: number[] } {
+  const selected = blocks.find((b) => b.id === selectedId);
+  if (!selected) return { overlaps: [], grownOnly: [] };
+  const judged = computeBlockOverlaps({ id: selectedId, bbox: selected.judgeBox }, blocks.map((b) => ({ id: b.id, bbox: b.judgeBox })));
+  const saved = new Set(
+    computeBlockOverlaps({ id: selectedId, bbox: selected.savedBox }, blocks.map((b) => ({ id: b.id, bbox: b.savedBox }))).map((o) => o.blockId),
+  );
+  return { overlaps: judged, grownOnly: judged.map((o) => o.blockId).filter((id) => !saved.has(id)) };
 }
 
 /**
@@ -85,17 +110,27 @@ export function computeAutoHeightOverlaps(
   selectedId: number,
   blocks: readonly { id: number; result: N5AutoHeightResult }[],
 ): { overlaps: BlockOverlap[]; grownOnly: number[] } {
-  const selected = blocks.find((b) => b.id === selectedId);
-  if (!selected) return { overlaps: [], grownOnly: [] };
-  const judged = computeBlockOverlaps(
-    { id: selectedId, bbox: selected.result.judgeBox },
-    blocks.map((b) => ({ id: b.id, bbox: b.result.judgeBox })),
-  );
-  const saved = new Set(
-    computeBlockOverlaps(
-      { id: selectedId, bbox: selected.result.savedBox },
-      blocks.map((b) => ({ id: b.id, bbox: b.result.savedBox })),
-    ).map((o) => o.blockId),
-  );
-  return { overlaps: judged, grownOnly: judged.map((o) => o.blockId).filter((id) => !saved.has(id)) };
+  return computeJudgeBoxOverlaps(selectedId, blocks.map((b) => ({ id: b.id, savedBox: b.result.savedBox, judgeBox: b.result.judgeBox })));
+}
+
+/**
+ * 원본 규격 측정 결과의 넘침을 자동 높이 기준으로 정한다(운영 내부 렌더 경로).
+ * - 좌·우·위는 측정기 판정(저장 박스) 그대로, 아래만 ink.bottom > y + min(textHeightPx, 섹션 높이 − y) — 허용 오차 0.
+ * - 응답 구조는 그대로다(measure.bbox 는 저장 박스, overflow 필드 이름·모양 같음). 0.5px 화면 안정화 규칙은 쓰지 않는다.
+ * - 글이 있는데 줄 상자 높이를 못 재면 실패(넘침 없음으로 바꾸지 않는다). 빈 글은 넘침 없음.
+ */
+export function applyAutoHeightOverflow(
+  measure: TypesetMeasureSuccess,
+  textHeightPx: number | null,
+  textEmpty: boolean,
+  section: Size,
+): { ok: true; measure: TypesetMeasureSuccess; autoHeight: number | null } | { ok: false; detail: string } {
+  if (!(section.height > 0) || !Number.isFinite(section.height)) return { ok: false, detail: `섹션 높이 ${section.height}` };
+  const result = computeN5AutoHeight({ savedBox: measure.bbox, textHeightPx, ink: measure.ink, textEmpty, section });
+  if (result.status === 'unmeasurable') return { ok: false, detail: `자동 높이를 잴 수 없음(textHeightPx=${String(textHeightPx)})` };
+  if (result.status === 'empty') return { ok: true, measure, autoHeight: null };
+  // 좌·우·위는 측정기 값 그대로 둔다(같은 inkOverflowSides 결과지만 측정기 판정을 정본으로 유지)
+  const bottom = result.overflow.bottom;
+  const { left, right, top } = measure.overflow;
+  return { ok: true, measure: { ...measure, overflow: { left, right, top, bottom, any: left || right || top || bottom } }, autoHeight: result.autoHeight };
 }

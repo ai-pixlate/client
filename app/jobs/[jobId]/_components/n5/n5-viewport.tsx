@@ -11,6 +11,7 @@ import type { SectionInputSync } from '@/lib/n5/adapter';
 import { resolvePreviewSectionDisplay, type PreviewSectionDisplaySource } from '@/lib/n5/preview-state';
 import type { TypesetFontGate } from './use-typeset-font-gate';
 import { sectionImageKind, useStableSectionImages, type SectionImageRequest } from './use-stable-section-images';
+import { computeJudgeBoxOverlaps } from '@/lib/n5/auto-height';
 import { computeBlockOverlaps, type BlockOverlap } from '@/lib/n5/overlap';
 import { JobMetaTags } from '../job-meta-tags';
 import type { BlockViewModel, JobMetaViewModel, PreviewSectionViewModel, PreviewViewModel, SectionStatusViewModel } from '@/lib/n5/adapter';
@@ -1844,16 +1845,27 @@ export function N5Viewport({
   // 선택 block의 Auto Height 가능 여부와 지금 박스의 넘침. 잴 수 없으면 null이고 자유 크기 조절을 쓴다
   const selectedAutoFit =
     viewMode === 'translated' && selectedBlockForOverlap?.bbox ? fitAutoHeight(selectedBlockForOverlap, selectedBlockForOverlap.bbox) : null;
-  const overlapDiagnostic =
-    isOverlapDebug && selectedBlockForOverlap?.bbox
-      ? {
-          sectionId: selectedBlockForOverlap.sectionId,
-          overlaps: computeBlockOverlaps(
-            { id: selectedBlockForOverlap.id, bbox: selectedBlockForOverlap.bbox },
-            blocks.filter((b) => b.sectionId === selectedBlockForOverlap.sectionId),
-          ),
-        }
-      : null;
+  // 「번역 후」는 BE 와 같은 자동 높이 판정 박스(0.5px 규칙 없음)로 겹침을 본다 — 렌더 대상 블록만(제외 섹션 · 편집 불가 · 빈 번역문 제외).
+  // 화면 확인용이며 확정 차단 조건이 아니다(서버 겹침 판정 필드 없음)
+  const overlapDiagnostic = (() => {
+    if (!isOverlapDebug || !selectedBlockForOverlap?.bbox) return null;
+    const sectionId = selectedBlockForOverlap.sectionId;
+    if (viewMode !== 'translated') {
+      return {
+        sectionId,
+        overlaps: computeBlockOverlaps(
+          { id: selectedBlockForOverlap.id, bbox: selectedBlockForOverlap.bbox },
+          blocks.filter((b) => b.sectionId === sectionId),
+        ),
+      };
+    }
+    const judged = blocks.flatMap((b) => {
+      if (b.sectionId !== sectionId || !b.bbox) return [];
+      const judgeBox = editSession.autoHeightJudgeBoxOf(b, b.bbox);
+      return judgeBox ? [{ id: b.id, savedBox: b.bbox, judgeBox }] : [];
+    });
+    return { sectionId, overlaps: computeJudgeBoxOverlaps(selectedBlockForOverlap.id, judged).overlaps };
+  })();
 
   const consumeDragClick = useCallback(() => {
     const pending = dragClickPendingRef.current;

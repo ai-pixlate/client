@@ -29,6 +29,7 @@ import {
   type N5EditEvent,
   type N5EditSession,
 } from '@/lib/n5/history';
+import { autoHeightJudgeBox } from '@/lib/n5/auto-height';
 import { fitBoxToTextHeight, isSameBox, pruneBlockDrafts, stepFontScale, type N5FontScaleValue } from '@/lib/n5/layout-edit';
 import {
   isLayoutRenderTarget,
@@ -150,6 +151,8 @@ export interface N5EditSessionApi {
   commitBoxEdit: (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox) => void;
   /** 이 박스·배율에서 조판이 요구하는 높이로 맞춘 결과. 잴 수 없으면 null — 그 블록은 폭만 바꾸고 높이를 그대로 둔다 */
   fitAutoHeight: (block: BlockViewModel, box: BoundingBox) => { box: BoundingBox; overflow: boolean } | null;
+  /** 겹침 계산용 자동 높이 판정 박스(0.5px 규칙 없음). 렌더 대상이 아니면 null, 높이를 못 재면 주어진 박스 그대로 */
+  autoHeightJudgeBoxOf: (block: BlockViewModel, box: BoundingBox) => BoundingBox | null;
   /** blockId → 절대 글자 배율 초안. 항목이 없으면 저장 입력의 fontScale(getBaseFontScale) 이다 — 저장하지 않는다 */
   fontScaleDrafts: ReadonlyMap<number, number>;
   /** [+][-] 한 번 — 박스와 배율을 함께 바꾸고 이력 1단계를 남긴다 */
@@ -449,13 +452,13 @@ export function useN5EditSession({
     };
   }, []);
 
-  /** 주어진 글·박스·배율로 Auto Height 를 계산한다. 잴 수 없으면 null */
-  const fitForText = useCallback(
+  /** 주어진 글·박스·배율로 조판 규칙대로 줄바꿈한 줄 상자 높이(원본 px). 잴 수 없으면 null */
+  const measureNeededHeight = useCallback(
     (block: BlockViewModel, text: string, box: BoundingBox, fontScale: number, section: PreviewSectionViewModel | undefined) => {
       const serverStyle = block.renderBinding?.style ?? null;
       if (!measurer || !section || !isTypesetRole(block.role)) return null;
       if (serverStyle && !isFontReady(serverStyle)) return null;
-      const needed = measurer.measureTextHeight({
+      return measurer.measureTextHeight({
         text,
         role: block.role,
         sourceImageWidth: section.width,
@@ -464,9 +467,33 @@ export function useN5EditSession({
         textAlign: block.textAlign,
         serverStyle,
       });
-      return needed === null ? null : fitBoxToTextHeight(box, needed, section);
     },
     [measurer, isFontReady],
+  );
+
+  /** 주어진 글·박스·배율로 Auto Height 를 계산한다(화면·저장 안정화 — 0.5px 이하 변화 무시). 잴 수 없으면 null */
+  const fitForText = useCallback(
+    (block: BlockViewModel, text: string, box: BoundingBox, fontScale: number, section: PreviewSectionViewModel | undefined) => {
+      const needed = measureNeededHeight(block, text, box, fontScale, section);
+      return needed === null || !section ? null : fitBoxToTextHeight(box, needed, section);
+    },
+    [measureNeededHeight],
+  );
+
+  /**
+   * 겹침 계산용 자동 높이 판정 박스 — min(줄 상자 높이, 섹션 높이 − y), 0.5px 규칙 없음(lib/n5/auto-height.ts autoHeightJudgeBox).
+   * 렌더 대상이 아니면(제외 섹션 · 편집 불가 블록 · 빈 번역문) null. 높이를 못 재면 논리 박스 그대로(추정하지 않는다).
+   */
+  const autoHeightJudgeBoxOf = useCallback(
+    (block: BlockViewModel, box: BoundingBox) => {
+      const section = sections.find((candidate) => candidate.id === block.sectionId);
+      if (!section || section.bucket === 'exclude' || !block.editable) return null;
+      const text = translationDrafts.get(block.id)?.draft ?? block.translatedText;
+      if (text.trim() === '') return null;
+      const needed = measureNeededHeight(block, text, box, fontScaleDrafts.get(block.id) ?? getBaseFontScale(block), section);
+      return needed === null ? box : autoHeightJudgeBox(box, needed, section);
+    },
+    [measureNeededHeight, sections, translationDrafts, fontScaleDrafts],
   );
 
   const fitAutoHeight = useCallback(
@@ -1069,6 +1096,7 @@ export function useN5EditSession({
     setBboxDraft: setDragBox,
     commitBoxEdit,
     fitAutoHeight,
+    autoHeightJudgeBoxOf,
     fontScaleDrafts,
     changeFontScale,
     setLayoutDragging,

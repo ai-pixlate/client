@@ -326,6 +326,8 @@ console.log('\n[Auto Height] 줄바꿈 높이로 박스 맞추기');
   check('section 아래를 넘으면 윗변을 유지하고 경계까지만 늘리며 overflow 를 알린다', over.box.y === 100 && over.box.height === 300 && over.overflow);
   const exact = fitBoxToTextHeight(box, 300, section);
   check('경계와 정확히 같으면 overflow 가 아니다', exact.box.height === 300 && !exact.overflow);
+  const hair = fitBoxToTextHeight(box, 300.3, section);
+  check('섹션 아래를 0.5px 미만(0.3px) 넘어도 overflow 다(판정에 0.5px 규칙 없음)', hair.overflow && hair.box.height === 300);
 }
 
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}\n`);

@@ -302,7 +302,7 @@ export const N5_AUTO_HEIGHT_EPSILON_PX = 0.5;
 
 /**
  * Auto Height — 줄바꿈 결과가 요구하는 높이로 박스를 맞춘다. 윗변·좌우는 그대로다.
- * 박스는 섹션을 넘지 않는다는 기존 규칙(F-CFM-15)을 유지해 아래 경계까지만 늘리고, 모자란 높이는 overflow 로 알린다.
+ * 박스는 섹션을 넘지 않는다는 기존 규칙(F-CFM-15)을 유지해 아래 경계까지만 늘리고, 모자란 높이는 overflow 로 알린다(허용 오차 0).
  * 글자를 줄이거나 자르지 않는다. 호출부는 needed 를 브라우저 측정값으로 넘긴다.
  */
 export function fitBoxToTextHeight(
@@ -312,7 +312,8 @@ export function fitBoxToTextHeight(
 ): { box: BoundingBox; overflow: boolean } {
   const available = section.height - box.y;
   const height = Math.min(needed, available);
-  const overflow = needed > available + N5_AUTO_HEIGHT_EPSILON_PX;
+  // 넘침 판정에는 0.5px 안정화 규칙을 쓰지 않는다(허용 오차 0 — 2026-12-01 자동 높이 판정 합의). 0.5px 는 박스 높이 떨림 방지에만 쓴다
+  const overflow = needed > available;
   if (Math.abs(height - box.height) <= N5_AUTO_HEIGHT_EPSILON_PX) return { box, overflow };
   return { box: { ...box, height }, overflow };
 }
