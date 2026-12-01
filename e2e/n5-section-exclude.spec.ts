@@ -32,17 +32,39 @@ function countPreviewGets(page: Page) {
   return counter;
 }
 
-/** 섹션 PATCH 를 가로챈다 — mode='fail' 은 500, mode='delay' 는 ms 만큼 늦게 원래 요청을 보낸다 */
-async function interceptSectionPatch(page: Page, mode: 'fail' | 'delay', ms = 0) {
+/**
+ * 섹션 PATCH 를 가로챈다 — mode='fail' 은 500, mode='delay' 는 ms 만큼 늦게 원래 요청을 보낸다.
+ * mode='uncertain' 은 ms 뒤 500 INTERNAL_ERROR(결과 불명 — 503 거절과 다르다)이고, 보낸 Idempotency-Key·본문을 남기며 __restoreSectionFetch 로 풀 수 있다
+ */
+async function interceptSectionPatch(page: Page, mode: 'fail' | 'delay' | 'uncertain', ms = 0) {
   await page.evaluate(
     ({ mode, ms }) => {
-      const w = window as unknown as { __sectionPatchCalls: number };
+      const w = window as unknown as { __sectionPatchCalls: number; __sectionAttempts: { key: string | null; body: string }[]; __restoreSectionFetch: () => void };
       w.__sectionPatchCalls = 0;
+      w.__sectionAttempts = [];
       const originalFetch = window.fetch.bind(window);
+      w.__restoreSectionFetch = () => {
+        window.fetch = originalFetch;
+      };
       window.fetch = (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         if (init?.method === 'PATCH' && /\/sections\/\d+$/.test(url)) {
           w.__sectionPatchCalls += 1;
+          w.__sectionAttempts.push({ key: new Headers(init.headers).get('Idempotency-Key'), body: String(init.body ?? '') });
+          if (mode === 'uncertain') {
+            return new Promise<Response>((resolve) =>
+              setTimeout(
+                () =>
+                  resolve(
+                    new Response(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'mock 결과 불명', retryable: true, traceId: 't' } }), {
+                      status: 500,
+                      headers: { 'Content-Type': 'application/json' },
+                    }),
+                  ),
+                ms,
+              ),
+            );
+          }
           if (mode === 'fail') {
             return Promise.resolve(
               new Response(
@@ -213,6 +235,50 @@ test.describe('N5 섹션 제외·되돌리기 — 서버 저장', () => {
     await expect(page.getByTestId('n5-section-save-error-503')).toHaveText(FAILURE_NOTICE);
     await expect(page.getByTestId('n5-section-excluded-503')).toBeVisible();
   });
+
+  // PM 2026-12-01 — 결과 불명(500 INTERNAL_ERROR · 연결 끊김)은 같은 키·같은 본문으로 한 번 재확인하고, 그동안 잠근다([저장하러 가기] 비활성).
+  // 재확인도 결과 불명이면 저장 실패 — 섹션은 마지막 확인 상태(서버 /preview)로 두고 안내한다. 제외됐다고 단정하지 않는다
+  for (const c of [
+    { name: '제외', sectionId: 501, button: 'n5-section-exclude-501', action: 'exclude', excludedAfterFailure: false },
+    { name: '되돌리기', sectionId: 503, button: 'n5-section-restore-503', action: 'restore', excludedAfterFailure: true },
+  ] as const) {
+    test(`${c.name} 결과 불명(500) → 같은 키 재확인 · 확인 중 잠금 → 재확인도 실패하면 마지막 확인 상태 · 안내 · 다시 요청 가능(새 키)`, async ({ page }) => {
+      await interceptSectionPatch(page, 'uncertain', 1_500);
+      await page.getByTestId(c.button).click();
+
+      // 확인 중 — 저장 잠금 · [저장하러 가기] 비활성
+      const notice = page.getByTestId('n5-uncertain-save-notice');
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveAttribute('data-status', 'checking');
+      await expect(page.getByTestId('n5-confirm-button')).toBeDisabled();
+
+      // 재확인도 결과 불명 → 저장 실패. 「확인하지 못함」 대기 · [서버 상태 다시 확인]은 없다
+      await expect(page.getByTestId(`n5-section-save-error-${c.sectionId}`)).toHaveText(FAILURE_NOTICE, { timeout: 20_000 });
+      await expect(notice).toHaveCount(0);
+      await expect(page.getByTestId('n5-uncertain-save-retry')).toHaveCount(0);
+      const attempts = await page.evaluate(() => (window as unknown as { __sectionAttempts: { key: string | null; body: string }[] }).__sectionAttempts);
+      expect(attempts).toHaveLength(2); // 첫 전송 + 재확인 1회(500 은 503 거절과 달리 다시 보낸다)
+      expect(new Set(attempts.map((a) => a.key)).size).toBe(1);
+      expect(new Set(attempts.map((a) => a.body)).size).toBe(1);
+      expect(JSON.parse(attempts[0].body).action).toBe(c.action);
+      // 마지막 확인 상태 그대로(제외 성공으로 처리하지 않는다) · 잠금 해제
+      await expect(page.getByTestId(`n5-section-excluded-${c.sectionId}`)).toHaveCount(c.excludedAfterFailure ? 1 : 0);
+      await expect(page.getByTestId(c.button)).toBeEnabled();
+
+      // 다시 요청 — 새 사용자 조작이라 새 키
+      await page.evaluate(() => (window as unknown as { __restoreSectionFetch: () => void }).__restoreSectionFetch());
+      const patches = trackSectionPatches(page);
+      const keys: (string | null)[] = [];
+      page.on('request', (req) => {
+        if (req.method() === 'PATCH' && /\/sections\/\d+$/.test(req.url())) keys.push(req.headers()['idempotency-key'] ?? null);
+      });
+      await page.getByTestId(c.button).click();
+      await expect.poll(() => patches.length).toBe(1);
+      expect(keys[0]).not.toBe(attempts[0].key);
+      await expect(page.getByTestId(`n5-section-excluded-${c.sectionId}`)).toHaveCount(c.excludedAfterFailure ? 0 : 1);
+      await expect(page.getByTestId(`n5-section-save-error-${c.sectionId}`)).toHaveCount(0);
+    });
+  }
 
   test('저장 중에는 같은 섹션 추가 요청이 없고, 다른 섹션은 막지 않는다', async ({ page }) => {
     await interceptSectionPatch(page, 'delay', 1500);

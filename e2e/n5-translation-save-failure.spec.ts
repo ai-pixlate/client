@@ -20,9 +20,10 @@ const ROLLBACK_NOTICE = '변경 사항을 저장하지 못했습니다. 마지�
  * - 'rejected' — 503 SERVICE_UNAVAILABLE: 서버가 아무것도 적용하지 않았다(거절). 칸은 바로 다시 저장할 수 있다
  * - 'network'  — 응답 없이 reject: 서버가 반영했는지 알 수 없다(결과 불명). 같은 키·같은 본문으로 한 번 다시 보내 확인하는 동안 잠근다.
  *   재확인도 결과 불명이면 저장 실패로 끝낸다(PM 2026-12-01). 확인 중 화면을 볼 수 있게 실패를 NETWORK_FAIL_DELAY_MS 뒤에 낸다
+ * - 'http500'  — 500 INTERNAL_ERROR: network 와 같은 결과 불명이다(503 거절로 바꿔 보지 않는다)
  * 가로챈 요청의 Idempotency-Key 와 본문을 남긴다. 해제 함수를 window 에 둔다
  */
-async function failBlockPatch(page: Page, mode: 'rejected' | 'network') {
+async function failBlockPatch(page: Page, mode: 'rejected' | 'network' | 'http500') {
   await page.evaluate((mode) => {
     const w = window as unknown as { __restoreFetch: () => void; __attempts: { key: string | null; body: string }[] };
     w.__attempts = [];
@@ -33,6 +34,13 @@ async function failBlockPatch(page: Page, mode: 'rejected' | 'network') {
         w.__attempts.push({ key: new Headers(init.headers).get('Idempotency-Key'), body: String(init.body ?? '') });
         if (mode === 'network') {
           return new Promise<Response>((_, reject) => setTimeout(() => reject(new TypeError('Failed to fetch')), 1_500));
+        }
+        if (mode === 'http500') {
+          // 일반 500 — 커밋 여부를 알 수 없다(결과 불명). 503 SERVICE_UNAVAILABLE 거절과 다르다
+          const body = JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'mock 결과 불명', retryable: true, traceId: 't' } });
+          return new Promise<Response>((resolve) =>
+            setTimeout(() => resolve(new Response(body, { status: 500, headers: { 'Content-Type': 'application/json' } })), 1_500),
+          );
         }
         return Promise.resolve(
           new Response(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'mock 거절', retryable: true, traceId: 't' } }), {
@@ -175,4 +183,42 @@ test('배치 저장 결과 불명(network) → 재확인도 실패하면 확정�
   await expect.poll(async () => Math.round((await overlay.boundingBox())!.x - server.x)).toBe(0);
   await expect.poll(async () => Math.round((await overlay.boundingBox())!.y - server.y)).toBe(0);
   await expect(page.getByTestId('n5-uncertain-save-notice')).toHaveCount(0);
+});
+
+test('번역문 저장 500 INTERNAL_ERROR → 결과 불명(503 거절과 다름) · 같은 키·본문 재확인 · 확인 중 잠금 → 재확인도 실패하면 저장 실패 · 입력 유지 · 다시 저장 가능', async ({ page }) => {
+  await reachN5(page);
+  const editor = page.getByTestId(`n5-block-editor-${BLOCK}`);
+  const save = page.getByTestId(`n5-block-save-${BLOCK}`);
+  await editor.scrollIntoViewIfNeeded();
+
+  await failBlockPatch(page, 'http500');
+  await editor.fill('Draft with 500');
+  await save.click();
+
+  const notice = page.getByTestId('n5-uncertain-save-notice');
+  await expect(notice).toHaveAttribute('data-status', 'checking');
+  await expect(save).toHaveText('저장 중…');
+  await expect(page.getByTestId('n5-confirm-button')).toBeDisabled();
+
+  await expect(notice).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByTestId('n5-uncertain-save-retry')).toHaveCount(0);
+  const tried = await attempts(page);
+  expect(tried).toHaveLength(2); // 503 거절은 1회로 끝나지만 500 은 같은 기록으로 한 번 더 확인한다
+  expect(new Set(tried.map((t) => t.key)).size).toBe(1);
+  expect(new Set(tried.map((t) => t.body)).size).toBe(1);
+  await expect(editor).toHaveValue('Draft with 500');
+  await expect(page.getByTestId(`n5-block-row-${BLOCK}`)).toContainText(UNCONFIRMED_MESSAGE);
+  await expect(save).toBeEnabled();
+  await expect(page.getByText(ROLLBACK_NOTICE)).toHaveCount(0);
+
+  const sent: { body: string; key: string | null }[] = [];
+  page.on('request', (req) => {
+    if (req.method() === 'PATCH' && req.url().endsWith(`/blocks/${BLOCK}`)) sent.push({ body: req.postData() ?? '', key: req.headers()['idempotency-key'] ?? null });
+  });
+  await page.evaluate(() => (window as unknown as { __restoreFetch: () => void }).__restoreFetch());
+  await save.click();
+  await expect.poll(() => sent.length, { timeout: 20_000 }).toBe(1);
+  expect(sent[0].key).not.toBe(tried[0].key);
+  expect(JSON.parse(sent[0].body).trans1).toBe('Draft with 500');
+  await expect(save).toBeDisabled();
 });
