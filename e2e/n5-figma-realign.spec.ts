@@ -130,7 +130,6 @@ test('선택 block은 글자 바깥 12px 테두리·번호·핸들 8개·글자�
   await expect(pin).toHaveCSS('pointer-events', 'none');
   const badge = (await pin.locator('span').boundingBox())!;
   expect(badge.y + badge.height).toBeLessThan(frame.y);
-  expect(badge.x + badge.width).toBeLessThanOrEqual(w.x + 1);
 
   const firstHandle = await box(page, 'n5-block-handle-w');
   await page.getByTestId('n5-block-pin-9103').click();

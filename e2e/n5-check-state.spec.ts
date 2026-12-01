@@ -212,7 +212,10 @@ for (const finalB of ['settled', 'failed'] as const) {
     const tasksAtASettled = (await ctl(page)).tasksGets;
     await expect(page.getByTestId(`n5-block-check-${BLOCK_B}`)).toHaveText('확인 중');
     await expect(confirm).toBeDisabled();
-    await expect(notice).toHaveText('번역문 검사가 끝나면 저장할 수 있습니다.');
+    // 저장 차단 안내는 막는 블록마다 한 줄(Figma 1702:11583 — 섹션 N -M · 확인 중 · 끝나면 저장할 수 있습니다). 버튼 title 은 검사 안내
+    await expect(notice.getByTestId(`n5-confirm-block-row-${BLOCK_B}`)).toContainText('확인 중');
+    await expect(notice.getByTestId(`n5-confirm-block-row-${BLOCK_B}`)).toContainText('끝나면 저장할 수 있습니다');
+    await expect(confirm).toHaveAttribute('title', '번역문 검사가 끝나면 저장할 수 있습니다.');
     await expect.poll(async () => (await ctl(page)).tasksGets - tasksAtASettled, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
     await expect(confirm).toBeDisabled();
     expect((await ctl(page)).confirmPosts).toBe(1);

@@ -31,7 +31,10 @@ test('N1에서 N5 검수 화면까지 기본 작업 흐름을 완료한다', asy
   await page.goto(`/jobs/new?brandId=${MOCK_BRAND_ID}`);
 
   await expect(page.getByTestId('job-header-title')).toHaveText('이미지 정보 입력');
-  await expect(page.getByRole('combobox')).toHaveCount(3);
+  // 국가 · 언어 + 판매 사이트(F-CH-12) · 규격 판매처(F-CH-02, eb9cef4) — 이름을 남겨 무엇이 늘었는지 드러낸다
+  console.log(`[n1-combobox] ${JSON.stringify(await page.getByRole('combobox').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') ?? el.id ?? el.getAttribute('name'))))}`);
+  await expect(page.locator('#n1-sales-site-select')).toBeVisible();
+  await expect(page.getByRole('combobox')).toHaveCount(4);
   await expect(page.getByLabel('파일 선택')).toBeAttached();
   await expect(page.getByRole('button', { name: '다음' })).toBeVisible();
 
