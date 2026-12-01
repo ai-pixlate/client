@@ -138,6 +138,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:msw-flag` | `isApiMockingEnabled()`(MSW on/off SSOT)가 `NEXT_PUBLIC_API_MOCKING` 값 조합에서 `NODE_ENV`와 무관하게 정확히 동작하는지 자동 검증 (브라우저 불필요) |
 | `npm run verify:displayed-progress` | N2·N4 처리 화면 표시 %(관측 단계는 상한만 염·점프·감소 없음·처리 중 100 없음·실패 시 멈춤·완료 응답 뒤 100 표시) 순수 계산 자동 검증 (브라우저 불필요) |
 | `npm run verify:n1-category` | N1 카테고리 트리(GET /master/categories → 트리, 하위 없는 항목만 leaf)와 [다음] 진행 조건 순수 함수 자동 검증 (브라우저 불필요) |
+| `npm run verify:n1-sales-site` | N1 판매 사이트 저장 계약 준비(BE 제안 · OpenAPI 미확정 · 운영 전송 없음) — 목록 조회 실패≠빈 목록·서버 미지원, `salesSite` 속성 없음≠null, 생성 생략·수정 생략(유지)/null(해제), N2 중단 뒤 복원·목록에 없는 값, `details.fields[].loc` 오류 판별 (브라우저 불필요) |
 | `npm run verify:login-form` | G1 로그인 보조 문구 GIF 대비 판별(주황 판별·글자 전환 기준·cover 좌표), 개발용 자동 로그인 제외 경로 순수 함수 자동 검증 (브라우저 불필요) |
 | `npm run verify:auth-session` | 인증 세션 FE 로직 자동 검증 — refresh single-flight·`/auth/me` 계정 확인·`refresh_rotated` 복구 상한·503과 세션 종료 구분·탭 사이 알림(토큰 미포함)·소셜 시작/콜백 중복 방어·로그아웃 전용 처리와 logout pending (브라우저 불필요) |
 | `npm run verify:auth-n5-switch` | N5 섹션 제외/복원 저장 중 계정 전환 검증 — 이전 계정의 늦은 응답·rollback·invalidate 가 새 계정 캐시에 반영되지 않음, 401 뒤 계정이 바뀌면 원 요청을 새 토큰으로 다시 보내지 않음, 같은 계정으로 다시 들어오면 서버 정본을 조회 (실제 QueryClient·인증 실행부, 서버는 fetch 대역, 브라우저 불필요) |

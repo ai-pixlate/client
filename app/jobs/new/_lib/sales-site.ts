@@ -61,3 +61,83 @@ export function writeSalesSiteConfirmSkipped(storage: Pick<Storage, 'setItem'> |
 export function needsSalesSiteConfirm(salesSite: SalesSite | null, skipped: boolean): boolean {
   return salesSite === null && !skipped;
 }
+
+/* ------------------------------------------------------------------ *
+ * 저장 계약 준비(BE 제안 2026-12-01 — 공개 OpenAPI 미확정 · 생성 타입 미반영). 운영 전송은 N1_SALES_SITE_SERVER_RELEASED 가
+ * true 가 되고(BE 배포 · OpenAPI 확정 확인 뒤) 화면이 이 함수들로 바뀔 때까지 하지 않는다. 채널 정책 검사 완료를 뜻하지 않는다.
+ *   JobCreate · JobPatch · Job.salesSite: string | null · 코드 'amazon' · 목록 GET /master/sales-sites [{ code, name }]
+ *   생성: 생략 · null = 미선택 / 수정: 생략 = 유지 · null = 해제 · 값 = 선택 / 오류: 400 VALIDATION_ERROR details.fields[].loc = ['body','salesSite']
+ * ------------------------------------------------------------------ */
+
+export interface SalesSiteMasterItem {
+  code: string;
+  name: string;
+}
+
+/** 목록 조회 상태 — 실패를 빈 목록으로 바꾸지 않는다. 서버 미지원(경로 없음)도 따로 둔다 */
+export type SalesSiteListState =
+  | { kind: 'loading' }
+  | { kind: 'loaded'; items: readonly SalesSiteMasterItem[] }
+  | { kind: 'empty' }
+  | { kind: 'failed'; status: number | null }
+  | { kind: 'unsupported' };
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** GET /master/sales-sites 결과 → 목록 상태. 404 · 405 = 서버 미지원, 그 밖 실패 · 형식 밖 응답 = 실패(빈 목록 아님) */
+export function toSalesSiteListState(result: { ok: true; body: unknown } | { ok: false; status: number | null }): SalesSiteListState {
+  if (!result.ok) return result.status === 404 || result.status === 405 ? { kind: 'unsupported' } : { kind: 'failed', status: result.status };
+  if (!Array.isArray(result.body)) return { kind: 'failed', status: null };
+  const items: SalesSiteMasterItem[] = [];
+  for (const raw of result.body) {
+    if (!isObj(raw) || typeof raw.code !== 'string' || raw.code === '' || typeof raw.name !== 'string') return { kind: 'failed', status: null };
+    items.push({ code: raw.code, name: raw.name });
+  }
+  return items.length === 0 ? { kind: 'empty' } : { kind: 'loaded', items };
+}
+
+/** Job 응답의 salesSite — 속성이 없으면 서버 미지원(null 과 다르다). 형식 밖 값은 추측하지 않는다 */
+export type JobSalesSiteRead = { kind: 'unsupported' } | { kind: 'none' } | { kind: 'value'; code: string } | { kind: 'invalid' };
+
+export function readJobSalesSite(job: object): JobSalesSiteRead {
+  if (!('salesSite' in job)) return { kind: 'unsupported' };
+  const raw = (job as { salesSite?: unknown }).salesSite;
+  if (raw === null) return { kind: 'none' };
+  return typeof raw === 'string' && raw !== '' ? { kind: 'value', code: raw } : { kind: 'invalid' };
+}
+
+/** POST /jobs(생성) 본문 — 서버가 지원하지 않으면 보내지 않는다. 미선택은 생략(= 미선택) */
+export function buildSalesSiteCreateFields(selected: string | null, serverSupports: boolean): { salesSite?: string } {
+  return serverSupports && selected !== null ? { salesSite: selected } : {};
+}
+
+/** PATCH /jobs/{jobId} 본문 — 바뀌지 않았으면 생략(= 유지), 해제는 null, 서버 미지원 · 응답에 속성이 없던 작업은 보내지 않는다 */
+export function buildSalesSiteUpdateFields(saved: JobSalesSiteRead, selected: string | null, serverSupports: boolean): { salesSite?: string | null } {
+  if (!serverSupports || saved.kind === 'unsupported') return {};
+  const savedCode = saved.kind === 'value' ? saved.code : null;
+  if (saved.kind !== 'invalid' && savedCode === selected) return {};
+  return { salesSite: selected };
+}
+
+/**
+ * N2 중단 뒤 N1 복원 — 저장값을 그대로 고른다. 목록을 받았는데 그 값이 없으면 고르지 않고 orphan 으로 남긴다(임의 값으로 바꾸지 않음 —
+ * 처리 방식은 PM · BE 확인 대상). 목록을 못 받았으면(조회 중 · 실패 · 미지원) 서버 저장값을 그대로 둔다. 규격 선택과 독립이다.
+ */
+export function restoreSalesSite(saved: JobSalesSiteRead, list: SalesSiteListState): { selected: string | null; orphan: string | null } {
+  if (saved.kind !== 'value') return { selected: null, orphan: null };
+  if (list.kind === 'loaded' || list.kind === 'empty') {
+    const known = list.kind === 'loaded' && list.items.some((item) => item.code === saved.code);
+    return known ? { selected: saved.code, orphan: null } : { selected: null, orphan: saved.code };
+  }
+  return { selected: saved.code, orphan: null };
+}
+
+/** 400 VALIDATION_ERROR 의 판매 사이트 입력 오류인지 — details.fields[].loc 로만 본다(msg 문자열로 분기하지 않는다) */
+export function isSalesSiteFieldError(status: number, body: unknown): boolean {
+  if (status !== 400 || !isObj(body) || !isObj(body.error) || body.error.code !== 'VALIDATION_ERROR') return false;
+  const fields = isObj(body.error.details) ? body.error.details.fields : undefined;
+  return (
+    Array.isArray(fields) &&
+    fields.some((f) => isObj(f) && Array.isArray(f.loc) && f.loc.length === 2 && f.loc[0] === 'body' && f.loc[1] === 'salesSite')
+  );
+}
