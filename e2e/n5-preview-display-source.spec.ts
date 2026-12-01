@@ -67,8 +67,10 @@ for (const c of CASES) {
     // 실패는 기존 「실행 실패」 행 하나 + 기존 다시 시도 버튼(입력 오류·결과 없음은 실패가 아니다)
     await expect(page.getByTestId('n5-section-header-2').getByTestId('n5-canvas-section-status-failed')).toHaveCount(c.failedRow ? 1 : 0);
     await expect(page.getByTestId('n5-section-header-2').getByTestId('n5-canvas-section-status-render-retry')).toHaveCount(c.failedRow ? 1 : 0);
-    // 일반 넘침 안내는 어느 상태에서도 보이지 않는다(팀 QA 결정 — 서버 넘침 값은 그대로 받는다)
-    await expect(overflow9104(page)).toHaveCount(0);
+    // 넘침 — PRD v3.6.4 F-CFM-05 · Figma 1675:7501(f078916 · 이전 팀 QA 「보이지 않음」 결정을 대체): 서버 넘침은 셀 상태로 보인다.
+    // 넘침 정본은 최신 결과(isCurrent)의 overflow 뿐이다 — 9104 는 Mock 서버 넘침이라 current 에서만 보이고, 이전 결과·결과 없음에서는 내지 않는다
+    if (c.render === 'current') await expect(overflow9104(page)).toHaveText('글자가 넘칩니다 — 수정이 필요합니다');
+    else await expect(overflow9104(page)).toHaveCount(0);
   });
 }
 
@@ -79,7 +81,10 @@ test('섹션 렌더 실행 실패 → 원본 · 「실행 실패 · 렌더링」
   await expect(slice(page, 502)).toHaveCSS('background-image', /502-original/);
   await expect(page.getByTestId('n5-section-header-2').getByTestId('n5-canvas-section-status-failed')).toContainText('렌더링');
   await expect(page.getByTestId('n5-section-header-2').getByTestId('n5-canvas-section-status-render-retry')).toBeVisible();
-  await expect(page.getByTestId(status2)).not.toContainText('미리보기를 갱신하지 못했습니다');
+  // 실행 실패를 미리보기 갱신 실패로 섞지 않는다 — 갱신 실패 안내가 화면 어디에도 없다.
+  // 실행 실패만 있는 섹션은 우측 패널에 섹션 상태 영역을 두지 않는다(f078916 · Figma 544:3168 — 실행 실패 행은 좌측 뷰어에만)
+  await expect(page.getByText('미리보기를 갱신하지 못했습니다')).toHaveCount(0);
+  await expect(page.getByTestId(status2)).toHaveCount(0);
   // 실패 섹션 때문에 정상 섹션이 원본으로 바뀌지 않는다
   await expect(slice(page, 501)).toHaveAttribute('data-preview-display', 'local-typeset');
 });

@@ -167,9 +167,15 @@ test('move — 위치만 바뀌고, section 밖으로 못 나가며, 다른 bloc
   const pin = await box(page, `n5-block-pin-${BLOCK_ID}`);
   near(pin.x, moved.x - 32, 2);
   near(pin.y, moved.y - 40, 2);
+  // 선택 테두리·손잡이는 그려진 글 박스(Auto Height 표시 박스 — 없으면 overlay)를 따른다(eb3d123 · 2026-11-30 로컬 검수).
+  // 클릭 영역(overlay)은 논리 박스라 높이가 다를 수 있다 — 위쪽·왼쪽·폭은 같다
+  const typeset = page.locator(`[data-typeset-render="${BLOCK_ID}"]`);
+  const drawn = (await typeset.count()) > 0 ? (await typeset.boundingBox())! : moved;
+  near(drawn.x, moved.x);
+  near(drawn.y, moved.y);
   const se = await box(page, 'n5-block-handle-se');
-  near(se.x + se.width / 2, moved.x + moved.width + 12);
-  near(se.y + se.height / 2, moved.y + moved.height + 12);
+  near(se.x + se.width / 2, drawn.x + drawn.width + 12);
+  near(se.y + se.height / 2, drawn.y + drawn.height + 12);
   const toolbar = await box(page, 'n5-font-scale-toolbar');
   near(toolbar.x, moved.x - 8);
   near(toolbar.y, moved.y - 58);

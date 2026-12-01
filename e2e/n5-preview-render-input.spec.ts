@@ -80,7 +80,8 @@ test('최신 renderInput — 배경 위 HTML 조판, 서버 style 8키·정렬 �
   await expect(slice(page, 503)).toHaveAttribute('data-preview-display', 'excluded');
 });
 
-test('정렬 기준점 — left·center·right 가 [+] 에서 각각 왼쪽·가운데·오른쪽을 지키고, 글자 크기는 fontSizePx × 절대 배율이다', async ({ page }) => {
+// [+][−] 기준점 — PRD v3.6.4 F-CFM-15(f078916): 글자 정렬과 무관하게 화면에 그려진 영역(선택 테두리)의 중심을 유지한다(이전 정렬 기준점 76eb744 를 대체)
+test('[+] 기준점 — left·center·right 정렬 모두 그려진 영역의 중심을 지키고, 글자 크기는 fontSizePx × 절대 배율이다', async ({ page }) => {
   const writes = recordWrites(page);
   await open(page);
   for (const [id, anchor] of [
@@ -91,16 +92,19 @@ test('정렬 기준점 — left·center·right 가 [+] 에서 각각 왼쪽·가
   ] as const) {
     await page.getByTestId(`n5-block-pin-${id}`).click();
     const before = await overlayBox(page, id);
+    // 선택 테두리 = 그려진 글 박스(eb3d123). 중심은 이 박스 기준이다 — 논리 박스(overlay) 높이와 다를 수 있다
+    const frameBefore = (await page.getByTestId('n5-block-selection-frame').boundingBox())!;
     const sizeBefore = parseFloat(await render(page, id).evaluate((el) => getComputedStyle(el).fontSize));
     // 9101 은 폭 900 이라 두 번이면 섹션 경계에 닿는다 — 한 번만 누른다
     const presses = id === 9101 ? 1 : 2;
     for (let i = 0; i < presses; i += 1) await page.getByTestId('n5-font-scale-increase').click();
     const after = await overlayBox(page, id);
     expect(after.width).toBeGreaterThan(before.width);
-    if (anchor === 'left') near(after.left, before.left, `${id} left`);
-    if (anchor === 'center') near(after.left + after.width / 2, before.left + before.width / 2, `${id} center`);
-    if (anchor === 'right') near(after.left + after.width, before.left + before.width, `${id} right`);
-    near(after.top, before.top, `${id} top`);
+    // 정렬(anchor)과 무관하게 같은 규칙 — 세 블록 모두 확대 뒤에도 섹션 안이라 경계에 밀리지 않는다(fixture: x40 · 폭 300/900 · 섹션 폭 1000)
+    const frameAfter = (await page.getByTestId('n5-block-selection-frame').boundingBox())!;
+    near(frameAfter.x + frameAfter.width / 2, frameBefore.x + frameBefore.width / 2, `${id}(${anchor}) center x`);
+    near(frameAfter.y + frameAfter.height / 2, frameBefore.y + frameBefore.height / 2, `${id}(${anchor}) center y`);
+    expect(frameAfter.width).toBeGreaterThan(frameBefore.width);
     // 두 번 눌러도 기준 크기 × 1.1(절대 배율) — 직전 크기에 다시 곱하지 않는다
     const sizeAfter = parseFloat(await render(page, id).evaluate((el) => getComputedStyle(el).fontSize));
     near(sizeAfter, sizeBefore * (1 + 0.05 * presses), `${id} size`, 0.05);
