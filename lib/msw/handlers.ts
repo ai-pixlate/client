@@ -617,7 +617,11 @@ function withSectionInputFingerprint(blocks: ApiTextBlock[], referrer: string): 
 }
 
 
-/** ?mockScenario=n5-layout-fail(배치 저장 500) · n5-layout-conflict(첫 배치 저장 409 REVISION_CONFLICT) */
+/**
+ * ?mockScenario=n5-layout-fail(배치 저장 거절 — 503 SERVICE_UNAVAILABLE) · n5-layout-conflict(첫 배치 저장 409 REVISION_CONFLICT).
+ * 「거절」 시나리오다 — 저장 공통 계약상 503 SERVICE_UNAVAILABLE 은 아무것도 적용하지 않았음을 보장한다. 이전 500 은 계약상 결과 불명(같은 키 재전송 ·
+ * 결과 확인 잠금 · 093744e)이라 거절 시나리오의 의미와 맞지 않았다. 결과 불명 흐름은 e2e/save-contract-alignment · n5-translation-save-failure(network)가 본다
+ */
 function getN5LayoutScenario(referrer: string): 'fail' | 'conflict' | null {
   try {
     const value = new URL(referrer).searchParams.get('mockScenario');
@@ -1288,7 +1292,7 @@ function applyMockBlockPatch(blockId: number, body: Record<string, unknown>, ref
   // legacy 적용 박스를 지우는 저장(box 지정·전부 해제)은 layoutAdjust 가 null → null 이어도 적용 박스가 바뀐다
   const clearsLegacy = parsedLayout?.ok === true && n5LegacyLayoutBox.has(blockId) && clearsMockLegacyBox(parsedLayout.patch);
   if (parsedLayout?.ok) {
-    if (layoutScenario === 'fail') return n5LayoutError(500, 'INTERNAL_ERROR', 'mock layout save failure', null);
+    if (layoutScenario === 'fail') return n5LayoutError(503, 'SERVICE_UNAVAILABLE', 'mock layout save rejected (작업 잠금 대기 초과)', null);
     // 렌더 대상만(라벨·로고·빈 원문·빈 번역문 제외 — 같은 요청의 trans1 이 번역문을 채우면 대상)
     if (current.isExcluded === true || current.role === 'product_label' || !current.sourceKo || body.trans1.trim() === '') {
       return n5LayoutError(409, 'INVALID_STATE', 'not a render target', { reason: 'not_render_target' });

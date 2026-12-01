@@ -248,7 +248,8 @@ test('Undo 로 원래 배치로 돌아간 블록은 [저장하러 가기]에서 
   expect(layoutPatches(patches)).toEqual([]);
 });
 
-test('같은 블록의 번역 초안 + 배치 — PATCH 1회(trans1 = 초안 + layoutAdjust) · [확인]으로 이미 저장한 번역문은 다시 보내지 않는다', async ({ page }) => {
+// PRD F-CFM-09(f078916) · lib/n5/layout-adjust.ts — 배치만 저장할 때 trans1 은 서버에 저장된 문장이다. 번역문 초안은 끼워 보내지 않고 확인창으로 알린다
+test('같은 블록의 번역 초안 + 배치 — PATCH 1회는 배치만(trans1 = 저장된 서버값) · 번역 초안은 확인창 · [확인]으로 이미 저장한 번역문은 다시 보내지 않는다', async ({ page }) => {
   const patches = trackPatches(page);
   await open(page);
   // 9101 — [확인]으로 이미 저장
@@ -257,6 +258,7 @@ test('같은 블록의 번역 초안 + 배치 — PATCH 1회(trans1 = 초안 + l
   await expect(page.getByTestId('n5-block-save-9101')).toHaveText('확인');
   await expect.poll(() => patches.length).toBe(1);
   // 9112 — 번역 초안 + 박스 이동(둘 다 미저장)
+  const saved9112 = await page.getByTestId('n5-block-editor-9112').inputValue();
   await page.getByTestId('n5-block-editor-9112').fill('Draft and layout');
   await expect(page.getByTestId('n5-block-selection')).toBeVisible();
   await dragBody(page, 9112, 30, 20);
@@ -267,12 +269,20 @@ test('같은 블록의 번역 초안 + 배치 — PATCH 1회(trans1 = 초안 + l
   const for9112 = patches.filter((p) => p.blockId === 9112);
   expect(for9112).toHaveLength(1);
   console.log(`[layout-combined] PATCH body ${JSON.stringify(for9112[0].body)}`);
-  expect(for9112[0].body.trans1).toBe('Draft and layout');
+  expect(for9112[0].body.trans1).toBe(saved9112); // 초안을 끼워 보내지 않는다
   expect(Object.keys(for9112[0].body.layoutAdjust!)).toEqual(['box']);
+  // 번역 초안은 확인창 「저장되지 않은 번역문」 항목이고 칸에 그대로 남는다
+  await expect(page.getByTestId('n5-review-dialog')).toBeVisible();
+  await expect(page.getByTestId('n5-review-group-unsaved-translation')).toBeVisible();
+  await expect(page.getByTestId('n5-block-editor-9112')).toHaveValue('Draft and layout');
   expect(patches.filter((p) => p.blockId === 9101)).toHaveLength(1);
-  // 배치가 실린 저장은 조작마다 새 Idempotency-Key(UUID v4), 번역문만 저장은 키를 싣지 않는다
-  expect(for9112[0].request.headers()['idempotency-key']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  expect(patches.find((p) => p.blockId === 9101)!.request.headers()['idempotency-key']).toBeUndefined();
+  // 블록 저장(번역문 [확인] · 배치 모두)은 조작마다 새 Idempotency-Key(UUID v4) — 093744e 저장 공통 계약(e2e/save-contract-alignment)
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const key9112 = for9112[0].request.headers()['idempotency-key'];
+  const key9101 = patches.find((p) => p.blockId === 9101)!.request.headers()['idempotency-key'];
+  expect(key9112).toMatch(uuid);
+  expect(key9101).toMatch(uuid);
+  expect(key9112).not.toBe(key9101);
   const res = await responseOf(for9112[0]);
   expect(res.block.revision).toBe(for9112[0].body.revision + 1);
 });
@@ -304,7 +314,7 @@ test('같은 블록 번역문을 [확인]으로 저장한 뒤 배치만 바꾸�
 
 for (const [scenario, label] of [
   ['n5-layout-conflict', '409 REVISION_CONFLICT'],
-  ['n5-layout-fail', '500'],
+  ['n5-layout-fail', '503 SERVICE_UNAVAILABLE'],
 ] as const) {
   test(`배치 저장 실패(${label}) — confirm 하지 않고 N5 에 남으며 local 초안(옮긴 박스)을 그대로 둔다`, async ({ page }) => {
     const patches = trackPatches(page);
