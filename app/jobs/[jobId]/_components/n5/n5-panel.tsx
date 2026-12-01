@@ -426,7 +426,9 @@ function TranslationEditor({
   const recognitionFailed = getBlockSourceState(block)?.kind === 'recognition-failed';
   // 조판 상태는 마지막 서버 결과다 — 입력 중에는 바꾸지 않고 [확인] 저장 뒤 새 결과가 오면 바뀐다
   const overflowing = isBlockOverflowing(block);
-  const autoAdjusted = !overflowing && block.autoAdjust.applied;
+  // 「글자를 줄여 맞췄습니다」는 서버가 글자 크기를 실제로 줄였을 때(autoAdjust.fontScale < 1)만 — 줄바꿈만(lineBreakApplied)이나
+  // 폭 확장(autoAdjust 에 값이 없음)으로 맞춘 경우에는 축소 근거가 없어 보이지 않는다. 다른 일반 안내 문구는 PM · Figma 확인 대상이다
+  const autoAdjusted = !overflowing && block.autoAdjust.fontScale < 1;
   const hasFailureMessage = translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || overflowing;
   const isReadOnly = editSession.isFinalizing || isSectionExcluded || recognitionFailed;
 
