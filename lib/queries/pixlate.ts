@@ -38,6 +38,7 @@ import {
   getMasterCountries,
   getMasterLanguages,
   getMasterCategories,
+  getMasterSalesSites,
   getMasterChannelSpecs,
   getBrands,
   getBrand,
@@ -130,6 +131,7 @@ export const pixlateKeys = {
   masterLanguages: () => ['pixlate', 'master', 'languages'] as const,
   masterCategories: () => ['pixlate', 'master', 'categories'] as const,
   masterChannelSpecs: () => ['pixlate', 'master', 'channel-specs'] as const,
+  masterSalesSites: () => ['pixlate', 'master', 'sales-sites'] as const,
   brands: () => ['pixlate', 'brands'] as const,
   brand: (brandId: number) => ['pixlate', 'brands', brandId] as const,
   brandLogos: (brandId: number) => ['pixlate', 'brands', brandId, 'logos'] as const,
@@ -1088,6 +1090,16 @@ export function useMasterCategoriesQuery() {
   return useQuery({
     queryKey: pixlateKeys.masterCategories(),
     queryFn: getMasterCategories,
+    staleTime: Infinity,
+  });
+}
+
+/** N1 판매 사이트 목록 — 서버 지원(app/jobs/new/_lib/sales-site-release.ts)일 때만 부른다. 결과는 성공 · 실패를 그대로 담는다 */
+export function useMasterSalesSitesQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: pixlateKeys.masterSalesSites(),
+    queryFn: getMasterSalesSites,
+    enabled,
     staleTime: Infinity,
   });
 }

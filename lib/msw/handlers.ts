@@ -1244,6 +1244,23 @@ function cancelReasonField(cancel: MockServerCancel, where: 'tasks' | 'job'): Re
   return target === 'both' || target === where ? { cancelReason: cancel.reason } : {};
 }
 
+// N1 판매 사이트(BE 12-01 제안 계약 · 실서버 미배포) — 검증용 sessionStorage 스위치가 있을 때만 서버가 지원하는 것처럼 답한다.
+// 키 · 값은 app/jobs/new/_lib/sales-site-release.ts 와 같다(enabled · list-failed · list-empty · list-other · disabled).
+// 스위치가 없으면 지금 서버처럼 경로가 없고(404) Job 에 salesSite 속성도 없다.
+const MOCK_SALES_SITE_FLAG_KEY = 'pixlate:test:n1-sales-site';
+const MOCK_SALES_SITES = [{ code: 'amazon', name: '아마존' }];
+function mockSalesSiteMode(): string | null {
+  try {
+    const mode = typeof window !== 'undefined' ? window.sessionStorage.getItem(MOCK_SALES_SITE_FLAG_KEY) : null;
+    return mode && mode !== 'disabled' ? mode : null;
+  } catch {
+    return null;
+  }
+}
+function mockSalesSiteList(mode: string): { code: string; name: string }[] {
+  return mode === 'list-empty' ? [] : mode === 'list-other' ? [{ code: 'mock-site', name: 'Mock 사이트' }] : MOCK_SALES_SITES;
+}
+
 function takeAbortScriptStep(): MockAbortScriptStep | null {
   const script = (globalThis as Record<string, unknown>)[MOCK_ABORT_SCRIPT_FLAG];
   if (!Array.isArray(script) || script.length === 0) return null;
@@ -1472,7 +1489,16 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
     if (!n1Draft) return contractError(409, 'INVALID_STATE', 'draft 단계에서만 수정할 수 있습니다');
-    const patch = await request.json() as ApiJobPatch;
+    const patch = await request.json() as ApiJobPatch & { salesSite?: string | null };
+    // 판매 사이트 — 서버 지원(Mock 스위치) 때만 받는다. 목록에 없는 값은 400 VALIDATION_ERROR(details.fields[].loc = body.salesSite)
+    const salesSiteMode = mockSalesSiteMode();
+    if (!salesSiteMode) delete patch.salesSite;
+    else if (typeof patch.salesSite === 'string' && !mockSalesSiteList(salesSiteMode === 'list-failed' ? 'enabled' : salesSiteMode).some((i) => i.code === patch.salesSite)) {
+      return HttpResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: '알 수 없는 판매 사이트입니다', retryable: false, details: { fields: [{ loc: ['body', 'salesSite'], msg: 'unknown sales site' }] }, traceId: 'mock-sales-site' } },
+        { status: 400 },
+      );
+    }
     n1Draft.patch = { ...n1Draft.patch, ...patch };
     jobState = {
       ...jobState,
@@ -1495,6 +1521,7 @@ export const handlers = [
       categoryId: categoryId ?? null,
       keywords: keywords ?? [],
       imageType: imageType ?? null,
+      ...(salesSiteMode ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
     };
     return HttpResponse.json(response);
   }),
@@ -1814,6 +1841,7 @@ export const handlers = [
         categoryId: categoryId ?? null,
         keywords: keywords ?? [],
         imageType: imageType ?? null,
+        ...(mockSalesSiteMode() ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
       } satisfies ApiJob);
     }
     return HttpResponse.json(jobState);
@@ -2483,6 +2511,13 @@ export const handlers = [
   http.get('/master/channel-specs', () => HttpResponse.json(mockMasterChannelSpecs)),
   // N1 카테고리 트리 (API-MST-04) — 실서버와 같은 Category 평면 배열
   http.get('/master/categories', () => HttpResponse.json(mockMasterCategories)),
+  // 판매 사이트 목록(BE 12-01 제안 · 미배포) — 스위치가 없으면 지금 서버처럼 경로 없음(404)
+  http.get('/master/sales-sites', () => {
+    const mode = mockSalesSiteMode();
+    if (!mode) return contractError(404, 'NOT_FOUND', 'Not Found');
+    if (mode === 'list-failed') return contractError(500, 'INTERNAL_ERROR', '판매 사이트 목록을 불러오지 못했습니다');
+    return HttpResponse.json(mockSalesSiteList(mode));
+  }),
 
   // M2 — 브랜드 정보·로고 (lib/msw/m2-brand-handlers.ts)
   ...m2BrandHandlers,

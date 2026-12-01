@@ -113,8 +113,8 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 export class ApiRequestError extends Error {
   status: number;
   body: unknown;
-  constructor(status: number, body: unknown) {
-    super(`API error: ${status}`);
+  constructor(status: number, body: unknown, message?: string) {
+    super(message ?? `API error: ${status}`);
     this.name = 'ApiRequestError';
     this.status = status;
     this.body = body;
@@ -221,12 +221,27 @@ export function reorderSourceImages(jobId: string, order: number[]): Promise<Api
 }
 
 /** N1 입력값 세팅 (JobPatch 부분 갱신). draft/N1 단계가 아니면 409 INVALID_STATE. */
-export function patchJob(jobId: string, payload: ApiJobPatch): Promise<ApiJob> {
-  return apiFetch<ApiJob>(`/jobs/${jobId}`, {
+/**
+ * N1 값 저장 (API-JOB-03 PATCH). 실패하면 화면 문구는 공통 apiFetch 와 같게 두고, 입력 칸별 오류(400 VALIDATION_ERROR
+ * details.fields[].loc — 판매 사이트 등)를 가릴 수 있도록 status · body 를 보존한 ApiRequestError 로 던진다.
+ */
+export async function patchJob(jobId: string, payload: ApiJobPatch): Promise<ApiJob> {
+  const res = await authorizedFetch(`/jobs/${jobId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => null);
+    let message = `API error: ${res.status}`;
+    try {
+      if (body != null) message = errorMessageFromBody(body, res.status);
+    } catch {
+      // 형식 밖 본문이면 status 기반 문구를 그대로 쓴다
+    }
+    throw new ApiRequestError(res.status, body, message);
+  }
+  return res.json() as Promise<ApiJob>;
 }
 
 // ─────────────────────────────────────────────
@@ -520,6 +535,20 @@ export function getMasterChannelSpecs(): Promise<ApiChannelSpec[]> {
 /** N1 카테고리 트리 (API-MST-04). 평면 노드 배열 — 트리 구성은 app/jobs/new/_lib/category-tree.ts */
 export function getMasterCategories(): Promise<ApiCategory[]> {
   return apiFetch<ApiCategory[]>('/master/categories');
+}
+
+/**
+ * 판매 사이트 목록 (GET /master/sales-sites — BE 12-01 제안 계약 · OpenAPI 미반영). 실패를 빈 목록으로 바꾸지 않도록 결과를 그대로 돌려준다
+ * (app/jobs/new/_lib/sales-site.ts toSalesSiteListState 가 미지원 · 실패 · 빈 목록 · 정상으로 나눈다). 네트워크 실패는 status null.
+ */
+export async function getMasterSalesSites(): Promise<{ ok: true; body: unknown } | { ok: false; status: number | null }> {
+  try {
+    const res = await authorizedFetch('/master/sales-sites');
+    if (!res.ok) return { ok: false, status: res.status };
+    return { ok: true, body: await res.json().catch(() => null) };
+  } catch {
+    return { ok: false, status: null };
+  }
 }
 
 // ─────────────────────────────────────────────
