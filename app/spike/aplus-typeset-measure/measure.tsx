@@ -38,7 +38,8 @@ interface TextRecord {
   status: 'measured' | 'empty' | 'unsupported' | 'failed';
   detail?: string;
   /** 렌더 DOM 글 블록 위·높이와 측정 위치 차이(px). 2/64 이하면 같다(DOM_TOLERANCE) */
-  domDiff: { top: number; height: number } | null;
+  /** 렌더 DOM − 측정. 알약은 가로(left · width)도 대조한다(글에 맞춰 줄어드는 상자라 자간 · 폭이 맞아야 같다) */
+  domDiff: { top: number; height: number; left?: number; width?: number } | null;
 }
 
 interface ModuleRecord {
@@ -97,7 +98,7 @@ function measureModule(measurer: TypesetMeasurer, model: AplusRenderModel, slot:
       }
     }
     const m = measureAplusText(measurer, t, W, opts);
-    if (m.status === 'unsupported') return { ...base, status: 'unsupported', detail: t.unsupported ?? undefined };
+    if (m.status === 'unsupported') return { ...base, status: 'unsupported', detail: m.reason };
     if (m.status === 'empty') return { ...base, status: 'empty' };
     if (m.status === 'failed') return { ...base, status: 'failed', detail: m.detail };
     const d = dom[t.id];
@@ -110,7 +111,17 @@ function measureModule(measurer: TypesetMeasurer, model: AplusRenderModel, slot:
       ink: m.ink,
       overflow: m.ink ? inkOverflowSides(m.ink, { x: judge.x, y: judge.y, width: judge.w, height: judge.h }) : { left: false, right: false, top: false, bottom: false, any: false },
       status: 'measured',
-      domDiff: d ? { top: d.y - m.top, height: d.h - m.textHeightPx } : null,
+      // 알약의 렌더 DOM 상자는 안쪽 여백을 포함한 알약 전체다 — 여백을 빼고 글 자리와 대조한다
+      domDiff: d
+        ? t.pill
+          ? {
+              top: d.y + t.pill.paddingY - m.top,
+              height: d.h - t.pill.paddingY * 2 - m.textHeightPx,
+              left: d.x + t.pill.paddingX - Math.min(...m.lines.map((l) => l.left)),
+              width: d.w - t.pill.paddingX * 2 - (Math.max(...m.lines.map((l) => l.right)) - Math.min(...m.lines.map((l) => l.left))),
+            }
+          : { top: d.y - m.top, height: d.h - m.textHeightPx }
+        : null,
     };
   });
   return {

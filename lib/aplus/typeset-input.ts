@@ -5,13 +5,15 @@
  *   글 칸 상자 · 렌더 스타일(BE STYLE_KEYS 8키 = N5 TypesetServerStyle 과 같은 모양) · 사진 · 장식 · (1B) 글 상자 구역 자리만 꺼낸다.
  * - 측정(실제 줄바꿈 · 글 높이 · ink · 방향별 넘침)은 브라우저에서 기존 N5 측정기(lib/n5/typeset-measurement.ts)로 한다.
  *   A+ 글 CSS 와 N5 측정 CSS 는 pre-line · 일반 줄바꿈 · kerning normal 로 같다. 다른 부분만 여기서 맞춘다:
- *   대문자 변환(문구를 대문자로 넘김) · 상자 안 세로 가운데(그릴 위치를 내림) · 1A·3A 쌓는 글 칸(칸 위치를 순서대로 계산) · pill(측정 제외).
+ *   대문자 변환(문구를 대문자로 넘김) · 상자 안 세로 가운데(그릴 위치를 내림) · 1A·3A 쌓는 글 칸(칸 위치를 순서대로 계산) ·
+ *   pill(4B 전후 라벨 — 안쪽 여백을 뺀 글 자리와 알약 자간으로 재고, 알약은 슬롯 상자 아래에 붙는다).
  * - autoAdjust 저장 구조 · 운영 API 필드는 만들지 않는다. appliedFit · layoutAdjust 의미를 바꾸지 않는다.
  *
  * React·브라우저 API 없음(scripts/verify-aplus-typeset-input.mjs).
  */
 
 import type { AplusBox, AplusElement, AplusFlowSlot, AplusRenderModel, AplusTextElement } from './layout.ts';
+import { APLUS_DESIGN } from './design-source.ts';
 import { APLUS_PROVISIONAL_THEME } from './provisional-style.ts';
 import { type AplusSpec, getAplusRegion, getAplusTemplate } from './spec.ts';
 
@@ -27,8 +29,17 @@ export interface AplusTypesetStyle {
   lineHeightRatio: number;
 }
 
-/** 그리는 자리 — box: 상자 위에서부터 · vcenter: 상자 안 세로 가운데 · flow: 1A·3A 쌓는 칸(위치는 글 높이로 정해짐) */
-export type AplusTypesetPlacement = 'box' | 'vcenter' | 'flow';
+/**
+ * 그리는 자리 — box: 상자 위에서부터 · vcenter: 상자 안 세로 가운데 · flow: 1A·3A 쌓는 칸(위치는 글 높이로 정해짐) ·
+ * pill: 4B 전후 라벨 알약(aplus-module.tsx — 슬롯 상자 안 아래 붙임 flex-end · 왼쪽 시작 · 알약 너비는 글에 맞춰 줄고 최대 슬롯 폭)
+ */
+export type AplusTypesetPlacement = 'box' | 'vcenter' | 'flow' | 'pill';
+
+/** 알약 모양(디자인 JSON elements.pill) — 글 자리 = 슬롯 상자에서 좌우 paddingX · 아래 paddingY 를 뺀 곳 */
+export interface AplusPillGeometry {
+  paddingX: number;
+  paddingY: number;
+}
 
 export interface AplusTypesetText {
   id: string;
@@ -41,8 +52,10 @@ export interface AplusTypesetText {
   placement: AplusTypesetPlacement;
   /** flow 글이면 소속 flow 의 slot key */
   flowSlot: string | null;
-  /** 측정하지 않는 이유(pill 은 안쪽 여백·배경이 있는 다른 그림이다) */
-  unsupported: 'pill' | null;
+  /** placement=pill 일 때 알약 안쪽 여백 */
+  pill: AplusPillGeometry | null;
+  /** 측정하지 않는 이유. 지금 렌더러의 글 칸은 모두 잴 수 있어 null 이다(새 그림 방식이 생기면 이유를 적는다 — 슬롯을 빼지 않는다) */
+  unsupported: string | null;
 }
 
 export interface AplusTypesetGraphic {
@@ -68,25 +81,39 @@ export function aplusTypesetStyle(e: AplusTextElement, fontFamily: string): Aplu
     fontScale: 1,
     fontColor: TONE_COLOR[s.tone],
     align: s.align,
-    letterSpacingEm: s.letterSpacingEm,
+    // 알약은 안쪽 글에 알약 자간을 따로 준다(aplus-module.tsx 와 같은 값)
+    letterSpacingEm: s.tone === 'pill' ? APLUS_DESIGN.elements.pill.letterSpacingEm : s.letterSpacingEm,
     lineHeightRatio: s.lineHeight,
   };
 }
 
+/** 알약 글 자리(측정 상자) — 슬롯 상자에서 좌우 안쪽 여백을 뺀 폭. 세로 위치는 글 높이로 정해진다(aplusPillTextTop) */
+export function aplusPillTextBox(box: AplusBox, pill: AplusPillGeometry): AplusBox {
+  return { x: box.x + pill.paddingX, y: box.y, w: Math.max(0, box.w - pill.paddingX * 2), h: box.h };
+}
+
+/** 알약은 슬롯 상자 아래에 붙는다 — 글 위끝 = 상자 아래 − 아래 안쪽 여백 − 글 높이(넘치면 위로 자란다) */
+export function aplusPillTextTop(box: AplusBox, textHeight: number, pill: AplusPillGeometry): number {
+  return box.y + box.h - pill.paddingY - textHeight;
+}
+
 /** 모델의 글 칸 전부(flow 안 글 포함, 그리는 순서) */
 export function aplusTypesetTexts(model: AplusRenderModel, fontFamily: string): AplusTypesetText[] {
+  const pillShape = APLUS_DESIGN.elements.pill;
   const one = (e: AplusTextElement, placement: AplusTypesetPlacement, flowSlot: string | null): AplusTypesetText => ({
     id: e.id,
     field: e.field,
-    text: e.style.uppercase ? e.text.toUpperCase() : e.text,
+    // 알약은 CSS 로 늘 대문자다(aplus-module.tsx textTransform uppercase)
+    text: e.style.uppercase || placement === 'pill' ? e.text.toUpperCase() : e.text,
     box: e.box,
     style: aplusTypesetStyle(e, fontFamily),
     placement,
     flowSlot,
-    unsupported: e.style.tone === 'pill' ? 'pill' : null,
+    pill: placement === 'pill' ? { paddingX: pillShape.paddingX, paddingY: pillShape.paddingY } : null,
+    unsupported: null,
   });
   return model.elements.flatMap((el) => {
-    if (el.kind === 'text') return [one(el, el.style.verticalCenter ? 'vcenter' : 'box', null)];
+    if (el.kind === 'text') return [one(el, el.style.tone === 'pill' ? 'pill' : el.style.verticalCenter ? 'vcenter' : 'box', null)];
     if (el.kind === 'flow') return el.slots.flatMap((s) => (s.text ? [one(s.text, 'flow', s.key)] : []));
     return [];
   });

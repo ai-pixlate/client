@@ -92,6 +92,19 @@ test.describe('A+ 조판 측정', () => {
         expect(Math.abs(t.domDiff!.height), `${t.template} ${t.field} Δh`).toBeLessThanOrEqual(LU2);
         expect(t.lines.length).toBeGreaterThan(0);
       }
+      // 4B 전후 라벨 알약(GS-03) — 측정에서 빼지 않고, 안쪽 여백을 뺀 글 자리가 렌더 DOM 알약과 가로 · 세로 모두 같다
+      const pills = texts.filter((t) => t.placement === 'pill');
+      if (fixture === 'GS-03') {
+        expect(pills.length, JSON.stringify(pills)).toBeGreaterThanOrEqual(2);
+        for (const p of pills) {
+          expect(p.status, `${p.field} ${p.detail ?? ''}`).toBe('measured');
+          expect(Math.abs(p.domDiff!.left!), `${p.field} Δx`).toBeLessThanOrEqual(LU2);
+          expect(Math.abs(p.domDiff!.width!), `${p.field} Δw`).toBeLessThanOrEqual(LU2);
+          // 넘침은 고정 슬롯 상자(376×28) 기준 네 방향
+          expect(p.box).toMatchObject({ w: 376, h: 28 });
+        }
+        console.log(`[pill] ${JSON.stringify(pills.map((p) => ({ field: p.field, lines: p.lines.map((l) => l.text), ink: p.ink, overflow: p.overflow, domDiff: p.domDiff })))}`);
+      }
       const flows = measured.filter((t) => t.placement === 'flow');
       if (fixture !== 'GS-03' || vcenter) expect(flows.length).toBeGreaterThan(0);
       if (vcenter) expect(texts.some((t) => t.layout === 'vcenter' && t.placement === 'flow')).toBe(true);

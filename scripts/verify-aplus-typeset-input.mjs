@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 
 import { buildAplusModule } from '../lib/aplus/layout.ts';
-import { aplusFlowLayout, aplusTypesetGraphics, aplusTypesetTexts, aplusVcenterTop } from '../lib/aplus/typeset-input.ts';
+import { aplusFlowLayout, aplusPillTextBox, aplusPillTextTop, aplusTypesetGraphics, aplusTypesetTexts, aplusVcenterTop } from '../lib/aplus/typeset-input.ts';
 
 const spec = JSON.parse(readFileSync(new URL('../lib/aplus/spec/aplus-spec-2026-11-24.3.json', import.meta.url), 'utf8'));
 let pass = 0;
@@ -72,6 +72,18 @@ check('6B: 번호 원 3 = decoration', aplusTypesetGraphics(spec, m6b).filter((g
 const m6a = build('6A', 'default', 3);
 check('6A: 화살표 · 번호 = decoration, 항목 사진 = photo', aplusTypesetGraphics(spec, m6a).filter((g) => g.id.startsWith('arrow')).length === 2 && aplusTypesetGraphics(spec, m6a).some((g) => g.kind === 'photo' && g.id.startsWith('image:items')));
 check('4A: 인증 마크는 photo', aplusTypesetGraphics(spec, m4a).some((g) => g.id === 'image:mark' && g.kind === 'photo'));
+
+console.log('\n[5] 4B 전후 라벨 알약 — 측정 대상(빼지 않음)');
+const m4b = build('4B', 'default', 2, { mode: 'before_after', label: null, subheadline: null, body: null, image: null, mark: null, items: [0, 1].map((i) => ({ title: t(i ? 'after use' : 'Before Use'), body: null, image: img, color: null })) });
+const p4b = aplusTypesetTexts(m4b, 'Pretendard').filter((x) => x.placement === 'pill');
+check('items[0].title · items[1].title 둘 다 pill 글 칸(측정 제외 아님)', p4b.map((x) => x.field).join() === 'items[0].title,items[1].title' && p4b.every((x) => x.unsupported === null));
+check('알약 문구는 대문자(렌더러 textTransform 과 같다)', p4b[1].text === 'AFTER USE');
+check('알약 자간 0.08em · 안쪽 여백 12/3 · 13px · 굵기 = 디자인 판', p4b[0].style.letterSpacingEm === 0.08 && p4b[0].pill.paddingX === 12 && p4b[0].pill.paddingY === 3 && p4b[0].style.fontSizePx === 13);
+const slot = p4b[0].box;
+check('슬롯 상자는 고정 376×28(넘침 판정 기준)', slot.w === 376 && slot.h === 28);
+const area = aplusPillTextBox(slot, p4b[0].pill);
+check('글 자리 = 슬롯 좌우 12 안쪽(폭 352)', area.x === slot.x + 12 && area.w === 352);
+check('글 위끝 = 슬롯 아래 − 3 − 글 높이(아래 붙임)', aplusPillTextTop(slot, 15.6, p4b[0].pill) === slot.y + slot.h - 3 - 15.6);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
