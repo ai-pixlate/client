@@ -28,6 +28,8 @@ export interface N5FitJudgement {
   issues: readonly N5FitIssueKind[];
   /** 이번 판정에서 잴 수 없었던 종류(측정 실패 · 서버 값 없음). 이 종류는 문제 없음이 아니다 */
   unknown?: readonly N5FitIssueKind[];
+  /** 겹친 상대 블록 — 확인창에서 같은 겹침 관계를 한 번만 안내하는 데 쓴다 */
+  overlapWith?: readonly number[];
 }
 
 export interface N5BlockFitState {
@@ -59,7 +61,8 @@ export function reduceN5FitStates(states: N5FitStates, event: N5FitEvent): N5Fit
     if (!cur || cur.judgingAttempt !== event.attempt) return states;
     const issues = N5_FIT_ISSUE_ORDER.filter((k) => event.judgement.issues.includes(k));
     const unknown = N5_FIT_ISSUE_ORDER.filter((k) => event.judgement.unknown?.includes(k) && !issues.includes(k));
-    next.set(event.blockId, { last: { issues, unknown }, judgingAttempt: null });
+    const overlapWith = issues.includes('overlap') ? [...(event.judgement.overlapWith ?? [])].sort((a, b) => a - b) : [];
+    next.set(event.blockId, { last: { issues, unknown, overlapWith }, judgingAttempt: null });
     return next;
   }
   let changed = false;
@@ -77,6 +80,8 @@ export interface N5FitView {
   issues: readonly N5FitIssueKind[];
   /** 마지막 완료 판정에서 잴 수 없었던 종류 — 문제 없음이 아니다 */
   unknown: readonly N5FitIssueKind[];
+  /** 마지막 완료 판정에서 겹친 상대 블록 */
+  overlapWith: readonly number[];
   /** 우측 번역문 칸 로딩 */
   loading: boolean;
   /** 완료된 판정이 한 번이라도 있었는지 — 없으면 문제 0개를 「문제 없음」으로 단정하지 않는다 */
@@ -85,7 +90,13 @@ export interface N5FitView {
 
 export function n5FitView(state: N5BlockFitState | undefined): N5FitView {
   const s = state ?? EMPTY;
-  return { issues: s.last?.issues ?? [], unknown: s.last?.unknown ?? [], loading: s.judgingAttempt !== null, hasCompleted: s.last !== null };
+  return {
+    issues: s.last?.issues ?? [],
+    unknown: s.last?.unknown ?? [],
+    overlapWith: s.last?.overlapWith ?? [],
+    loading: s.judgingAttempt !== null,
+    hasCompleted: s.last !== null,
+  };
 }
 
 /* ------------------------------------------------------------------ *
@@ -166,14 +177,61 @@ export function judgeN5FitSection(
     const unknown: N5FitIssueKind[] = [];
     if (b.overflow === true) issues.push('overflow');
     else if (b.overflow === null) unknown.push('overflow');
-    if (computeJudgeBoxOverlaps(b.id, boxes).overlaps.length > 0) issues.push('overlap');
+    const overlapWith = computeJudgeBoxOverlaps(b.id, boxes).overlaps.map((o) => o.blockId);
+    if (overlapWith.length > 0) issues.push('overlap');
     if (b.ink === 'unmeasured' || offset === undefined || !sectionOk) unknown.push('image-boundary');
     else if (b.ink) {
       const clippedInSection = imageBoundaryViolation(b.ink, { x: 0, y: 0 }, section!).any;
       const outOfFinalImage = evaluateFinalImageBoundary(b.ink, offset, image).any;
       if (clippedInSection || outOfFinalImage) issues.push('image-boundary');
     }
-    out.set(b.id, { issues, unknown });
+    out.set(b.id, { issues, unknown, overlapWith });
+  }
+  return out;
+}
+
+/** 판정 기록이 없는 블록의 이유 — 「처음부터 없음」과 「서버에 이전 결과는 있으나 최신 입력과 맞지 않아 쓸 수 없음」을 나눈다 */
+export type N5FitAbsence = 'never' | 'previous-not-current';
+
+/**
+ * 섹션의 판정 없음 이유. 마지막 완료 판정은 브라우저 메모리에만 있어 새로고침하면 사라진다 — 서버가 최신 입력과 같은 채택 결과(isCurrent)를
+ * 주면 다시 판정되지만(completed), 렌더가 실패했거나 아직 새 시도가 없으면 이전 결과를 판정에 쓸 수 없다(서버 result 는 있으나 최신 아님).
+ */
+export function n5FitAbsenceOf(render: N5FitRenderInput): N5FitAbsence {
+  return render.result ? 'previous-not-current' : 'never';
+}
+
+/** 최종 이미지 판정에 쓰는 섹션 값 */
+export interface N5FitFrameSection {
+  id: number;
+  sourceImageId: number;
+  sectionOrder: number;
+  width: number;
+  height: number;
+  bucket: 'include' | 'exclude';
+}
+
+/**
+ * 섹션별 최종 이미지 틀 — 최종 결과물은 원본 이미지(sourceImageId)마다 하나다(N6 deliverables). 원본마다 포함 섹션만 sectionOrder 순서로
+ * 쌓은 높이 합이 이미지 높이, 포함 섹션 폭의 최댓값이 이미지 폭이다(제외 섹션은 높이 · 폭 모두 빠진다 · BE typeset_boundary.judge_final 과 같은 규칙).
+ * 다른 원본의 섹션을 한 이미지로 합치지 않는다. 높이 · 순서가 잘못된 원본은 틀을 만들지 않는다(그 섹션 경계 이탈은 unknown).
+ */
+export function buildN5FinalImageFrames(
+  sections: readonly N5FitFrameSection[],
+  build: (s: readonly { id: number; sectionOrder: number; height: number; bucket: 'include' | 'exclude' }[]) => { offsets: ReadonlyMap<number, FinalOutputOffset>; totalHeight: number },
+): Map<number, { offset: FinalOutputOffset; image: { width: number; height: number } }> {
+  const bySource = new Map<number, N5FitFrameSection[]>();
+  for (const s of sections) bySource.set(s.sourceImageId, [...(bySource.get(s.sourceImageId) ?? []), s]);
+  const out = new Map<number, { offset: FinalOutputOffset; image: { width: number; height: number } }>();
+  for (const group of bySource.values()) {
+    let layout: { offsets: ReadonlyMap<number, FinalOutputOffset>; totalHeight: number };
+    try {
+      layout = build(group);
+    } catch {
+      continue;
+    }
+    const width = Math.max(0, ...group.filter((s) => s.bucket !== 'exclude').map((s) => s.width));
+    for (const [id, offset] of layout.offsets) out.set(id, { offset, image: { width, height: layout.totalHeight } });
   }
   return out;
 }

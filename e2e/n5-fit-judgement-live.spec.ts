@@ -72,3 +72,33 @@ test('이미지 경계 이탈 — 첫 섹션의 글자가 다음 섹션 영역�
   await expect(page.getByTestId('n5-cell-failure-imageBoundary')).toHaveCount(0);
   await expect(confirm).toBeEnabled({ timeout: 40_000 });
 });
+
+// ── PM 12-01 — 겹침 확인 항목 · 새로고침 뒤 판정 복원 ─────────────────────────────
+// n5-overlap 시나리오: 9102(body)와 9111(caption) 저장 박스가 실제로 겹친다(자동 높이 판정 박스 기준)
+test('겹침 — 양쪽 셀에 「다른 요소와 겹칩니다」 · 확인창에 한 번 · 막지 않고 확인하면 확정 · 경계 이탈과 다르다', async ({ page }) => {
+  await reachN5(page, { mockScenario: 'n5-overlap' });
+  const row = (id: number) => page.getByTestId(`n5-block-row-item-${id}`);
+  // 메모리 기록 없이 들어와도(새로고침 직후와 같은 경로) 서버 최신 결과(isCurrent)로 판정이 완료된다 — Mock 은 새로고침하면 작업 상태가
+  // 처음으로 돌아가 새로고침 자체는 재현하지 않는다
+  await expect(row(9102)).toHaveAttribute('data-fit-state', 'completed', { timeout: 30_000 });
+  for (const id of [9102, 9111]) await expect(row(id).getByTestId('n5-cell-failure-overlap')).toHaveText('다른 요소와 겹칩니다');
+  // 겹침은 확정을 막지 않는다(이미지 경계 이탈과 다르다) — 차단 안내 줄 · 경계 이탈 셀이 없다
+  await expect(page.getByTestId('n5-confirm-boundary-row-9102')).toHaveCount(0);
+  await expect(page.getByTestId('n5-cell-failure-imageBoundary')).toHaveCount(0);
+  const confirm = page.getByTestId('n5-confirm-button');
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  const dialog = page.getByTestId('n5-review-dialog');
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  // 같은 겹침 관계는 한 번만 — 항목마다 「섹션 N -M」(위치) · 「섹션 N -K와 겹칩니다」(상대)를 쌍으로 모아 중복이 없는지 본다
+  const groupText = await dialog.getByTestId('n5-review-group-overlap').innerText();
+  const pairs = [...groupText.matchAll(/섹션 (\d+) -(\d+)[\s\S]*?섹션 (\d+) -(\d+)와 겹칩니다/g)].map((m) =>
+    [`${m[1]}-${m[2]}`, `${m[3]}-${m[4]}`].sort().join('|'),
+  );
+  const count = Number((await dialog.getByTestId('n5-review-count-overlap').innerText()).replace('건', ''));
+  console.log(`[overlap-pairs] ${JSON.stringify(pairs)} count=${count}`);
+  expect(pairs.length).toBe(count);
+  expect(new Set(pairs).size).toBe(pairs.length);
+  await dialog.getByTestId('n5-review-continue').click();
+  await expect(page.getByText('번역이 완료되었습니다.')).toBeVisible({ timeout: 40_000 });
+});

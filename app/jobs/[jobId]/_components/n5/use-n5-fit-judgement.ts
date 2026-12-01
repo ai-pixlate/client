@@ -5,16 +5,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getAuthEpoch } from '@/lib/auth/session-store';
 import type { BlockViewModel, PreviewSectionViewModel } from '@/lib/n5/adapter';
 import {
+  type N5FitAbsence,
   type N5FitEvent,
   type N5FitStates,
   type N5FitView,
+  buildN5FinalImageFrames,
   judgeN5FitSection,
+  n5FitAbsenceOf,
   n5FitView,
   n5SectionFitSignal,
   reduceN5FitStates,
 } from '@/lib/n5/fit-judgement';
 import { isLayoutRenderTarget } from '@/lib/n5/layout-adjust';
-import { buildFinalSectionOffsets, type FinalOutputLayout } from '@/lib/n5/typeset-final-output';
+import { buildFinalSectionOffsets } from '@/lib/n5/typeset-final-output';
 
 import type { N5EditSessionApi } from './use-n5-edit-session';
 
@@ -34,18 +37,15 @@ export interface N5FitJudgementApi {
   judgingBlockIds: ReadonlySet<number>;
   /** 포함 섹션에서 마지막 완료 판정이 이미지 경계 이탈인 블록 */
   boundaryBlockIds: ReadonlySet<number>;
+  /** 포함 섹션 블록의 마지막 완료 겹침 상대(확인창 — 같은 관계 한 번) */
+  overlapWithById: ReadonlyMap<number, readonly number[]>;
+  /** 판정 기록이 없는 블록의 이유(처음부터 없음 · 서버 이전 결과는 있으나 최신 아님). 기록이 있으면 null */
+  absenceOf: (blockId: number) => N5FitAbsence | null;
 }
 
 type Store = { owner: string; states: N5FitStates; processed: ReadonlyMap<number, string> };
 
 
-function finalLayoutOf(sections: readonly PreviewSectionViewModel[]): FinalOutputLayout | null {
-  try {
-    return buildFinalSectionOffsets(sections.map((s) => ({ id: s.id, sectionOrder: s.sectionOrder, height: s.height, bucket: s.bucket })));
-  } catch {
-    return null; // 높이 · 순서가 잘못된 응답 — 경계 이탈을 잴 수 없다(정상으로 보지 않는다)
-  }
-}
 
 export function useN5FitJudgement({
   jobId,
@@ -80,9 +80,9 @@ export function useN5FitJudgement({
 
   useEffect(() => {
     const base: Store = storeRef.current.owner === owner ? storeRef.current : { owner, states: new Map(), processed: new Map() };
-    const layout = finalLayoutOf(sections);
+    // 최종 결과물은 원본 이미지마다 하나 — 원본별로 포함 섹션을 쌓는다(다른 원본을 한 이미지로 합치지 않는다)
+    const frames = buildN5FinalImageFrames(sections, buildFinalSectionOffsets);
     const included = sections.filter((s) => s.bucket !== 'exclude');
-    const image = { width: Math.max(0, ...included.map((s) => s.width)), height: layout?.totalHeight ?? 0 };
     const events: N5FitEvent[] = [];
     const processed = new Map(base.processed);
     for (const section of included) {
@@ -118,8 +118,8 @@ export function useN5FitJudgement({
             };
           }),
           { width: section.width, height: section.height },
-          layout?.offsets.get(section.id),
-          image,
+          frames.get(section.id)?.offset,
+          frames.get(section.id)?.image ?? { width: 0, height: 0 },
         );
         events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
         for (const [blockId, judgement] of judgements) events.push({ type: 'success', attempt: signal.attempt, blockId, judgement });
@@ -143,14 +143,32 @@ export function useN5FitJudgement({
       if (view.loading || inFlight) judgingBlockIds.add(block.id);
       if (view.issues.includes('image-boundary')) boundaryBlockIds.add(block.id);
     }
+    const overlapWithById = new Map<number, readonly number[]>();
+    for (const block of blocks) {
+      if (!includedSectionIds.has(block.sectionId)) continue;
+      const view = n5FitView(states.get(block.id));
+      if (view.issues.includes('overlap')) overlapWithById.set(block.id, view.overlapWith);
+    }
+    const absenceBySection = new Map(
+      sections.map((s) => {
+        const rs = s.renderState as { result?: { taskId: number } | null };
+        return [s.id, n5FitAbsenceOf({ kind: 'missing', attempt: null, result: rs.result ?? null })] as const;
+      }),
+    );
     return {
       viewOf: (blockId: number) => {
         const view = states.has(blockId) ? n5FitView(states.get(blockId)) : undefined;
         if (!judgingBlockIds.has(blockId)) return view;
-        return { issues: view?.issues ?? [], unknown: view?.unknown ?? [], hasCompleted: view?.hasCompleted ?? false, loading: true };
+        return { issues: view?.issues ?? [], unknown: view?.unknown ?? [], overlapWith: view?.overlapWith ?? [], hasCompleted: view?.hasCompleted ?? false, loading: true };
       },
       judgingBlockIds,
       boundaryBlockIds,
+      overlapWithById,
+      absenceOf: (blockId: number) => {
+        if (states.get(blockId)?.last) return null;
+        const block = blocks.find((b) => b.id === blockId);
+        return block ? (absenceBySection.get(block.sectionId) ?? 'never') : 'never';
+      },
     };
   }, [store, owner, sections, blocks, rerenderingSectionIds]);
 }

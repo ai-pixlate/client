@@ -17,7 +17,9 @@ export type N5ReviewIssueKind =
   | 'verification-failed'
   | 'empty-translation'
   | 'execution-failed'
-  | 'unsaved-translation';
+  | 'unsaved-translation'
+  /** 자리 맞춤 — 다른 글과 겹침(PM 12-01 · 확인 후 확정, 막지 않음). 같은 겹침 관계는 한 번만 */
+  | 'overlap';
 
 export interface N5ReviewIssue {
   kind: N5ReviewIssueKind;
@@ -47,7 +49,11 @@ const GROUP_ORDER: { kind: N5ReviewIssueKind; title: string; isWarning: boolean 
   { kind: 'empty-translation', title: '번역문 비어 있음', isWarning: false },
   { kind: 'execution-failed', title: '실행 실패', isWarning: false },
   { kind: 'unsaved-translation', title: '저장되지 않은 번역문', isWarning: false },
+  { kind: 'overlap', title: '다른 요소와 겹침', isWarning: false },
 ];
+
+/** 겹침 확인 항목 문구(PM 12-01 「다른 요소와 겹칩니다」 — 상대 위치를 함께 둔다. 바꿀 때는 여기만) */
+export const N5_OVERLAP_ISSUE_MESSAGE = (otherLocation: string) => `${otherLocation}와 겹칩니다 — 확인하면 그대로 저장됩니다`;
 
 export function buildN5ReviewIssues(input: {
   sections: readonly Pick<PreviewSectionViewModel, 'id' | 'sectionOrder' | 'bucket'>[];
@@ -58,7 +64,12 @@ export function buildN5ReviewIssues(input: {
   unsavedDraftBlockIds: ReadonlySet<number>;
   /** 화면에 보이는 블록의 섹션 안 번호(패널·캔버스 번호와 같은 값). 없거나 빠진 블록은 섹션 안 순서로 센다 */
   blockOrderById?: ReadonlyMap<number, number>;
+  /** 마지막 완료 자리 맞춤 판정의 겹침 상대(blockId → 상대 blockId 목록). 같은 관계(A↔B)는 앞 번호 블록에 한 번만 싣는다 */
+  overlapWithById?: ReadonlyMap<number, readonly number[]>;
 }): N5ReviewIssue[] {
+  const includedSectionIds = new Set(input.sections.filter((s) => s.bucket !== 'exclude').map((s) => s.id));
+  const sectionOf = new Map(input.blocks.map((b) => [b.id, b.sectionId]));
+  const seenPairs = new Set<string>();
   const issues: N5ReviewIssue[] = [];
   for (const section of input.sections) {
     if (section.bucket === 'exclude') continue;
@@ -96,6 +107,15 @@ export function buildN5ReviewIssues(input: {
       }
       if (input.unsavedDraftBlockIds.has(block.id)) {
         issues.push({ ...at, kind: 'unsaved-translation', message: '저장 이전 문장으로 들어갑니다' });
+      }
+      for (const other of input.overlapWithById?.get(block.id) ?? []) {
+        const otherSection = sectionOf.get(other);
+        if (otherSection === undefined || !includedSectionIds.has(otherSection)) continue;
+        const pair = [Math.min(block.id, other), Math.max(block.id, other)].join('-');
+        if (seenPairs.has(pair)) continue;
+        seenPairs.add(pair);
+        const otherOrder = input.blockOrderById?.get(other) ?? sectionBlocks.findIndex((b) => b.id === other) + 1;
+        issues.push({ ...at, kind: 'overlap', message: N5_OVERLAP_ISSUE_MESSAGE(`섹션 ${section.sectionOrder} -${otherOrder}`) });
       }
     });
   }

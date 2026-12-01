@@ -3,7 +3,8 @@
  * 실행: npm run verify:n5-fit-judgement
  */
 
-import { N5_FIT_DEV_SCENARIOS, judgeN5FitSection, n5FitView, n5SectionFitSignal, reduceN5FitStates, runN5FitScenario } from '../lib/n5/fit-judgement.ts';
+import { N5_FIT_DEV_SCENARIOS, buildN5FinalImageFrames, judgeN5FitSection, n5FitAbsenceOf, n5FitView, n5SectionFitSignal, reduceN5FitStates, runN5FitScenario } from '../lib/n5/fit-judgement.ts';
+import { buildFinalSectionOffsets } from '../lib/n5/typeset-final-output.ts';
 
 let pass = 0;
 let fail = 0;
@@ -118,6 +119,40 @@ console.log('\n[운영 연결] 마지막 완료 판정 보존 · 늦은 응답 �
   st = reduceN5FitStates(st, { type: 'failure', attempt: 11, blockIds: [1, 2] });
   check('실패 — 로딩 끝 · 마지막 완료 판정 유지', !n5FitView(st.get(1)).loading && n5FitView(st.get(1)).issues.join() === 'image-boundary');
   check('기록 없음(새로고침) — 판정 없음(hasCompleted false)은 문제 없음과 다르다', n5FitView(undefined).hasCompleted === false);
+}
+
+console.log('\n[PM 12-01] 겹침 상대 · 원본별 최종 이미지 · 판정 없음 이유');
+{
+  const box = (y, h) => ({ x: 10, y, width: 200, height: h });
+  const r = judgeN5FitSection(
+    [
+      { id: 1, overflow: false, savedBox: box(10, 40), judgeBox: box(10, 70), ink: null },
+      { id: 2, overflow: false, savedBox: box(60, 40), judgeBox: box(60, 40), ink: null },
+      { id: 3, overflow: false, savedBox: box(300, 40), judgeBox: box(300, 40), ink: null },
+    ],
+    { width: 300, height: 500 },
+    0,
+    { width: 300, height: 500 },
+  );
+  check('겹침 상대를 양쪽에 남긴다(1 ↔ 2) · 겹치지 않으면 빈 목록', r.get(1).overlapWith.join() === '2' && r.get(2).overlapWith.join() === '1' && r.get(3).overlapWith.length === 0);
+  let st = new Map();
+  st = reduceN5FitStates(st, { type: 'start', attempt: 1, blockIds: [1] });
+  st = reduceN5FitStates(st, { type: 'success', attempt: 1, blockId: 1, judgement: r.get(1) });
+  check('완료 판정이 겹침 상대를 기억한다', n5FitView(st.get(1)).overlapWith.join() === '2');
+
+  const frames = buildN5FinalImageFrames(
+    [
+      { id: 11, sourceImageId: 1, sectionOrder: 1, width: 860, height: 400, bucket: 'include' },
+      { id: 12, sourceImageId: 1, sectionOrder: 2, width: 860, height: 300, bucket: 'exclude' },
+      { id: 13, sourceImageId: 1, sectionOrder: 3, width: 700, height: 500, bucket: 'include' },
+      { id: 21, sourceImageId: 2, sectionOrder: 4, width: 1000, height: 600, bucket: 'include' },
+    ],
+    buildFinalSectionOffsets,
+  );
+  check('원본 1: 포함 섹션만 쌓는다(11 → 0, 13 → 400 · 제외 12 건너뜀) · 높이 900 · 폭 = 포함 최댓값 860', frames.get(11).offset === 0 && frames.get(13).offset === 400 && !frames.has(12) && frames.get(13).image.height === 900 && frames.get(13).image.width === 860);
+  check('다른 원본(2)은 따로 — offset 0 · 높이 600 · 폭 1000(원본 1 과 합치지 않는다)', frames.get(21).offset === 0 && frames.get(21).image.height === 600 && frames.get(21).image.width === 1000);
+  check('판정 없음 이유 — 서버 result 없음 = 처음부터 없음', n5FitAbsenceOf({ kind: 'failed', attempt: { taskId: 3 }, result: null }) === 'never');
+  check('판정 없음 이유 — 서버 이전 result 는 있으나 최신 아님(새로고침 뒤 렌더 실패 등)', n5FitAbsenceOf({ kind: 'failed', attempt: { taskId: 3 }, result: { taskId: 2 } }) === 'previous-not-current');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

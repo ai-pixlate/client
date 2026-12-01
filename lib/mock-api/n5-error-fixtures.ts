@@ -54,13 +54,18 @@ export function applyN5OverlapBlock(block: ApiTextBlock): ApiTextBlock {
   return block.id === 9111 ? { ...block, bbox: { x: 40, y: 300, w: 300, h: 80 } } : block;
 }
 
-/** n5-clean — 저장 전 확인 항목이 하나도 없는 상태. 번역 실패·금지 표현 signal을 뺀다 */
+/**
+ * n5-clean — 저장 전 확인 항목이 하나도 없는 상태. 번역 실패·금지 표현 signal을 뺀다.
+ * 기본 fixture 의 9104(넘침 확인용 긴 주의 문구)는 자동 높이로 아래 9112 와 겹쳐 겹침 확인 항목(PM 12-01)이 생기므로, 이 시나리오에서는
+ * 박스에 들어가는 짧은 문장으로 둔다(넘침 · 겹침 확인은 기본 · n5-overlap 시나리오가 본다)
+ */
 export function isN5CleanScenario(referrer: string): boolean {
   return scenarioOf(referrer) === 'n5-clean';
 }
 
 export function applyN5CleanBlock(block: ApiTextBlock): ApiTextBlock {
   const signals = (block.signals ?? []).filter((s) => s.code !== 'translation_failed' && s.code !== 'prohibited_expression');
+  if (block.id === 9104) return { ...block, signals, trans1: 'Sensitive skin: patch test before use.' };
   return { ...block, signals, trans1: block.trans1 ?? 'Mock translation' };
 }
 

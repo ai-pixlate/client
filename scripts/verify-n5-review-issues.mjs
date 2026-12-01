@@ -125,5 +125,16 @@ console.log('\n규제 판정 유형(regulationVerdict) — 칩은 유형별, 확
   check('acknowledgedWarnings 는 블록·코드 단위로 한 번(금지·조건부가 함께여도 1건)', ack.filter((w) => w.blockId === 101).length === 1, JSON.stringify(ack));
 }
 
+console.log('\n[겹침 확인 항목 — PM 12-01]');
+{
+  const overlapWithById = new Map([[11, [13]], [13, [11]], [14, [11]]]);
+  const withOverlap = buildN5ReviewIssues({ ...input, overlapWithById }).filter((i) => i.kind === 'overlap');
+  check('같은 겹침 관계(11 ↔ 13)는 한 번만 — 앞 블록에 싣는다', withOverlap.length === 1 && withOverlap[0].blockId === 11);
+  check('상대 위치를 문구에 남긴다(섹션 2 -3)', withOverlap[0].message.includes('섹션 2 -3'));
+  check('제외 섹션 블록(14)과의 겹침은 세지 않는다', !withOverlap.some((i) => i.blockId === 14) && withOverlap.length === 1);
+  check('겹침 묶음은 맨 뒤(확인창 구조 유지)', groupN5ReviewIssues(buildN5ReviewIssues({ ...input, overlapWithById })).at(-1).kind === 'overlap');
+  check('겹침 정보가 없으면 항목도 없다', buildN5ReviewIssues(input).every((i) => i.kind !== 'overlap'));
+}
+
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);

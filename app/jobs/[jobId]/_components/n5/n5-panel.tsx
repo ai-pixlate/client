@@ -43,6 +43,7 @@ const REVIEW_ISSUE_STATUS_LABEL: Record<N5ReviewIssueKind, string> = {
   'empty-translation': '번역문 비어 있음',
   'execution-failed': '실행 실패',
   'unsaved-translation': '저장되지 않은 번역문',
+  overlap: '다른 요소와 겹침',
 };
 import type { N5ViewMode } from '@/lib/n5/viewport';
 import { isUnexpectedConfirmStep } from '@/lib/n5/confirm-response';
@@ -288,6 +289,8 @@ const CELL_STATUS_TEXT = {
   overflow: '글자가 넘칩니다 — 수정이 필요합니다',
   // 이미지 경계 이탈(자리 맞춤 판정) — Figma 1702:11510 셀 상태 문구
   imageBoundary: '섹션 밖으로 잘렸습니다',
+  // 겹침(자리 맞춤 판정) — PM 12-01 확정 문구 「⚠ 다른 요소와 겹칩니다」(⚠ 는 CellFailureMessage 의 AlertGlyph 하나). 확정을 막지 않고 확인창에서 확인한다
+  overlap: '다른 요소와 겹칩니다',
 } as const;
 
 export function CellFailureMessage({ kind }: { kind: keyof typeof CELL_STATUS_TEXT }) {
@@ -442,12 +445,13 @@ function TranslationEditor({
   // 넘침 — 최신 서버 결과가 있으면 그 값, 판정 중 · 실패로 서버 값이 없으면 마지막 완료 판정(PM 2026-12-01)
   const overflowing = isBlockOverflowing(block) || (block.serverOverflow === null && fitView?.issues.includes('overflow') === true);
   const imageBoundary = fitView?.issues.includes('image-boundary') === true;
+  const overlapping = fitView?.issues.includes('overlap') === true;
   const fitJudging = fitView?.loading === true;
   // 「글자를 줄여 맞췄습니다」는 서버가 글자 크기를 실제로 줄였을 때(autoAdjust.fontScale < 1)만 — 줄바꿈만(lineBreakApplied)이나
   // 폭 확장(autoAdjust 에 값이 없음)으로 맞춘 경우에는 축소 근거가 없어 보이지 않는다. 다른 일반 안내 문구는 PM · Figma 확인 대상이다
   const autoAdjusted = !overflowing && block.autoAdjust.fontScale < 1;
   const hasFailureMessage =
-    translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || overflowing || imageBoundary;
+    translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || overflowing || imageBoundary || overlapping;
   const isReadOnly = editSession.isFinalizing || isSectionExcluded || recognitionFailed;
 
   async function handleSave() {
@@ -542,6 +546,7 @@ function TranslationEditor({
                 )}
                 {overflowing && <CellFailureMessage kind="overflow" />}
                 {imageBoundary && <CellFailureMessage kind="imageBoundary" />}
+                {overlapping && <CellFailureMessage kind="overlap" />}
               </div>
             )}
             {/* 자리 맞춤 판정 중(Figma 1702:11510 「확인 중」) — 이 블록 섹션의 새 입력 렌더 · 측정이 끝날 때까지. 이전 판정 표시는 그대로 둔다.
@@ -725,11 +730,14 @@ function BlockRow({
   previewSection,
   isSectionExcluded,
   fitView,
+  fitState,
   onRerenderingChange,
 }: {
   jobId: string;
   block: BlockViewModel;
   fitView: N5FitView | undefined;
+  /** 판정 상태(화면 문구 없음 · 확인용) — judging · completed · none-never(처음부터 없음) · none-previous-not-current(서버 이전 결과는 최신 아님) */
+  fitState: string;
   onRerenderingChange: (blockId: number, rerendering: boolean) => void;
   taskFailures: BlockTaskFailures;
   editSession: N5EditSessionApi;
@@ -753,7 +761,13 @@ function BlockRow({
   return (
     // sticky section 태그(위)와 아래 페이드(72) 뒤로 숨지 않게 nearest 이동에 여백을 둔다
     // relative — 「저장하지 않은 수정」을 번호 행 오른쪽 끝에 겹쳐 놓는다(TranslationEditor)
-    <li ref={rowRef} className="relative scroll-mt-12 scroll-mb-[72px]" data-section-excluded={isSectionExcluded ? 'true' : undefined}>
+    <li
+      ref={rowRef}
+      className="relative scroll-mt-12 scroll-mb-[72px]"
+      data-section-excluded={isSectionExcluded ? 'true' : undefined}
+      data-testid={`n5-block-row-item-${block.id}`}
+      data-fit-state={fitState}
+    >
       {/*
         button이 아니라 role="button" div를 쓴다 — 내부에 향후(4단계) 실제
         textarea가 들어갈 TranslationEditor가 있어, button 안에 폼 컨트롤을
@@ -1190,6 +1204,8 @@ export function N5Panel({
       // [확인]으로 저장하지 않은 번역문 초안 — 확정 때 저장하지 않고 서버에 저장된 이전 문장으로 들어간다(F-CFM-09)
       unsavedDraftBlockIds,
       blockOrderById,
+      // 마지막 완료 자리 맞춤 판정의 겹침(PM 12-01 — 확인 후 확정 · 막지 않음)
+      overlapWithById: fit.overlapWithById,
     });
   };
 
@@ -1500,6 +1516,13 @@ export function N5Panel({
                     editSession={editSession}
                     previewSection={previewSectionById.get(block.sectionId)}
                     fitView={fit.viewOf(block.id)}
+                    fitState={
+                      fit.viewOf(block.id)?.loading
+                        ? 'judging'
+                        : fit.viewOf(block.id)?.hasCompleted
+                          ? 'completed'
+                          : `none-${fit.absenceOf(block.id) ?? 'never'}`
+                    }
                     onRerenderingChange={handleRerenderingChange}
                   />
                 ))}

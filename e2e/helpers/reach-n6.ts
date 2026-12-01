@@ -17,6 +17,10 @@ export async function reachN6(page: Page): Promise<void> {
   await reachN5(page, { mockScenario: 'n5-clean' });
 
   await page.getByTestId('n5-confirm-button').click();
+  // n5-clean 에도 실제로 겹치는 블록 쌍이 있어(PM 12-01 — 겹침은 확인 후 확정) 확인창이 열리면 그대로 진행한다
+  const dialog = page.getByTestId('n5-review-dialog');
+  await expect.poll(async () => (await dialog.isVisible()) || (await page.getByText('번역이 완료되었습니다.').isVisible()), { timeout: 30_000 }).toBe(true);
+  if (await dialog.isVisible()) await dialog.getByTestId('n5-review-continue').click();
   await expect(page.getByText('번역이 완료되었습니다.')).toBeVisible({ timeout: 10_000 });
   // N6 이후 spec이 주소를 그대로 검사한다 — N5 시나리오 표시를 지운다
   await page.evaluate(() => history.replaceState(history.state, '', location.pathname));
