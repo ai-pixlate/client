@@ -119,17 +119,36 @@ export function buildSalesSiteUpdateFields(saved: JobSalesSiteRead, selected: st
   return { salesSite: selected };
 }
 
+/** 복원한 판매 사이트를 화면에 어떻게 보일지 — 목록에 없거나 목록을 못 받은 값은 보이되 다시 고를 수 있는 활성 항목이 아니다 */
+export interface RestoredSalesSite {
+  /** 지금 선택값(서버 저장값 그대로 — 바꾸지 않으면 PATCH 에서 생략해 유지된다). 해제하면 null */
+  selected: string | null;
+  /** 선택값의 표시 — 이름을 모르면 코드 그대로(임의의 사이트 이름으로 바꾸지 않는다) */
+  display: { code: string; label: string; selectable: boolean } | null;
+  /** not-in-list = 목록을 받았는데 그 값이 없음(삭제 · 비활성) · list-unavailable = 목록 조회 중 · 실패 · 미지원 */
+  listIssue: 'not-in-list' | 'list-unavailable' | null;
+}
+
 /**
- * N2 중단 뒤 N1 복원 — 저장값을 그대로 고른다. 목록을 받았는데 그 값이 없으면 고르지 않고 orphan 으로 남긴다(임의 값으로 바꾸지 않음 —
- * 처리 방식은 PM · BE 확인 대상). 목록을 못 받았으면(조회 중 · 실패 · 미지원) 서버 저장값을 그대로 둔다. 규격 선택과 독립이다.
+ * N2 중단 뒤 N1 복원(PM 12-01 — FE 판단): 저장값을 그대로 선택값으로 둔다. 목록에 있으면 목록 이름으로, 목록에 없거나 목록을 못 받았으면
+ * 코드 그대로 보이고 다시 고를 수 있는 항목으로 내놓지 않는다. 규격 선택과 독립이다.
  */
-export function restoreSalesSite(saved: JobSalesSiteRead, list: SalesSiteListState): { selected: string | null; orphan: string | null } {
-  if (saved.kind !== 'value') return { selected: null, orphan: null };
+export function restoreSalesSite(saved: JobSalesSiteRead, list: SalesSiteListState): RestoredSalesSite {
+  if (saved.kind !== 'value') return { selected: null, display: null, listIssue: null };
   if (list.kind === 'loaded' || list.kind === 'empty') {
-    const known = list.kind === 'loaded' && list.items.some((item) => item.code === saved.code);
-    return known ? { selected: saved.code, orphan: null } : { selected: null, orphan: saved.code };
+    const item = list.kind === 'loaded' ? list.items.find((i) => i.code === saved.code) : undefined;
+    return item
+      ? { selected: saved.code, display: { code: saved.code, label: item.name, selectable: true }, listIssue: null }
+      : { selected: saved.code, display: { code: saved.code, label: saved.code, selectable: false }, listIssue: 'not-in-list' };
   }
-  return { selected: saved.code, orphan: null };
+  return { selected: saved.code, display: { code: saved.code, label: saved.code, selectable: false }, listIssue: 'list-unavailable' };
+}
+
+/** select 항목 — 목록 항목은 활성, 목록 밖 저장값은 지금 선택으로만 보이는 비활성 항목(해제는 미선택 항목으로) */
+export function salesSiteSelectOptions(list: SalesSiteListState, restored: RestoredSalesSite): { value: string; label: string; disabled: boolean }[] {
+  const items = list.kind === 'loaded' ? list.items.map((i) => ({ value: i.code, label: i.name, disabled: false })) : [];
+  const orphan = restored.display && !restored.display.selectable && restored.selected === restored.display.code ? [{ value: restored.display.code, label: restored.display.label, disabled: true }] : [];
+  return [{ value: '', label: '선택 안 함', disabled: false }, ...orphan, ...items];
 }
 
 /** 400 VALIDATION_ERROR 의 판매 사이트 입력 오류인지 — details.fields[].loc 로만 본다(msg 문자열로 분기하지 않는다) */

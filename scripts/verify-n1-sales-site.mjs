@@ -11,6 +11,7 @@ import {
   isSalesSiteFieldError,
   readJobSalesSite,
   restoreSalesSite,
+  salesSiteSelectOptions,
   toSalesSiteListState,
 } from '../app/jobs/new/_lib/sales-site.ts';
 
@@ -52,13 +53,20 @@ check('수정: 미선택 → 선택', j(buildSalesSiteUpdateFields(readJobSalesS
 check('수정: 응답에 속성이 없던 작업(미지원 서버)은 보내지 않는다', j(buildSalesSiteUpdateFields(readJobSalesSite({}), 'amazon', true)) === '{}');
 check('수정: 서버 미지원 플래그면 보내지 않는다', j(buildSalesSiteUpdateFields(saved, null, false)) === '{}');
 
-console.log('\n[N2 중단 뒤 N1 복원]');
+console.log('\n[N2 중단 뒤 N1 복원 — 목록 밖 저장값(PM 12-01 FE 판단)]');
 const list = toSalesSiteListState({ ok: true, body: [{ code: 'amazon', name: 'Amazon' }] });
-check('저장값 복원', j(restoreSalesSite(saved, list)) === j({ selected: 'amazon', orphan: null }));
-check('null 은 미선택 그대로', j(restoreSalesSite(readJobSalesSite({ salesSite: null }), list)) === j({ selected: null, orphan: null }));
-check('미지원 서버 — 임의 값으로 복원하지 않는다', j(restoreSalesSite(readJobSalesSite({}), list)) === j({ selected: null, orphan: null }));
-check('목록에 없는 값 — 고르지 않고 orphan 으로 남긴다', j(restoreSalesSite(readJobSalesSite({ salesSite: 'ebay' }), list)) === j({ selected: null, orphan: 'ebay' }));
-check('목록 조회 실패 — 서버 저장값을 그대로 둔다', restoreSalesSite(saved, toSalesSiteListState({ ok: false, status: 500 })).selected === 'amazon');
+check('저장값 복원 — 목록 이름으로 · 활성', j(restoreSalesSite(saved, list)) === j({ selected: 'amazon', display: { code: 'amazon', label: 'Amazon', selectable: true }, listIssue: null }));
+check('null 은 미선택 그대로', j(restoreSalesSite(readJobSalesSite({ salesSite: null }), list)) === j({ selected: null, display: null, listIssue: null }));
+check('미지원 서버 — 임의 값으로 복원하지 않는다', restoreSalesSite(readJobSalesSite({}), list).selected === null);
+const gone = restoreSalesSite(readJobSalesSite({ salesSite: 'ebay' }), list);
+check('목록에서 빠진 값 — 저장값을 선택값으로 유지 · 코드 그대로 표시(이름 추측 없음) · 다시 고를 수 없음', gone.selected === 'ebay' && gone.display.label === 'ebay' && !gone.display.selectable && gone.listIssue === 'not-in-list');
+const failedList = restoreSalesSite(saved, toSalesSiteListState({ ok: false, status: 500 }));
+check('목록 조회 실패는 삭제와 구분(list-unavailable) · 저장값 유지', failedList.selected === 'amazon' && failedList.listIssue === 'list-unavailable');
+check('바꾸지 않으면 PATCH 생략(유지)', j(buildSalesSiteUpdateFields(readJobSalesSite({ salesSite: 'ebay' }), gone.selected, true)) === '{}');
+check('해제하면 null', j(buildSalesSiteUpdateFields(readJobSalesSite({ salesSite: 'ebay' }), null, true)) === j({ salesSite: null }));
+const opts = salesSiteSelectOptions(list, gone);
+check('select 항목 — 미선택 · 목록 밖 값(비활성) · 목록 항목(활성)', j(opts) === j([{ value: '', label: '선택 안 함', disabled: false }, { value: 'ebay', label: 'ebay', disabled: true }, { value: 'amazon', label: 'Amazon', disabled: false }]));
+check('목록 안 값이면 비활성 항목을 더하지 않는다', salesSiteSelectOptions(list, restoreSalesSite(saved, list)).filter((o) => o.disabled).length === 0);
 
 console.log('\n[입력 오류 — loc 로만 판단]');
 const err = (loc, code = 'VALIDATION_ERROR') => ({ error: { code, message: 'x', details: { fields: [{ loc, msg: 'anything' }] } } });
