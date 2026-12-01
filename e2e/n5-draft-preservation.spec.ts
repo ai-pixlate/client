@@ -9,6 +9,11 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 //
 // 블록 PATCH·confirm 실패는 MSW 가 응답하기 전에 window.fetch 를 감싸 만든다
 // (page.route 는 MSW Service Worker 응답을 가로채지 못한다 — e2e/n5-confirm.spec.ts 참고).
+//
+// 저장 실패 = 거절(503 SERVICE_UNAVAILABLE — 저장 공통 계약상 아무것도 적용하지 않음). 500·네트워크는 결과 불명이라
+// 같은 키 재전송·결과 확인 잠금(093744e)이 따로 동작한다(e2e/save-contract-alignment · n5-translation-save-failure).
+// [저장하러 가기]는 [확인]하지 않은 번역문 초안(저장 실패한 초안 포함)을 저장하지 않는다(PRD F-CFM-09 · f078916) —
+// 확인창 「저장되지 않은 번역문」으로 알리고, 진행하면 서버에 저장된 이전 문장으로 확정한다.
 // ─────────────────────────────────────────────────────────────────
 
 const BLOCK_A = 9101; // 501/title
@@ -25,8 +30,8 @@ async function intercept(page: Page, opts: { failBlocks: boolean; failConfirm: b
     const originalFetch = window.fetch.bind(window);
     const fail = () =>
       Promise.resolve(
-        new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'mock 실패', retryable: true, traceId: 't' } }), {
-          status: 500,
+        new Response(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'mock 거절', retryable: true, traceId: 't' } }), {
+          status: 503,
           headers: { 'Content-Type': 'application/json' },
         }),
       );
@@ -66,22 +71,30 @@ async function roundTripViewMode(page: Page) {
 }
 
 /**
- * [저장하러 가기] = N5 최종 저장. 미저장 초안을 먼저 같은 PATCH 로 저장하고, 하나라도 실패하면 확정하지 않는다(초안 유지).
- * 결과: 'refused' = confirm 0건·N5 유지·저장 실패 안내 / 'confirmed' = confirm 요청 1건(확정 응답 성공 여부와 무관)
+ * [저장하러 가기] = N5 최종 저장. 번역문 초안은 저장하지 않는다(PRD F-CFM-09).
+ * 결과: 'unsaved-dialog' = PATCH 없이 확인창 「저장되지 않은 번역문」 · confirm 0건 / 'confirmed' = confirm 요청 1건(확정 응답 성공 여부와 무관)
  */
-async function confirmOutcome(page: Page): Promise<'refused' | 'confirmed'> {
-  const before = (await calls(page)).confirm;
+async function confirmOutcome(page: Page): Promise<'unsaved-dialog' | 'confirmed'> {
+  const before = await calls(page);
   await page.getByTestId('n5-confirm-button').click();
-  let outcome: 'refused' | 'confirmed' | null = null;
+  let outcome: 'unsaved-dialog' | 'confirmed' | null = null;
   await expect
     .poll(async () => {
-      if ((await calls(page)).confirm > before) outcome = 'confirmed';
-      else if (await page.getByTestId('n5-confirm-error').filter({ hasText: '저장하지 못한 수정' }).count()) outcome = 'refused';
+      if ((await calls(page)).confirm > before.confirm) outcome = 'confirmed';
+      else if (await page.getByTestId('n5-review-group-unsaved-translation').count()) outcome = 'unsaved-dialog';
       return outcome;
     }, { timeout: 20_000 })
     .not.toBeNull();
-  await expect(page.getByTestId('n5-review-dialog')).toHaveCount(0); // 저장 실패 칸을 확인창으로 넘기지 않는다
+  // 번역문 초안을 [저장하러 가기]가 몰래 저장하지 않는다
+  expect((await calls(page)).blockPatch).toBe(before.blockPatch);
+  if (outcome === 'unsaved-dialog') expect((await calls(page)).confirm).toBe(before.confirm);
   return outcome!;
+}
+
+/** 확인창에서 「돌아가서 확인하기」 — 창만 닫히고 초안은 그대로 */
+async function backFromDialog(page: Page) {
+  await page.getByTestId('n5-review-cancel').click();
+  await expect(page.getByTestId('n5-review-dialog')).toHaveCount(0);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -96,12 +109,14 @@ test('A. 저장 실패 → 원문 보기 왕복 → 초안·실패 상태·N 그
 
   await expect(editorOf(page, BLOCK_A)).toHaveValue('Failed draft A');
   await expect(saveOf(page, BLOCK_A)).toBeEnabled(); // 편집 중(미저장) 상태 그대로 — 다시 저장 가능
-  expect(await confirmOutcome(page)).toBe('refused');
+  expect(await confirmOutcome(page)).toBe('unsaved-dialog'); // 저장 실패한 초안도 「저장되지 않은 번역문」이다
+  await expect(page.getByTestId('n5-review-count-unsaved-translation')).toHaveText('1건');
+  await backFromDialog(page);
   expect((await calls(page)).confirm).toBe(0);
   await expect(editorOf(page, BLOCK_A)).toHaveValue('Failed draft A');
 });
 
-test('저장 시도 전 편집 중 초안도 왕복 후 남고, [저장하러 가기]가 먼저 저장한 뒤 확정한다', async ({ page }) => {
+test('저장 시도 전 편집 중 초안도 왕복 후 남고, [저장하러 가기]는 저장하지 않고 확인창 → 진행하면 이전 문장으로 확정 요청', async ({ page }) => {
   await intercept(page, { failBlocks: false, failConfirm: true });
   await editorOf(page, BLOCK_A).fill('Typing, not saved yet');
 
@@ -109,9 +124,13 @@ test('저장 시도 전 편집 중 초안도 왕복 후 남고, [저장하러 �
 
   await expect(editorOf(page, BLOCK_A)).toHaveValue('Typing, not saved yet');
   const patchesBefore = (await calls(page)).blockPatch;
-  expect(await confirmOutcome(page)).toBe('confirmed');
-  expect((await calls(page)).blockPatch).toBe(patchesBefore + 1); // 초안 저장 → 그 뒤 확정
-  expect((await calls(page)).confirm).toBe(1);
+  expect(await confirmOutcome(page)).toBe('unsaved-dialog');
+  // 진행 — 초안은 저장하지 않고 확정 요청(확정 응답은 실패로 두어 N5 에 남는다)
+  await page.getByTestId('n5-review-dialog').getByRole('button', { name: '저장하러 가기' }).click();
+  await expect.poll(async () => (await calls(page)).confirm, { timeout: 20_000 }).toBe(1);
+  expect((await calls(page)).blockPatch).toBe(patchesBefore);
+  // 확정이 실패해 N5 에 남아도 초안은 그대로다
+  await expect(editorOf(page, BLOCK_A)).toHaveValue('Typing, not saved yet');
 });
 
 test('B. 저장 성공 → 왕복 → 서버 저장값 · 실패 칸 없음', async ({ page }) => {
@@ -158,18 +177,22 @@ test('D. 두 칸 실패 → 왕복 → 둘 다 초안 유지 · 확정하지 않
 
   await expect(editorOf(page, BLOCK_A)).toHaveValue('Failed draft A');
   await expect(editorOf(page, BLOCK_B)).toHaveValue('Failed draft B');
-  expect(await confirmOutcome(page)).toBe('refused');
+  expect(await confirmOutcome(page)).toBe('unsaved-dialog');
+  await expect(page.getByTestId('n5-review-count-unsaved-translation')).toHaveText('2건');
+  await backFromDialog(page);
+  expect((await calls(page)).confirm).toBe(0);
   await expect(editorOf(page, BLOCK_A)).toHaveValue('Failed draft A');
   await expect(editorOf(page, BLOCK_B)).toHaveValue('Failed draft B');
 });
 
-test('E. 실패 초안 → [저장하러 가기]가 다시 저장 시도 → 또 실패 → 확정 0건 · N5 유지 · 왕복해도 초안 그대로', async ({ page }) => {
+test('E. 실패 초안 → [저장하러 가기]는 다시 저장하지 않고 확인창 → 돌아가면 확정 0건 · N5 유지 · 왕복해도 초안 그대로', async ({ page }) => {
   await intercept(page, { failBlocks: true, failConfirm: true });
   await failSave(page, BLOCK_A, 'Failed draft A');
   const patchesBefore = (await calls(page)).blockPatch;
 
-  expect(await confirmOutcome(page)).toBe('refused');
-  expect((await calls(page)).blockPatch).toBe(patchesBefore + 1); // 같은 PATCH 경로로 한 번 더 저장을 시도했다
+  expect(await confirmOutcome(page)).toBe('unsaved-dialog');
+  expect((await calls(page)).blockPatch).toBe(patchesBefore); // [확인]하지 않은(실패한) 초안을 몰래 다시 저장하지 않는다
+  await backFromDialog(page);
   expect((await calls(page)).confirm).toBe(0);
   await expect(editorOf(page, BLOCK_A)).toHaveValue('Failed draft A');
 
@@ -199,7 +222,8 @@ test('F. 409 → 초안 유지 · 왕복해도 유지 · [최신 값 불러오�
 
   await roundTripViewMode(page);
   await expect(editor).toHaveValue('$99.99 (내 초안)'); // 409 뒤에도 초안은 자동으로 사라지지 않는다
-  expect(await confirmOutcome(page)).toBe('refused'); // 미저장 초안 저장이 409 → 확정하지 않는다
+  expect(await confirmOutcome(page)).toBe('unsaved-dialog'); // 충돌한 초안도 저장되지 않은 번역문 — 다시 저장 시도하지 않는다
+  await backFromDialog(page);
   await expect(editor).toHaveValue('$99.99 (내 초안)');
 
   // 충돌 안내는 편집기 표시 상태라 왕복 뒤 다시 저장하면 다시 뜬다 → 사용자가 최신 값을 고른다

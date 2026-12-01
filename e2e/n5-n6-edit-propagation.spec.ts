@@ -152,26 +152,36 @@ test('B. 블록 저장 PATCH 가 끝나기 전에는 [저장하러 가기]가 �
   expect(await n6ResultTexts(page)).toContain('Held save');
 });
 
-test('C·E. 개별 저장 없이 편집만 한 초안 → [저장하러 가기]가 저장 → 그 재렌더 완료 → 확정 · N6 는 수정한 문장', async ({ page }) => {
+// PRD F-CFM-09(f078916) — [확인]하지 않은 번역문 초안은 [저장하러 가기]가 저장하지 않는다. 확인창 「저장되지 않은 번역문」으로 알리고,
+// 진행하면 서버에 저장된 이전 문장으로 확정한다(초안은 결과물에 들어가지 않는다). 저장된 문장의 N6 전파는 A · E 가 본다
+test('C. [확인]하지 않은 초안 → [저장하러 가기]는 PATCH 하지 않고 확인창 · 돌아가면 초안 유지 · 진행하면 저장된 문장으로 확정 · N6 에 초안 없음', async ({ page }) => {
   const net = recordNetwork(page);
-  const DRAFT = 'Draft only, saved by confirm';
-  const { ids } = await patchTaskIds(page, async () => {
-    await editor(page, 9102).fill(DRAFT); // [확인]을 누르지 않는다
-    await page.getByTestId('n5-confirm-button').click();
-    await expect(page.getByTestId('n5-confirm-button')).toHaveText('저장하는 중…');
-    await expect.poll(() => net.count('PATCH block'), { timeout: 10_000 }).toBe(1);
-  });
+  const saved = await editor(page, 9102).inputValue();
+  const DRAFT = 'Draft only, not saved';
+  await editor(page, 9102).fill(DRAFT); // [확인]을 누르지 않는다
+  await page.getByTestId('n5-confirm-button').click();
+  const dialog = page.getByTestId('n5-review-dialog');
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('n5-review-group-unsaved-translation')).toBeVisible();
+  expect(net.count('PATCH block')).toBe(0);
+  expect(net.count('POST confirm')).toBe(0);
 
-  expect(await n6ResultTexts(page)).toContain(DRAFT);
-  const confirmAt = net.first('POST confirm');
+  // 돌아가서 확인하기 — 초안·미저장 표시 그대로, 요청 없음
+  await page.getByTestId('n5-review-cancel').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(editor(page, 9102)).toHaveValue(DRAFT);
+  await expect(page.getByTestId('n5-block-unsaved-9102')).toBeVisible();
+  expect(net.count('PATCH block')).toBe(0);
+
+  // 다시 [저장하러 가기] → 확인창에서 진행 — 저장된 이전 문장으로 확정
+  await page.getByTestId('n5-confirm-button').click();
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await dialog.getByRole('button', { name: '저장하러 가기' }).click();
+  const texts = await n6ResultTexts(page);
+  expect(texts).not.toContain(DRAFT);
+  expect(texts).toContain(saved);
+  expect(net.count('PATCH block')).toBe(0);
   expect(net.count('POST confirm')).toBe(1);
-  expect(net.first('PATCH block', '9102')).toBeLessThan(confirmAt);
-  // E — 확정이 그 저장의 재렌더보다 앞서지 않는다
-  expect(ids).toHaveLength(1);
-  const rerenderDone = net.first('rerender done', String(ids[0]));
-  expect(rerenderDone).toBeGreaterThan(-1);
-  expect(rerenderDone).toBeLessThan(confirmAt);
-  expect(net.last('GET blocks', confirmAt)).toBeGreaterThan(rerenderDone);
 });
 
 test('E. [확인] 저장 직후(재렌더 진행 중) 바로 [저장하러 가기] → 재렌더 완료를 기다린 뒤 확정', async ({ page }) => {
@@ -190,7 +200,7 @@ test('E. [확인] 저장 직후(재렌더 진행 중) 바로 [저장하러 가�
   expect(net.first('rerender done', String(ids[0]))).toBeLessThan(confirmAt);
 });
 
-test('F. 여러 block 수정(하나는 저장, 둘은 초안) → 모두 저장된 뒤 confirm 1회 · N6 에 셋 다', async ({ page }) => {
+test('F. 여러 block 수정(하나는 [확인] 저장, 둘은 초안) → 확인창 2건 · 진행하면 confirm 1회 · N6 에는 저장한 문장만', async ({ page }) => {
   const net = recordNetwork(page);
   await editor(page, 9101).fill('Multi A saved');
   await saveButton(page, 9101).click();
@@ -199,12 +209,20 @@ test('F. 여러 block 수정(하나는 저장, 둘은 초안) → 모두 저장�
   await editor(page, 9103).fill('$11.11');
 
   await page.getByTestId('n5-confirm-button').click();
+  const dialog = page.getByTestId('n5-review-dialog');
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('n5-review-count-unsaved-translation')).toHaveText('2건');
+  await dialog.getByRole('button', { name: '저장하러 가기' }).click();
 
   const texts = await n6ResultTexts(page);
-  for (const text of ['Multi A saved', 'Multi B draft', '$11.11']) expect(texts).toContain(text);
+  expect(texts).toContain('Multi A saved');
+  for (const draft of ['Multi B draft', '$11.11']) expect(texts).not.toContain(draft);
   const confirmAt = net.first('POST confirm');
   expect(net.count('POST confirm')).toBe(1);
-  for (const id of ['9101', '9102', '9103']) expect(net.first('PATCH block', id)).toBeLessThan(confirmAt);
+  // [확인]으로 저장한 9101 만 PATCH — 초안 두 칸은 보내지 않는다
+  expect(net.first('PATCH block', '9101')).toBeLessThan(confirmAt);
+  expect(net.first('PATCH block', '9102')).toBe(-1);
+  expect(net.first('PATCH block', '9103')).toBe(-1);
 });
 
 test('H. N6 결과는 이번 확정이 등록한 최종 렌더의 산출물이다(이전 고정 이미지·이전 렌더 결과가 아니다)', async ({ page }) => {
@@ -349,8 +367,11 @@ test.describe('배치(layoutAdjust) → N6', () => {
     expect(sent[0].doneAt).toBeLessThan(saves.confirms[0]);
   });
 
-  test('E. 번역문 초안 + 박스 + 글자 크기 — 같은 블록은 PATCH 1회 · 모든 PATCH 응답 뒤 confirm 1회 · N6 에 셋 다', async ({ page }) => {
+  // PRD F-CFM-09 · lib/n5/layout-adjust.ts — 배치만 저장할 때 trans1 은 서버에 저장된 문장이다(초안을 끼워 보내지 않는다).
+  // 번역문 초안은 확인창 「저장되지 않은 번역문」으로 알리고 진행하면 이전 문장으로 확정한다
+  test('E. 번역문 초안 + 박스 + 글자 크기 — 같은 블록 PATCH 1회는 배치만(trans1 = 저장된 문장) · 확인창 진행 뒤 confirm 1회 · N6 는 배치 반영·문장 그대로', async ({ page }) => {
     const saves = recordSaves(page);
+    const savedText = await editor(page, LAYOUT_BLOCK).inputValue();
     await moveBox(page, LAYOUT_BLOCK);
     await page.getByTestId('n5-font-scale-increase').click();
     await expect(overlay(page, LAYOUT_BLOCK)).toHaveAttribute('data-font-scale', '1.05');
@@ -361,12 +382,18 @@ test.describe('배치(layoutAdjust) → N6', () => {
     await expectNoSaveYet(page, saves);
 
     await page.getByTestId('n5-confirm-button').click();
+    // 배치 PATCH 가 끝난 뒤 미저장 번역문 확인창 — 진행한다
+    const dialog = page.getByTestId('n5-review-dialog');
+    await expect(dialog).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('n5-review-group-unsaved-translation')).toBeVisible();
+    await dialog.getByRole('button', { name: '저장하러 가기' }).click();
     const input = await n6RenderInput(page, LAYOUT_BLOCK);
     const for9112 = saves.patches.filter((p) => p.blockId === LAYOUT_BLOCK);
-    expect(for9112).toHaveLength(1); // 번역 초안 + 배치를 한 요청으로
-    expect(for9112[0].body.trans1).toBe(DRAFT);
+    expect(for9112).toHaveLength(1); // 박스 + 배율을 한 요청으로
+    expect(for9112[0].body.trans1).toBe(savedText); // 초안을 끼워 보내지 않는다
     expect(Object.keys(for9112[0].body.layoutAdjust!).sort()).toEqual(['box', 'fontScale']);
-    expect(input.trans1).toBe(DRAFT);
+    expect(input.trans1).toBe(savedText);
+    expect(input.trans1).not.toBe(DRAFT);
     expect(input.layoutAdjust?.fontScale).toBe(1.05);
     expect(input.layoutAdjust?.box).toEqual(for9112[0].responseBlock!.layoutAdjust!.box);
     const for9101 = saves.patches.filter((p) => p.blockId === 9101);
