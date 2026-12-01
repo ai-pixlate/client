@@ -151,6 +151,8 @@ export interface N5EditSessionApi {
   commitBoxEdit: (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox) => void;
   /** 이 박스·배율에서 조판이 요구하는 높이로 맞춘 결과. 잴 수 없으면 null — 그 블록은 폭만 바꾸고 높이를 그대로 둔다 */
   fitAutoHeight: (block: BlockViewModel, box: BoundingBox) => { box: BoundingBox; overflow: boolean } | null;
+  /** 손잡이 폭 하한(가장 긴 단어 폭, F-CFM-15 ⑮). 잴 수 없으면 null */
+  minResizeWidthOf: (block: BlockViewModel, box: BoundingBox) => number | null;
   /** 겹침 계산용 자동 높이 판정 박스(0.5px 규칙 없음). 렌더 대상이 아니면 null, 높이를 못 재면 주어진 박스 그대로 */
   autoHeightJudgeBoxOf: (block: BlockViewModel, box: BoundingBox) => BoundingBox | null;
   /** blockId → 절대 글자 배율 초안. 항목이 없으면 저장 입력의 fontScale(getBaseFontScale) 이다 — 저장하지 않는다 */
@@ -478,6 +480,26 @@ export function useN5EditSession({
       return needed === null || !section ? null : fitBoxToTextHeight(box, needed, section);
     },
     [measureNeededHeight],
+  );
+
+  /** 손잡이 폭 하한 — 지금 글 · 배율 · 서버 style 로 줄바꿈할 때 가장 긴 단어 폭(F-CFM-15 ⑮). 잴 수 없으면 null(하한 없음) */
+  const minResizeWidthOf = useCallback(
+    (block: BlockViewModel, box: BoundingBox) => {
+      const section = sections.find((candidate) => candidate.id === block.sectionId);
+      const serverStyle = block.renderBinding?.style ?? null;
+      if (!measurer || !section || !isTypesetRole(block.role)) return null;
+      if (serverStyle && !isFontReady(serverStyle)) return null;
+      return measurer.measureMinContentWidth({
+        text: translationDrafts.get(block.id)?.draft ?? block.translatedText,
+        role: block.role,
+        sourceImageWidth: section.width,
+        userFontScale: fontScaleDrafts.get(block.id) ?? getBaseFontScale(block),
+        bbox: box,
+        textAlign: block.textAlign,
+        serverStyle,
+      });
+    },
+    [measurer, isFontReady, sections, translationDrafts, fontScaleDrafts],
   );
 
   /**
@@ -1097,6 +1119,7 @@ export function useN5EditSession({
     commitBoxEdit,
     fitAutoHeight,
     autoHeightJudgeBoxOf,
+    minResizeWidthOf,
     fontScaleDrafts,
     changeFontScale,
     setLayoutDragging,

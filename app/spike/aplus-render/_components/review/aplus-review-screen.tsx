@@ -103,15 +103,10 @@ const FONT_TOOLBAR_OFFSET_PX = { left: 4, top: 46 };
 const DRAG_START_DISTANCE_PX = 3;
 const BADGE_SIZE_PX = 20;
 
+/** 원본 규격 N5 와 같은 손잡이 — 좌우 변 가운데 두 개(최신 Figma 1512:23496 Selection Handle 8×20). 손잡이는 폭만 바꾼다(PRD N5 「손잡이(폭만)」) */
 const HANDLE_POSITIONS: { key: ResizeHandle; x: number; y: number; cursor: string }[] = [
-  { key: 'nw', x: 0, y: 0, cursor: 'nwse-resize' },
-  { key: 'n', x: 0.5, y: 0, cursor: 'ns-resize' },
-  { key: 'ne', x: 1, y: 0, cursor: 'nesw-resize' },
   { key: 'w', x: 0, y: 0.5, cursor: 'ew-resize' },
   { key: 'e', x: 1, y: 0.5, cursor: 'ew-resize' },
-  { key: 'sw', x: 0, y: 1, cursor: 'nesw-resize' },
-  { key: 's', x: 0.5, y: 1, cursor: 'ns-resize' },
-  { key: 'se', x: 1, y: 1, cursor: 'nwse-resize' },
 ];
 
 /** 원본 규격 N5 Tag/Selectable(SectionTag)과 같은 값 — 「Module{n}」 */
@@ -179,6 +174,7 @@ function ModuleCanvas({
   selectedKey,
   selectedSlot,
   onSelectField,
+  onClearSelection,
   onSelectModule,
   onAdjust,
   registerOverlay,
@@ -191,6 +187,8 @@ function ModuleCanvas({
   selectedKey: AplusReviewKey | null;
   selectedSlot: number | null;
   onSelectField: (key: AplusReviewKey) => void;
+  /** 글 박스가 아닌 곳을 누르면 선택 해제(PRD N5 화면정의 — 원본 규격 N5 와 같다) */
+  onClearSelection: () => void;
   onSelectModule: (slot: number) => void;
   onAdjust: (key: AplusReviewKey, next: AplusLayoutAdjust) => void;
   registerOverlay: (key: AplusReviewKey, el: HTMLElement | null) => void;
@@ -227,7 +225,14 @@ function ModuleCanvas({
         {review.server && <ServerRenderStatus slot={review.slot} server={review.server} />}
       </div>
       {model ? (
-        <div className="relative w-fit" data-testid={`aplus-review-canvas-${review.slot}`}>
+        <div
+          className="relative w-fit"
+          data-testid={`aplus-review-canvas-${review.slot}`}
+          onPointerDown={(e) => {
+            // 칸 · 손잡이 · 글자크기 툴바가 아닌 곳(렌더 결과 빈 곳)을 누르면 선택을 푼다
+            if (!(e.target as HTMLElement).closest('[data-testid^="aplus-review-hit-"], [data-testid^="aplus-review-handle-"], [data-testid="n5-font-scale-toolbar"]')) onClearSelection();
+          }}
+        >
           {/* 결과물 영역 — 편집 UI 가 들어가지 않는다 */}
           <div className="bg-white">
             <AplusModule model={model} resolve={review.resolve} scale={zoom} onMeasured={handleMeasured} />
@@ -292,7 +297,7 @@ function ModuleCanvas({
                           key={h.key}
                           aria-hidden="true"
                           data-testid={`aplus-review-handle-${h.key}`}
-                          className="pointer-events-auto absolute z-[5] box-border size-[7.667px] touch-none rounded-[1.355px] border border-[#ff6a38] bg-white before:absolute before:-inset-[4px]"
+                          className="pointer-events-auto absolute z-[5] box-border h-[20px] w-[8px] touch-none rounded-[2px] border border-[#ff6a38] bg-white before:absolute before:-inset-[4px]"
                           style={{
                             left: b.x * zoom - SELECTION_CHROME_PADDING_PX + (b.w * zoom + SELECTION_CHROME_PADDING_PX * 2) * h.x,
                             top: b.y * zoom - SELECTION_CHROME_PADDING_PX + (b.h * zoom + SELECTION_CHROME_PADDING_PX * 2) * h.y,
@@ -724,6 +729,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                     selectedKey={selectedKey}
                     selectedSlot={selectedSlot}
                     onSelectField={(k) => selectField(k, 'left')}
+                    onClearSelection={() => setSelectedKey(null)}
                     onSelectModule={setSelectedSlot}
                     onAdjust={onAdjust}
                     registerOverlay={(k, el) => (el ? overlayRefs.current.set(k, el) : overlayRefs.current.delete(k))}

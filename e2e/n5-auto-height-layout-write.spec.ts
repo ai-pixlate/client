@@ -177,13 +177,13 @@ test('I. resize·글자 배율 — 조작 직후 PATCH 0, [저장하러 가기]�
 });
 
 // PRD v3.6.5 F-CFM-15(PM 11-30 N5 9차) — 손잡이는 폭만 바꾸고 높이는 Auto Height 다. 사용자가 높이를 정해 저장하는 경로는 없다
-test('세로 손잡이 — 위아래로만 끌면 박스·이력·배치 초안이 없고 [저장하러 가기]도 PATCH 를 만들지 않는다', async ({ page }) => {
+test('위아래 끌기 — 손잡이를 위아래로만 끌면 박스·이력·배치 초안이 없고 [저장하러 가기]도 PATCH 를 만들지 않는다', async ({ page }) => {
   const patches = trackPatches(page);
   await open(page);
   await expectWrapsText(page, 9112);
   await page.getByTestId('n5-block-pin-9112').click();
   const shown = await boxOf(page, 9112);
-  const h = (await page.getByTestId('n5-block-handle-s').boundingBox())!;
+  const h = (await page.getByTestId('n5-block-handle-w').boundingBox())!;
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
   await page.mouse.down();
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2 + 30, { steps: 6 });

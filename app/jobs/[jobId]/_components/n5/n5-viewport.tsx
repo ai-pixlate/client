@@ -419,20 +419,18 @@ function BlockOverlay({
   );
 }
 
+/**
+ * 손잡이 — 최신 Figma 1512:23496 「Selection」(Selection Handle 1507:21823 · 1507:21824): 좌우 변 세로 가운데 두 개(8×20, 모서리 2,
+ * 흰 바탕 · #FF6A38 테두리). 높이는 Auto Height 가 정하므로(PRD v3.6.5 F-CFM-15) 위아래 · 모서리 손잡이는 없다.
+ */
 const HANDLE_POSITIONS: { key: ResizeHandle; x: number; y: number; cursor: string }[] = [
-  { key: 'nw', x: 0, y: 0, cursor: 'nwse-resize' },
-  { key: 'n', x: 0.5, y: 0, cursor: 'ns-resize' },
-  { key: 'ne', x: 1, y: 0, cursor: 'nesw-resize' },
   { key: 'w', x: 0, y: 0.5, cursor: 'ew-resize' },
   { key: 'e', x: 1, y: 0.5, cursor: 'ew-resize' },
-  { key: 'sw', x: 0, y: 1, cursor: 'nesw-resize' },
-  { key: 's', x: 0.5, y: 1, cursor: 'ns-resize' },
-  { key: 'se', x: 1, y: 1, cursor: 'nwse-resize' },
 ];
 
 /** 이만큼 움직여야 클릭이 아니라 끌기로 본다(화면 px) */
 const BLOCK_DRAG_START_DISTANCE_PX = 3;
-// Figma 544:3168 / 1512:23496 「Selection」 실측(화면 px, zoom과 무관). 선택 테두리(Selected Crop Fragment)와 손잡이 8개의 중심은
+// Figma 544:3168 / 1512:23496 「Selection」 실측(화면 px, zoom과 무관). 선택 테두리(Selected Crop Fragment)와 좌우 손잡이의 중심은
 // 글자(bbox) 바깥 12에 있다(16은 손잡이 절반까지 포함한 인스턴스 경계다). 보이는 여백일 뿐 저장하는 bbox·layoutAdjust는 바꾸지 않는다.
 // 글자 기준으로 번호 배지는 왼쪽 32·위 40, 글자크기 툴바(34 높이)는 왼쪽 8·위 58 — 테두리 기준으로 아래 offset이다.
 // 툴바는 선택 즉시 보이고, 배지(테두리 -20 ~ 0)와 툴바(테두리 +4부터)는 서로 겹치지 않는다.
@@ -468,6 +466,7 @@ function BlockSelectionChrome({
   fontScale,
   onFontScaleChange,
   fitAutoHeight,
+  getMinResizeWidth,
   autoHeightOverflow,
   rect,
   zoom,
@@ -502,6 +501,11 @@ function BlockSelectionChrome({
    * 잴 수 없는 block(빈 글·측정기 준비 전 등)은 null — 폭만 바꾸고 높이는 그대로 둔다(사용자가 높이를 정하는 경로는 없다)
    */
   fitAutoHeight: ((box: BoundingBox) => BoundingBox | null) | null;
+  /**
+   * 손잡이 폭 하한(가장 긴 단어 폭, PRD F-CFM-15 ⑮ — 손잡이가 거기서 멈춘다). 잴 수 없으면 null(하한 없음).
+   * 측정기 공용 요소를 쓰므로 렌더 중에 재지 않고 손잡이를 누르는 순간 한 번만 잰다
+   */
+  getMinResizeWidth: () => number | null;
   /** 줄바꿈 결과가 section 아래를 넘어 박스에 다 들어가지 않는다(글자를 줄이거나 자르지 않는다) */
   autoHeightOverflow: boolean;
   /** canvas 기준 block 위치 */
@@ -525,6 +529,8 @@ function BlockSelectionChrome({
     lastBbox: BoundingBox;
     /** 이번 끌기에서 가로로 1px 이상 움직였다 — 그 전에는 박스를 바꾸지 않는다(세로로만 끈 것은 조작이 아니다) */
     horizontalMoved: boolean;
+    /** 누르는 순간 잰 폭 하한(가장 긴 단어 폭) */
+    minWidth: number | null;
   } | null>(null);
   // 끌기 중 선택 UI가 사라지면 pointerup을 받지 못한다 — 잠금이 남지 않게 함께 푼다
   useEffect(() => () => onDragActiveChange(false), [onDragActiveChange]);
@@ -547,6 +553,7 @@ function BlockSelectionChrome({
       startZoom: zoom,
       lastBbox: bbox,
       horizontalMoved: false,
+      minWidth: getMinResizeWidth(),
     };
   }
 
@@ -565,7 +572,7 @@ function BlockSelectionChrome({
     if (!drag.horizontalMoved && Math.abs(e.clientX - drag.startClient.x) < 1) return;
     drag.horizontalMoved = true;
     // null이면 폭이 0 이하가 되는 위치다 — 직전 유효한 박스를 그대로 둔다
-    const next = resizeBoxWithinSection(drag.startBbox, drag.handle, { x: delta.x, y: 0 }, section);
+    const next = resizeBoxWithinSection(drag.startBbox, drag.handle, { x: delta.x, y: 0 }, section, drag.minWidth);
     if (next) {
       // 높이는 새 폭으로 다시 줄바꿈한 결과(Auto Height). 잴 수 없으면 높이를 그대로 둔다
       const fitted = fitAutoHeight?.(next) ?? next;
@@ -642,7 +649,7 @@ function BlockSelectionChrome({
           data-testid={`n5-block-handle-${key}`}
           // 8px는 잡기에 작아 before로 잡는 영역만 넓힌다. pointer만 쓰는 조작이라 aria-hidden을 유지한다
           // compact의 오른쪽 손잡이는 보이기만 하고, 누르는 것은 오른쪽 resize 영역이 받는다
-          className={`${isCompact && x === 1 ? 'pointer-events-none' : 'pointer-events-auto'} absolute z-[5] box-border size-[7.667px] touch-none rounded-[1.355px] border border-[#ff6a38] bg-white before:absolute before:-inset-[4px]`}
+          className={`${isCompact && x === 1 ? 'pointer-events-none' : 'pointer-events-auto'} absolute z-[5] box-border h-[20px] w-[8px] touch-none rounded-[2px] border border-[#ff6a38] bg-white before:absolute before:-inset-[4px]`}
           style={{
             left: chrome.left + chrome.width * x,
             top: chrome.top + chrome.height * y,
@@ -2158,6 +2165,11 @@ export function N5Viewport({
                     : null
                 }
                 autoHeightOverflow={selectedAutoFit?.overflow ?? false}
+                getMinResizeWidth={() =>
+                  selectedBlockForOverlap?.bbox && viewMode === 'translated'
+                    ? editSession.minResizeWidthOf(selectedBlockForOverlap, selectedBlockForOverlap.bbox)
+                    : null
+                }
                 onFontScaleChange={(direction) => {
                   const block = serverBlocks.find((candidate) => candidate.id === selectedBlockId);
                   if (block) editSession.changeFontScale(block, direction);

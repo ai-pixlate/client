@@ -189,6 +189,11 @@ export interface TypesetMeasurer {
    * 대체 폰트는 실행 환경의 시스템 폰트에 따라 달라질 수 있다.
    */
   readonly lastFallbackGraphemes: readonly string[];
+  /**
+   * 같은 조판 규칙으로 줄바꿈할 때 더 좁힐 수 없는 폭(원본 px) — 브라우저 min-content(가장 긴 줄바꿈 불가 조각, 보통 가장 긴 단어).
+   * N5 손잡이 폭 하한(PRD F-CFM-15 ⑮)에 쓴다. 글자 수로 추정하지 않는다. 잴 수 없거나 글이 비어 있으면 null
+   */
+  measureMinContentWidth(input: TypesetMeasureInput): number | null;
   /** 마지막 measure() 로 그린 블록 요소(harness 촬영·비교용). 다음 measure() 에서 재사용된다 */
   readonly blockElement: HTMLElement;
   readonly hostElement: HTMLElement;
@@ -534,11 +539,24 @@ export async function openTypesetMeasurer(options: OpenTypesetMeasurerOptions = 
     return block.getBoundingClientRect().height;
   };
 
+  const measureMinContentWidth = (input: TypesetMeasureInput): number | null => {
+    if (disposed || (!input.serverStyle && !isTypesetRole(input.role)) || !input.text.trim()) return null;
+    if (host.getBoundingClientRect().width !== HOST_PROBE_WIDTH) return null;
+    const blockStyle = typesetBlockStyle(input, family);
+    if (!blockStyle) return null;
+    block.style.cssText = '';
+    Object.assign(block.style, blockStyle, { width: 'min-content', height: 'auto' });
+    block.textContent = input.text;
+    const width = block.getBoundingClientRect().width;
+    return Number.isFinite(width) && width > 0 ? width : null;
+  };
+
   return {
     ok: true,
     measurer: {
       measure,
       measureTextHeight,
+      measureMinContentWidth,
       get lastFallbackGraphemes() {
         return lastFallbackGraphemes;
       },

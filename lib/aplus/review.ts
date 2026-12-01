@@ -257,9 +257,9 @@ export function moveAplusSlot(start: AplusLayoutAdjust, delta: { x: number; y: n
   return { ...start, bbox: fromBounding(b) };
 }
 
-/** 손잡이 — 영역만 바꾸고 글자 크기는 그대로. 0 이하가 되면 null(직전 값 유지) */
+/** 손잡이 — 폭만 바꾸고(세로 성분은 버린다 · PRD N5 「손잡이(폭만)」) 글자 크기는 그대로. 0 이하가 되면 null(직전 값 유지) */
 export function resizeAplusSlot(start: AplusLayoutAdjust, handle: ResizeHandle, delta: { x: number; y: number }): AplusLayoutAdjust | null {
-  const b = resizeBoxWithinSection(toBounding(start.bbox), handle, delta, APLUS_SLOT_BOUNDS);
+  const b = resizeBoxWithinSection(toBounding(start.bbox), handle, { x: delta.x, y: 0 }, APLUS_SLOT_BOUNDS);
   return b ? { ...start, bbox: fromBounding(b) } : null;
 }
 

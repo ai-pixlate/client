@@ -161,20 +161,20 @@ test.describe('Auto Height', () => {
   });
 
   // PRD v3.6.5 F-CFM-15(PM 11-30 N5 9차) — 손잡이는 박스 폭만 바꾼다. 높이는 줄바꿈·조판 결과(Auto Height)가 정하고, 사용자가 높이를 정하는 경로는 없다
-  test('모서리 — 가로 성분만 반영하고 높이는 줄바꿈 결과이며, 세로로만 끌면 아무것도 바뀌지 않는다', async ({ page }) => {
+  test('좌우 손잡이 — 가로 성분만 반영하고 높이는 줄바꿈 결과이며, 세로로만 끌면 아무것도 바뀌지 않는다', async ({ page }) => {
     await openQa(page);
     const start = await boxOf(page);
     const selection = page.getByTestId('n5-block-selection');
 
-    // 왼쪽 모서리를 쓴다 — 낮은 Auto Height block 의 오른쪽 손잡이는 compact(가로 전용)라 모서리로 잡히지 않는다
-    await dragHandle(page, 'sw', 120, 0);
+    // 왼쪽 손잡이를 쓴다 — 낮은 Auto Height block 의 오른쪽 손잡이는 compact 오른쪽 영역이 받는다
+    await dragHandle(page, 'w', 120, 0);
     const widthOnly = await boxOf(page);
     expect(widthOnly.width).toBeLessThan(start.width);
     near(widthOnly.height, await textHeight(page), 'auto height', 1);
     await expect(selection).toHaveAttribute('data-auto-height', 'true');
 
     // 대각선 — 가로 40 만 반영(왼쪽 변이 오른쪽으로 40) · 세로 50 은 버린다 · 높이는 새 폭의 줄바꿈 결과 · 위쪽 그대로
-    await dragHandle(page, 'sw', 40, 50);
+    await dragHandle(page, 'w', 40, 50);
     const corner = await boxOf(page);
     near(corner.width, widthOnly.width - 40, 'corner width', 1);
     near(corner.left, widthOnly.left + 40, 'corner left', 1);
@@ -183,12 +183,26 @@ test.describe('Auto Height', () => {
     near(corner.top, start.top, 'top');
     await expect(selection).toHaveAttribute('data-auto-height', 'true');
 
-    // 세로로만 끈 모서리 — 박스가 바뀌지 않는다
-    await dragHandle(page, 'sw', 0, 60);
+    // 세로로만 끈 손잡이 — 박스가 바뀌지 않는다
+    await dragHandle(page, 'w', 0, 60);
     sameBox(await boxOf(page), corner);
   });
 
-  test('세로 손잡이 — 위아래로 끌어도 박스·이력·요청이 없고, 폭을 줄이면 줄·높이가 늘고 넓히면 줄며, 이동·Undo 뒤에도 Auto Height', async ({ page }) => {
+  // PRD F-CFM-15 ⑮ — 폭은 가장 긴 단어 폭보다 좁힐 수 없다(손잡이가 거기서 멈춘다). 하한은 브라우저 min-content(측정기)다
+  test('폭 하한 — 가장 긴 단어 폭에서 손잡이가 멈추고 더 끌어도 그대로다', async ({ page }) => {
+    await openQa(page);
+    const start = await boxOf(page);
+    await dragHandle(page, 'w', 2000, 0);
+    const stopped = await boxOf(page);
+    expect(stopped.width).toBeLessThan(start.width);
+    expect(stopped.width).toBeGreaterThan(1);
+    near(stopped.left + stopped.width, start.left + start.width, 'right edge fixed', 1);
+    near(stopped.height, await textHeight(page), 'auto height', 1);
+    await dragHandle(page, 'w', 60, 0);
+    sameBox(await boxOf(page), stopped);
+  });
+
+  test('위아래 끌기 — 손잡이를 위아래로 끌어도 박스·이력·요청이 없고, 폭을 줄이면 줄·높이가 늘고 넓히면 줄며, 이동·Undo 뒤에도 Auto Height', async ({ page }) => {
     const writes = recordWrites(page);
     await openQa(page);
     const start = await boxOf(page);
@@ -196,10 +210,11 @@ test.describe('Auto Height', () => {
     const selection = page.getByTestId('n5-block-selection');
     const undo = page.getByTestId('n5-undo');
 
-    // s · n — 높이를 바꾸지 않고 이력도 만들지 않는다
-    await dragHandle(page, 's', 0, 40);
+    // 위아래 손잡이는 없다(Figma 1512:23496) — 좌우 손잡이를 위아래로 끌어도 높이를 바꾸지 않고 이력도 만들지 않는다
+    await expect(page.locator('[data-testid^="n5-block-handle-"]')).toHaveCount(2);
+    await dragHandle(page, 'w', 0, 40);
     sameBox(await boxOf(page), start);
-    await dragHandle(page, 'n', 0, -20);
+    await dragHandle(page, 'w', 0, -20);
     sameBox(await boxOf(page), start);
     await expect(undo).toBeDisabled();
     await expect(selection).toHaveAttribute('data-auto-height', 'true');
@@ -215,8 +230,9 @@ test.describe('Auto Height', () => {
     near(narrow.top, start.top, 'narrow top');
     near(narrow.left, start.left, 'narrow left');
 
-    // 폭 증가 — 줄 수와 높이가 다시 줄어든다
-    await dragHandle(page, 'e', 300, 0);
+    // 폭 증가 — 줄 수와 높이가 다시 줄어든다. 좁힘은 가장 긴 단어 폭에서 멈추므로(F-CFM-15 ⑮) 섹션 끝까지 닿지 않게 조금만 넓혀 이동할 자리를 남긴다
+    await dragHandle(page, 'e', 150, 0);
+    expect((await boxOf(page)).left + (await boxOf(page)).width).toBeLessThan(start.left + start.width);
     const wider = await boxOf(page);
     expect(wider.width).toBeGreaterThan(narrow.width);
     expect(await lineCount(page)).toBeLessThan(narrowLines);
@@ -305,7 +321,7 @@ test.describe('Auto Height', () => {
   });
 
   // 잴 수 없는 block 도 같은 규칙 — 손잡이는 폭만 바꾸고, 높이는 잴 수 없으니 그대로 둔다(사용자가 높이를 정하지 않는다)
-  test('글이 비어 재지 못하는 block — 세로 손잡이는 바꾸지 않고 가로 손잡이는 폭만 바꾼다', async ({ page }) => {
+  test('글이 비어 재지 못하는 block — 위아래로 끌면 바꾸지 않고 가로로 끌면 폭만 바꾼다', async ({ page }) => {
     await page.goto(QA_URL);
     await expect(page.getByTestId('n5-qa-badge')).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('n5-fit-height').click();
@@ -313,7 +329,7 @@ test.describe('Auto Height', () => {
     await editor.fill(''); // 입력칸을 고르면 그 block이 선택된다
     await expect(page.getByTestId('n5-block-selection')).toHaveAttribute('data-auto-height', 'false');
     const start = await overlayBoxOf(page);
-    await dragHandle(page, 's', 0, -20);
+    await dragHandle(page, 'w', 0, -20);
     expect(await overlayBoxOf(page)).toEqual(start);
     await dragHandle(page, 'e', -100, 0);
     const narrow = await overlayBoxOf(page);

@@ -67,6 +67,11 @@ export function resizeBoxWithinSection(
   handle: ResizeHandle,
   delta: Point,
   section: Size,
+  /**
+   * 폭 하한 — 가장 긴 단어 폭(PRD F-CFM-15 ⑮ 「손잡이가 거기서 멈춤」). 손잡이 반대쪽 변을 고정하고 그 폭에서 멈춘다.
+   * 처음부터 이보다 좁은 박스는 더 좁히지 않을 뿐 넓히지 않는다(하한 = min(minWidth, 시작 폭)). 없으면 하한 없음
+   */
+  minWidth?: number | null,
 ): BoundingBox | null {
   let left = start.x;
   let top = start.y;
@@ -74,6 +79,13 @@ export function resizeBoxWithinSection(
   let bottom = start.y + start.height;
   if (handle.includes('w')) left = clamp(left + delta.x, 0, section.width);
   if (handle.includes('e')) right = clamp(right + delta.x, 0, section.width);
+  if (minWidth != null && Number.isFinite(minWidth) && minWidth > 0) {
+    const floor = Math.min(minWidth, start.width);
+    if (right - left < floor) {
+      if (handle.includes('w')) left = right - floor;
+      else if (handle.includes('e')) right = left + floor;
+    }
+  }
   if (handle.includes('n')) top = clamp(top + delta.y, 0, section.height);
   if (handle.includes('s')) bottom = clamp(bottom + delta.y, 0, section.height);
   const width = right - left;

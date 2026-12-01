@@ -82,28 +82,22 @@ test('resize — 손잡이는 폭만 바꾸고(세로 성분은 버림) 서버 �
   near(now.x, start.x);
   near(now.y, start.y);
 
-  // s — 가로로 함께 움직여도 아무것도 바뀌지 않는다(세로 손잡이)
-  const beforeS = now;
-  await dragHandle(page, 's', 30, 25);
-  now = await box(page, BLOCK);
-  near(now.width, beforeS.width);
-  near(now.height, beforeS.height);
-  near(now.x, beforeS.x);
-  near(now.y, beforeS.y);
+  // 손잡이는 좌우 두 개뿐이다(Figma 1512:23496) — 위아래 · 모서리 손잡이가 없다
+  await expect(page.locator('[data-testid^="n5-block-handle-"]')).toHaveCount(2);
 
-  // nw — 가로 성분만: 왼쪽 변이 12 들어오고 위쪽·높이는 그대로
+  // w — 가로 성분만: 왼쪽 변이 12 들어오고 위쪽·높이는 그대로(대각선으로 끌어도 세로 8 은 버린다)
   const beforeNw = await box(page, BLOCK);
-  await dragHandle(page, 'nw', 12, 8);
+  await dragHandle(page, 'w', 12, 8);
   now = await box(page, BLOCK);
   near(now.x, beforeNw.x + 12);
   near(now.y, beforeNw.y);
   near(now.width, beforeNw.width - 12);
   near(now.height, beforeNw.height);
 
-  // se — 가로 성분만. 가운데 근처로 끝나도 resize에는 snap이 없다
+  // e — 가로 성분만. 가운데 근처로 끝나도 resize에는 snap이 없다
   const slice = inner(await box(page, SLICE));
   const beforeSe = await box(page, BLOCK);
-  await dragHandle(page, 'se', 15, 10);
+  await dragHandle(page, 'e', 15, 10);
   now = await box(page, BLOCK);
   near(now.width, beforeSe.width + 15);
   near(now.height, beforeSe.height);
@@ -117,7 +111,7 @@ test('resize — 손잡이는 폭만 바꾸고(세로 성분은 버림) 서버 �
   expect(sent).toEqual([]);
 });
 
-test('resize boundary — 좌우 손잡이·모서리는 section 경계에서 멈추고, 위아래로는 높이·위치가 바뀌지 않는다', async ({ page }) => {
+test('resize boundary — 좌우 손잡이는 section 경계에서 멈추고, 위아래로는 높이·위치가 바뀌지 않는다', async ({ page }) => {
   await useFreeResize(page);
   const slice = inner(await box(page, SLICE));
 
@@ -127,17 +121,17 @@ test('resize boundary — 좌우 손잡이·모서리는 section 경계에서 �
   await dragHandle(page, 'w', -300, 0);
   near((await box(page, BLOCK)).x, slice.left, 2);
 
-  // n · s — 경계 너머로 끌어도 위·아래 변이 움직이지 않는다
+  // 좌우 손잡이를 위아래로만 끌면 위·아래 변이 움직이지 않는다
   const beforeVertical = await box(page, BLOCK);
-  await dragHandle(page, 'n', 0, -600);
-  await dragHandle(page, 's', 0, 900);
+  await dragHandle(page, 'w', 0, -600);
+  await dragHandle(page, 'e', 0, 900);
   const vertical = await box(page, BLOCK);
   near(vertical.y, beforeVertical.y);
   near(vertical.height, beforeVertical.height);
 
-  // 모서리 — 가로 경계에서 멈추고 세로는 그대로
-  await dragHandle(page, 'nw', 100, 100);
-  await dragHandle(page, 'nw', -500, -500);
+  // 대각선 — 가로 경계에서 멈추고 세로는 그대로
+  await dragHandle(page, 'w', 100, 100);
+  await dragHandle(page, 'w', -500, -500);
   const corner = await box(page, BLOCK);
   near(corner.x, slice.left, 2);
   near(corner.y, beforeVertical.y);
@@ -145,7 +139,7 @@ test('resize boundary — 좌우 손잡이·모서리는 section 경계에서 �
 
   // 반대 변을 훨씬 넘겨도 뒤집히지 않는다
   await dragHandle(page, 'e', -2000, 0);
-  await dragHandle(page, 's', 0, -2000);
+  await dragHandle(page, 'e', 0, -2000);
   const flat = await box(page, BLOCK);
   expect(flat.width).toBeGreaterThan(0);
   expect(flat.height).toBeGreaterThan(0);
@@ -173,9 +167,9 @@ test('move — 위치만 바뀌고, section 밖으로 못 나가며, 다른 bloc
   const drawn = (await typeset.count()) > 0 ? (await typeset.boundingBox())! : moved;
   near(drawn.x, moved.x);
   near(drawn.y, moved.y);
-  const se = await box(page, 'n5-block-handle-se');
+  const se = await box(page, 'n5-block-handle-e');
   near(se.x + se.width / 2, drawn.x + drawn.width + 12);
-  near(se.y + se.height / 2, drawn.y + drawn.height + 12);
+  near(se.y + se.height / 2, drawn.y + drawn.height / 2);
   const toolbar = await box(page, 'n5-font-scale-toolbar');
   near(toolbar.x, moved.x - 8);
   near(toolbar.y, moved.y - 58);

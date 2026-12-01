@@ -124,9 +124,9 @@ test('오류 종합 — section·signal·번역문 칸 실패가 함께 보이�
   await page.getByTestId('n5-block-row-9102').click();
   const overlay = (await page.getByTestId('n5-block-overlay-9102').boundingBox())!;
   expect(Math.round(overlay.y - slice.y)).toBe(80); // bbox.y 200 × scale 0.4
-  const nw = (await page.getByTestId('n5-block-handle-nw').boundingBox())!;
-  // 선택 테두리·손잡이는 글자 밖 12px(Figma 544:3168)
-  expect(Math.abs(nw.y + nw.height / 2 - (overlay.y - 12))).toBeLessThanOrEqual(1);
+  const frame = (await page.getByTestId('n5-block-selection-frame').boundingBox())!;
+  // 선택 테두리는 글자 밖 12px(Figma 544:3168)
+  expect(Math.abs(frame.y - (overlay.y - 12))).toBeLessThanOrEqual(1);
   await page.screenshot({ path: test.info().outputPath('n5-errors-canvas.png') });
 
   // 재시도 — 미리보기 갱신 실패·섹션 렌더 실패는 서버가 retryable=true 로 준 실패라 활성이다(누른 뒤 흐름은 e2e/n5-task-retry.spec.ts).

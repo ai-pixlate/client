@@ -26,23 +26,27 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.widt
 const selectOnCanvas = (page: Page, blockId: number) => page.getByTestId(`n5-block-pin-${blockId}`).dispatchEvent('click');
 
 async function expectChromeGeometry(page: Page, blockId: number) {
-  const text = await box(page, `n5-block-overlay-${blockId}`);
+  // 글자 = 그려진 글 박스(Auto Height 표시 박스 — 없으면 클릭 영역). 선택 테두리는 이 박스를 따른다(eb3d123)
+  const typeset = page.locator(`[data-typeset-render="${blockId}"]`);
+  const text = (await typeset.count()) > 0 ? ((await typeset.boundingBox())! as Rect) : await box(page, `n5-block-overlay-${blockId}`);
   const frame = await box(page, 'n5-block-selection-frame');
   // 글자 ↔ 테두리 12(화면 px)
   near(frame.x, text.x - 12);
   near(frame.y, text.y - 12);
   near(frame.width, text.width + 24);
   near(frame.height, text.height + 24);
-  // 손잡이 8개는 넓힌 테두리 위에 있다
-  const center = (r: Rect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
-  const nw = center(await box(page, 'n5-block-handle-nw'));
-  const se = center(await box(page, 'n5-block-handle-se'));
-  const e = center(await box(page, 'n5-block-handle-e'));
-  near(nw.x, frame.x);
-  near(nw.y, frame.y);
-  near(se.x, frame.x + frame.width);
-  near(se.y, frame.y + frame.height);
-  near(e.y, frame.y + frame.height / 2);
+  // 좌우 손잡이 두 개는 넓힌 테두리의 좌우 변 가운데에 있다(Figma 1512:23496).
+  // 테두리와 손잡이는 같은 순간에 잰다 — 측정기가 준비되면 Auto Height 로 박스가 한 번 바뀌어, 따로 읽으면 서로 다른 시점 값이 된다
+  const same = await page.evaluate(() => {
+    const r = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+    const f = r('n5-block-selection-frame');
+    const c = (x: DOMRect) => ({ x: x.left + x.width / 2, y: x.top + x.height / 2 });
+    return { left: f.left, right: f.right, midY: f.top + f.height / 2, w: c(r('n5-block-handle-w')), e: c(r('n5-block-handle-e')) };
+  });
+  near(same.w.x, same.left);
+  near(same.w.y, same.midY);
+  near(same.e.x, same.right);
+  near(same.e.y, same.midY);
   // 번호 배지 — 글자 왼쪽 32·위 40(테두리 왼쪽 20·위 28), 20×20
   const badge = (await page.getByTestId(`n5-block-pin-${blockId}`).locator('span').boundingBox())!;
   near(badge.width, 20);

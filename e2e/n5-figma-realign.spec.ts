@@ -17,6 +17,16 @@ test.use({ viewport: { width: 1920, height: 1080 } });
 
 // 박스·배율 조작은 N5 에서 local 초안만 바꾼다(PATCH 없음) — 이 spec 은 화면 계산만 본다. [저장하러 가기]의 저장 흐름은 n5-layout-adjust.spec.ts
 
+/** 선택 테두리 · 좌우 손잡이 중심을 한 번의 getBoundingClientRect 묶음으로 읽는다(화면 px) */
+async function sameInstantChrome(page: Page) {
+  return page.evaluate(() => {
+    const r = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+    const f = r('n5-block-selection-frame');
+    const c = (x: DOMRect) => ({ x: x.left + x.width / 2, y: x.top + x.height / 2 });
+    return { frame: { left: f.left, right: f.right, midY: f.top + f.height / 2 }, w: c(r('n5-block-handle-w')), e: c(r('n5-block-handle-e')) };
+  });
+}
+
 const box = async (page: Page, testId: string) => (await page.getByTestId(testId).boundingBox())!;
 const near = (actual: number, expected: number, tolerance = 2) => expect(Math.abs(actual - expected), `${actual} ≈ ${expected}`).toBeLessThanOrEqual(tolerance);
 
@@ -90,17 +100,26 @@ test('선택 block은 글자 바깥 12px 테두리·번호·핸들 8개·글자�
 
   await expect(page.getByTestId('n5-block-selection-frame')).toHaveCSS('border-top-color', 'rgb(255, 106, 56)');
   await expect(page.getByTestId('n5-block-pin-9112').locator('span')).toHaveCSS('background-color', 'rgb(255, 106, 56)');
+  // 손잡이는 좌우 변 가운데 두 개 — 높이는 Auto Height(Figma 1512:23496 Selection Handle 8×20, 모서리 2)
   const handles = page.locator('[data-testid^="n5-block-handle-"]');
-  await expect(handles).toHaveCount(8);
+  await expect(handles).toHaveCount(2);
   const overlay = await box(page, 'n5-block-overlay-9112');
   const frame = await box(page, 'n5-block-selection-frame');
-  near(frame.x, overlay.x - 12, 1);
-  near(frame.y + frame.height, overlay.y + overlay.height + 12, 1);
-  const nw = await box(page, 'n5-block-handle-nw');
-  const se = await box(page, 'n5-block-handle-se');
-  near(nw.x + nw.width / 2, frame.x, 1);
-  near(se.y + se.height / 2, frame.y + frame.height, 1);
-  near(nw.width, 7.667, 0.5);
+  // 선택 테두리는 그려진 글 박스(Auto Height 표시 박스 — 없으면 클릭 영역)를 따른다(eb3d123). 클릭 영역은 저장 박스라 높이가 다를 수 있다
+  const typeset = page.locator('[data-typeset-render="9112"]');
+  const drawn = (await typeset.count()) > 0 ? (await typeset.boundingBox())! : overlay;
+  near(frame.x, drawn.x - 12, 1);
+  near(frame.y + frame.height, drawn.y + drawn.height + 12, 1);
+  const w = await box(page, 'n5-block-handle-w');
+  // 테두리와 손잡이는 같은 순간에 잰다 — 측정기가 준비되면 Auto Height 로 박스가 한 번 바뀌어, 따로 읽으면 서로 다른 시점 값이 된다
+  const same = await sameInstantChrome(page);
+  near(same.w.x, same.frame.left, 1);
+  near(same.e.x, same.frame.right, 1);
+  near(same.w.y, same.frame.midY, 1);
+  near(same.e.y, same.frame.midY, 1);
+  near(w.width, 8, 0.5);
+  near(w.height, 20, 0.5);
+  await expect(page.getByTestId('n5-block-handle-w')).toHaveCSS('cursor', 'ew-resize');
 
   // 따로 여는 손잡이 없이 툴바가 바로 보인다(Figma 1512:23496)
   await expect(page.getByTestId('n5-font-scale-handle')).toHaveCount(0);
@@ -110,12 +129,13 @@ test('선택 block은 글자 바깥 12px 테두리·번호·핸들 8개·글자�
   const pin = page.getByTestId('n5-block-pin-9112');
   await expect(pin).toHaveCSS('pointer-events', 'none');
   const badge = (await pin.locator('span').boundingBox())!;
-  expect(badge.y + badge.height).toBeLessThan(nw.y);
+  expect(badge.y + badge.height).toBeLessThan(frame.y);
+  expect(badge.x + badge.width).toBeLessThanOrEqual(w.x + 1);
 
-  const firstHandle = await box(page, 'n5-block-handle-nw');
+  const firstHandle = await box(page, 'n5-block-handle-w');
   await page.getByTestId('n5-block-pin-9103').click();
-  await expect(handles).toHaveCount(8);
-  expect((await box(page, 'n5-block-handle-nw')).y).not.toBe(firstHandle.y);
+  await expect(handles).toHaveCount(2);
+  expect((await box(page, 'n5-block-handle-w')).y).not.toBe(firstHandle.y);
 });
 
 test('글자크기 버튼은 서버 요청 없이 동작하고 선택이 풀리지 않는다', async ({ page }) => {

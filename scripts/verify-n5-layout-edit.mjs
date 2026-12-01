@@ -77,8 +77,15 @@ console.log('\n[2] resize — 손잡이 변만 움직이고 섹션 안, 0 크기
   const tiny = resizeBoxWithinSection(BOX, 'e', { x: -79.999, y: 0 }, SECTION);
   check('아주 작아도 0 보다 크면 허용(제품 최소 크기 없음)', tiny !== null && tiny.width > 0 && tiny.width < 0.01, show(tiny));
   // 다른 블록이 바로 옆에 있어도 계산에 들어가지 않는다 — 함수가 다른 블록을 받지 않는다
-  check('다른 박스와 겹침은 무시(인자에 다른 블록 없음, 섹션 경계까지 확대)', resizeBoxWithinSection.length === 4 &&
+  check('다른 박스와 겹침은 무시(인자에 다른 블록 없음 — 다섯째 인자는 폭 하한, 섹션 경계까지 확대)', resizeBoxWithinSection.length === 5 &&
     sameBox(resizeBoxWithinSection(BOX, 'se', { x: 1000, y: 1000 }, SECTION), { x: 100, y: 100, width: 300, height: 200 }));
+  // PRD F-CFM-15 ⑮ — 가장 긴 단어 폭보다 좁힐 수 없다(손잡이가 거기서 멈춘다)
+  check('폭 하한 50: e 로 좁히면 왼쪽 고정 · 폭 50 에서 멈춤', sameBox(resizeBoxWithinSection(BOX, 'e', { x: -60, y: 0 }, SECTION, 50), { x: 100, y: 100, width: 50, height: 40 }));
+  check('폭 하한 50: w 로 좁히면 오른쪽 고정 · 폭 50 에서 멈춤', sameBox(resizeBoxWithinSection(BOX, 'w', { x: 60, y: 0 }, SECTION, 50), { x: 130, y: 100, width: 50, height: 40 }));
+  check('폭 하한: 반대 변을 넘겨 끌어도 null 이 아니라 하한에서 멈춤', sameBox(resizeBoxWithinSection(BOX, 'e', { x: -500, y: 0 }, SECTION, 50), { x: 100, y: 100, width: 50, height: 40 }));
+  check('폭 하한보다 넓게는 그대로', sameBox(resizeBoxWithinSection(BOX, 'e', { x: -20, y: 0 }, SECTION, 50), { x: 100, y: 100, width: 60, height: 40 }));
+  check('시작 폭(80)이 하한(120)보다 좁으면 넓히지 않고 더 좁히지도 않는다', sameBox(resizeBoxWithinSection(BOX, 'e', { x: -30, y: 0 }, SECTION, 120), BOX));
+  check('하한 null 이면 기존 규칙', resizeBoxWithinSection(BOX, 'e', { x: -80, y: 0 }, SECTION, null) === null);
 }
 
 console.log('\n[3] [+][-] — 배율과 박스를 같은 비율로, 중심 유지 · 경계 안쪽으로 밀기');

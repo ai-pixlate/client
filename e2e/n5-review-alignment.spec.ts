@@ -261,7 +261,7 @@ test('끌기·크기 조정·제외하기는 번역문 칸으로 입력 포커�
   await expect(page.locator('textarea:focus')).toHaveCount(0);
 
   // 선택된 글 박스의 크기 조정 손잡이
-  const handle = (await page.getByTestId('n5-block-handle-se').boundingBox())!;
+  const handle = (await page.getByTestId('n5-block-handle-w').boundingBox())!;
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
   await page.mouse.move(handle.x + 20, handle.y + 12, { steps: 4 });

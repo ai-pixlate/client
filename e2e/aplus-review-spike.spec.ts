@@ -83,7 +83,15 @@ test('3. 슬롯 선택 연동 · 끌기 이동 · 손잡이 크기 조정 · [+]
   await expect(row(page, key)).toHaveAttribute('data-selected', 'true');
   await expect(row(page, key)).toBeInViewport();
   await expect(page.getByTestId('aplus-review-selection-frame')).toBeVisible();
-  await expect(page.getByTestId('aplus-review-handle-se')).toBeVisible();
+  await expect(page.getByTestId('aplus-review-handle-e')).toBeVisible();
+  // 손잡이는 좌우 두 개(폭만)
+  await expect(page.locator('[data-testid^="aplus-review-handle-"]')).toHaveCount(2);
+  // 글 박스가 아닌 곳(캔버스 왼쪽 위 모서리)을 누르면 선택이 풀리고, 다시 고른다
+  const canvas = (await page.getByTestId('aplus-review-canvas-2').boundingBox())!;
+  await page.mouse.click(canvas.x + 2, canvas.y + 2);
+  await expect(page.getByTestId('aplus-review-selection-frame')).toHaveCount(0);
+  await hit(page, key).click();
+  await expect(page.getByTestId('aplus-review-selection-frame')).toBeVisible();
   await expect(page.getByTestId('n5-font-scale-toolbar')).toBeVisible();
   // 오른쪽에서 고르면 왼쪽이 강조된다
   await editor(page, 'aplus-dev:slot7/body').focus();

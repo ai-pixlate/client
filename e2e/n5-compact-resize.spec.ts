@@ -106,11 +106,11 @@ test.describe('compact resize', () => {
       near(frame.x, overlay.x - 12, 'frame x');
       near(frame.height, overlay.height + 24, 'frame height');
       const right = frame.x + frame.width;
-      for (const [key, fy] of [['ne', 0], ['e', 0.5], ['se', 1]] as const) {
-        const c = centerOf(await box(page, `n5-block-handle-${key}`));
-        near(c.x, right, `${key} x`);
-        near(c.y, frame.y + frame.height * fy, `${key} y`);
-      }
+      // 손잡이는 좌우 변 가운데 두 개(Figma 1512:23496 Selection Handle 8×20)
+      await expect(page.locator('[data-testid^="n5-block-handle-"]')).toHaveCount(2);
+      const c = centerOf(await box(page, 'n5-block-handle-e'));
+      near(c.x, right, 'e x');
+      near(c.y, frame.y + frame.height * 0.5, 'e y');
       // 글자크기는 선택 즉시 보이는 툴바다(따로 여는 손잡이가 없다)
       await expect(page.getByTestId('n5-font-scale-handle')).toHaveCount(0);
       await expect(page.getByTestId('n5-font-scale-toolbar')).toBeVisible();
@@ -121,7 +121,7 @@ test.describe('compact resize', () => {
         await expect(page.getByTestId('n5-block-handle-e')).toHaveCSS('pointer-events', 'auto');
         return;
       }
-      for (const key of ['ne', 'e', 'se']) await expect(page.getByTestId(`n5-block-handle-${key}`)).toHaveCSS('pointer-events', 'none');
+      await expect(page.getByTestId('n5-block-handle-e')).toHaveCSS('pointer-events', 'none');
       await expect(zone).toHaveCSS('cursor', 'ew-resize');
       // 선택 테두리 오른쪽 변 위는 어디든 resize 영역이다(e냐 se냐가 갈리지 않는다)
       const ys = [frame.y + 1, frame.y + frame.height / 2, frame.y + frame.height - 1, frame.y - 6, frame.y + frame.height + 6];
