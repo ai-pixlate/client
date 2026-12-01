@@ -1,6 +1,6 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
 
-// 12-01 개발 전용 화면 선별 검증 — A+ 디자인 판 비교(/spike/aplus-design) · N5 자리 맞춤 판정 표시(/spike/n5-fit-judgement).
+// 12-01 개발 전용 화면 선별 검증 — A+ 디자인 판 비교(/spike/aplus-design) · A+ 조판 측정(/spike/aplus-typeset-measure) · N5 자리 맞춤 판정 표시(/spike/n5-fit-judgement).
 // 서버·Mock API 를 부르지 않는 화면이다. 실제 누끼·상품 색이 없어 최종 A+ 디자인 품질 검증이 아니다.
 
 async function frameOf(page: Page, key: 'active' | 'candidate'): Promise<Frame> {
@@ -65,6 +65,38 @@ test.describe('A+ 디자인 판 비교', () => {
     const box = await panel.evaluate((el) => [el.style.left, el.style.top, el.style.width, el.style.height]);
     expect(box).toEqual(['56px', '70px', '420px', '140px']);
   });
+});
+
+test.describe('A+ 조판 측정', () => {
+  for (const [fixture, vcenter] of [
+    ['GS-01', false],
+    ['GS-02', false],
+    ['GS-03', false],
+    ['GS-02', true],
+  ] as const) {
+    test(`${fixture}${vcenter ? ' (1A·3A vcenter)' : ''}: 측정 위치가 렌더 DOM 과 같다`, async ({ page }) => {
+      await page.goto(`/spike/aplus-typeset-measure?fixture=${fixture}${vcenter ? '&vcenter=1' : ''}`);
+      await expect(page.getByTestId('aplus-typeset-measure')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
+      const result = await page.evaluate(() => window.__aplusTypesetMeasure!);
+      const texts = result.modules.flatMap((m) => m.texts.map((t) => ({ ...t, template: m.template, layout: m.layout })));
+      const failed = texts.filter((t) => t.status === 'failed');
+      expect(failed, JSON.stringify(failed)).toHaveLength(0);
+      const measured = texts.filter((t) => t.status === 'measured');
+      expect(measured.length).toBeGreaterThan(0);
+      // Chromium 은 위치를 1/64px 단위로 반올림한다. 소수 상자(예: 2A 항목 y 220.67) 안 세로 가운데는 상자 위치와 가운데 간격을
+      // 따로 반올림해 2단위(1/32px)까지 다를 수 있다 — 그보다 큰 차이는 계산 차이다
+      const LU2 = 2 / 64;
+      for (const t of measured) {
+        expect(t.domDiff, `${t.template} ${t.field}`).not.toBeNull();
+        expect(Math.abs(t.domDiff!.top), `${t.template} ${t.field} Δy`).toBeLessThanOrEqual(LU2);
+        expect(Math.abs(t.domDiff!.height), `${t.template} ${t.field} Δh`).toBeLessThanOrEqual(LU2);
+        expect(t.lines.length).toBeGreaterThan(0);
+      }
+      const flows = measured.filter((t) => t.placement === 'flow');
+      if (fixture !== 'GS-03' || vcenter) expect(flows.length).toBeGreaterThan(0);
+      if (vcenter) expect(texts.some((t) => t.layout === 'vcenter' && t.placement === 'flow')).toBe(true);
+    });
+  }
 });
 
 test.describe('N5 자리 맞춤 판정 표시', () => {

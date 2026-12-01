@@ -42,6 +42,7 @@
     "verify:n4-resume": "node --experimental-strip-types scripts/verify-n4-resume.mjs",
     "verify:n1-category": "node --experimental-strip-types scripts/verify-n1-category-tree.mjs",
     "verify:aplus": "node --experimental-strip-types scripts/verify-aplus-renderer.mjs",
+    "verify:aplus-typeset-input": "node --experimental-strip-types scripts/verify-aplus-typeset-input.mjs",
     "verify:login-form": "node --experimental-strip-types scripts/verify-login-form.mjs",
     "verify:m2-form": "node --experimental-strip-types scripts/verify-m2-form.mjs",
     "verify:m2-errors": "node --experimental-strip-types scripts/verify-m2-errors.mjs",
