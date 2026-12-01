@@ -1,9 +1,9 @@
 /**
- * N5 자리 맞춤 판정 표시 상태(lib/n5/fit-judgement.ts) 순수 검증 — 개발 준비 단계(운영 화면 미연결).
+ * N5 자리 맞춤 판정 상태(lib/n5/fit-judgement.ts) 순수 검증 — 표시 상태 · 섹션 렌더 신호 · 섹션 판정(운영 N5 패널이 use-n5-fit-judgement.ts 로 쓴다).
  * 실행: npm run verify:n5-fit-judgement
  */
 
-import { N5_FIT_DEV_SCENARIOS, n5FitView, reduceN5FitStates, runN5FitScenario } from '../lib/n5/fit-judgement.ts';
+import { N5_FIT_DEV_SCENARIOS, judgeN5FitSection, n5FitView, n5SectionFitSignal, reduceN5FitStates, runN5FitScenario } from '../lib/n5/fit-judgement.ts';
 
 let pass = 0;
 let fail = 0;
@@ -50,6 +50,63 @@ const ordered = reduceN5FitStates(reduceN5FitStates(new Map(), { type: 'start', 
 check('표시 순서 넘침 → 겹침 → 이미지 경계 이탈', issues(n5FitView(ordered.get(7))) === 'overflow,overlap,image-boundary');
 const startTwice = reduceN5FitStates(ordered, { type: 'start', attempt: 2, blockIds: [7] });
 check('입력 상태를 바꾸지 않는다(불변)', ordered.get(7).judgingAttempt === null && startTwice.get(7).judgingAttempt === 2);
+
+console.log('\n[운영 연결] 섹션 렌더 상태 → 판정 신호(/preview attempt.status · isCurrent 만)');
+{
+  const sig = (kind, attempt, result) => n5SectionFitSignal({ kind, attempt: attempt == null ? null : { taskId: attempt }, result: result == null ? null : { taskId: result } });
+  check('current(isCurrent=true · 채택 결과) → completed · 시도 번호 = result taskId', JSON.stringify(sig('current', 7, 7)) === JSON.stringify({ kind: 'completed', attempt: 7 }));
+  check('waiting · running → judging · 시도 번호 = attempt taskId', sig('waiting', 8, 7).kind === 'judging' && sig('running', 8, 7).attempt === 8);
+  check('failed → failed(이전 완료 판정 유지)', JSON.stringify(sig('failed', 9, 7)) === JSON.stringify({ kind: 'failed', attempt: 9 }));
+  const stale = (reason, attempt) => n5SectionFitSignal({ kind: 'stale', attempt: attempt == null ? null : { taskId: attempt }, result: { taskId: 7 }, staleReason: reason });
+  check('stale 채택 대기(adoption-pending · 끝난 시도 8) → judging 8', JSON.stringify(stale('adoption-pending', 8)) === JSON.stringify({ kind: 'judging', attempt: 8 }));
+  check('새 시도 없는 stale(input-changed · renderer-changed) → none(끝나지 않는 로딩을 만들지 않음)', stale('input-changed', null).kind === 'none' && stale('renderer-changed', null).kind === 'none');
+  check('excluded · missing(시도 없음) · invalid-contract → none(판정을 만들지 않음)', ['excluded', 'missing', 'invalid-contract'].every((k) => sig(k, null, null).kind === 'none'));
+  check('current 인데 결과 없음 → none', sig('current', null, null).kind === 'none');
+}
+
+console.log('\n[운영 연결] 섹션 판정 — 넘침(서버) · 겹침(판정 박스) · 이미지 경계 이탈(실제 ink)');
+{
+  const box = (y, h) => ({ x: 10, y, width: 200, height: h });
+  const ink = (top, bottom) => ({ left: 12, top, right: 180, bottom });
+  const image = { width: 300, height: 500 };
+  const r = judgeN5FitSection(
+    [
+      { id: 1, overflow: true, savedBox: box(10, 40), judgeBox: box(10, 70), ink: ink(12, 60) },
+      { id: 2, overflow: false, savedBox: box(60, 40), judgeBox: box(60, 40), ink: ink(62, 98) },
+      { id: 3, overflow: null, savedBox: box(200, 40), judgeBox: box(200, 40), ink: ink(202, 240) },
+      { id: 4, overflow: false, savedBox: box(300, 40), judgeBox: box(300, 40), ink: 'unmeasured' },
+      { id: 5, overflow: false, savedBox: box(400, 40), judgeBox: box(400, 120), ink: ink(402, 500.1) },
+      { id: 6, overflow: false, savedBox: box(150, 10), judgeBox: box(150, 10), ink: null },
+    ],
+    100,
+    image,
+  );
+  check('서버 넘침 true → overflow', r.get(1).issues.includes('overflow'));
+  check('자동 높이 판정 박스로 겹치면 양쪽 블록 모두 overlap(1 ↔ 2)', r.get(1).issues.includes('overlap') && r.get(2).issues.includes('overlap'));
+  check('서버 넘침 값 없음(null) → overflow unknown(문제 없음 아님)', r.get(3).unknown.includes('overflow') && !r.get(3).issues.includes('overflow'));
+  check('ink 측정 실패 → image-boundary unknown(정상 아님)', r.get(4).unknown.includes('image-boundary') && !r.get(4).issues.includes('image-boundary'));
+  check('ink 가 최종 이미지(섹션 offset 100 + ink 500.1 > 500) 밖 → image-boundary · 일반 넘침과 별개', r.get(5).issues.includes('image-boundary') && !r.get(5).issues.includes('overflow'));
+  check('ink 가 이미지 안 → 경계 이탈 없음', !r.get(2).issues.includes('image-boundary') && !r.get(2).unknown.includes('image-boundary'));
+  check('그린 글자 없음(ink null) → 경계 이탈 없음', r.get(6).issues.length === 0 && r.get(6).unknown.length === 0);
+  const noOffset = judgeN5FitSection([{ id: 9, overflow: false, savedBox: box(0, 10), judgeBox: box(0, 10), ink: ink(1, 9) }], undefined, image);
+  check('최종 출력 위치를 모르면(offset 없음) 경계 이탈 unknown', noOffset.get(9).unknown.includes('image-boundary'));
+}
+
+console.log('\n[운영 연결] 마지막 완료 판정 보존 · 늦은 응답 · unknown 보존');
+{
+  let st = new Map();
+  st = reduceN5FitStates(st, { type: 'start', attempt: 10, blockIds: [1, 2] });
+  st = reduceN5FitStates(st, { type: 'success', attempt: 10, blockId: 1, judgement: { issues: ['image-boundary'], unknown: [] } });
+  st = reduceN5FitStates(st, { type: 'success', attempt: 10, blockId: 2, judgement: { issues: [], unknown: ['image-boundary'] } });
+  check('완료 — 경계 이탈 · unknown 을 그대로 기억', n5FitView(st.get(1)).issues.join() === 'image-boundary' && n5FitView(st.get(2)).unknown.join() === 'image-boundary');
+  st = reduceN5FitStates(st, { type: 'start', attempt: 11, blockIds: [1, 2] });
+  check('새 시도 판정 중 — 이전 판정 유지 · 경고 없던 블록도 로딩', n5FitView(st.get(1)).issues.join() === 'image-boundary' && n5FitView(st.get(2)).loading);
+  st = reduceN5FitStates(st, { type: 'success', attempt: 10, blockId: 1, judgement: { issues: [] } });
+  check('이전 시도(10)의 늦은 결과는 버린다', n5FitView(st.get(1)).issues.join() === 'image-boundary' && n5FitView(st.get(1)).loading);
+  st = reduceN5FitStates(st, { type: 'failure', attempt: 11, blockIds: [1, 2] });
+  check('실패 — 로딩 끝 · 마지막 완료 판정 유지', !n5FitView(st.get(1)).loading && n5FitView(st.get(1)).issues.join() === 'image-boundary');
+  check('기록 없음(새로고침) — 판정 없음(hasCompleted false)은 문제 없음과 다르다', n5FitView(undefined).hasCompleted === false);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

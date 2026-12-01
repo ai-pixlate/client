@@ -1,5 +1,6 @@
 /**
- * N5 자리 맞춤 판정 표시 상태(개발 준비 · 운영 화면 미연결) — 순수 함수(scripts/verify-n5-fit-judgement.mjs).
+ * N5 자리 맞춤 판정 상태 — 순수 함수(scripts/verify-n5-fit-judgement.mjs). 운영 N5 패널이 use-n5-fit-judgement.ts 로 쓴다(2026-12-01 PM 결정 —
+ * BE lastOverflow 계약을 기다리지 않고 FE 가 브라우저 메모리에 마지막 완료 판정을 기억한다).
  *
  * PM 확정 정책(2026-12-01):
  * - 이전 완료 판정을 유지한다. 판정 중에는 우측 번역문 칸에 로딩을 표시한다(기존 경고가 없는 블록도). 좌측 이미지 위 로딩은 없다.
@@ -7,18 +8,26 @@
  * - 대상: 넘침 · 겹침 · 이미지 경계 이탈.
  *
  * 이 파일은 FE 내부 UI 상태만 다룬다. 서버 응답 타입(lib/api)에 필드를 더하지 않는다.
- * 판정 대상 블록 목록(start 의 blockIds)은 BE 의 「판정 범위」 계약이 정해지면 그 값으로 넣는다 —
- * pendingBlockIds 로 대상이나 실패 원인을 추정하지 않는다. 확정 차단 정책과는 무관하다.
+ * 판정 대상 = 섹션의 렌더 대상 블록 전체(pendingBlockIds 로 대상이나 실패 원인을 추정하지 않는다).
+ * 진행 신호는 /preview render(attempt.status · isCurrent)뿐이다 — 규칙 검사 check.state 와 섞지 않는다(n5SectionFitSignal).
+ * 판정 종류마다 완료 여부를 따로 둔다 — 잴 수 없었던 종류는 unknown 에 남기고 「문제 없음」으로 바꾸지 않는다.
  */
+
+import { computeJudgeBoxOverlaps } from './auto-height.ts';
+import type { BoundingBox } from '../api/types';
+import { evaluateFinalImageBoundary, type FinalOutputOffset } from './typeset-final-output.ts';
+import type { InkBounds } from './typeset-rules.ts';
 
 export type N5FitIssueKind = 'overflow' | 'overlap' | 'image-boundary';
 
 /** 표시 순서(위 → 아래) */
 export const N5_FIT_ISSUE_ORDER: readonly N5FitIssueKind[] = ['overflow', 'overlap', 'image-boundary'];
 
-/** 완료된 판정 하나 — issues 가 비면 「문제 없음」이다 */
+/** 완료된 판정 하나 — issues 가 비고 unknown 도 비면 「문제 없음」이다 */
 export interface N5FitJudgement {
   issues: readonly N5FitIssueKind[];
+  /** 이번 판정에서 잴 수 없었던 종류(측정 실패 · 서버 값 없음). 이 종류는 문제 없음이 아니다 */
+  unknown?: readonly N5FitIssueKind[];
 }
 
 export interface N5BlockFitState {
@@ -49,7 +58,8 @@ export function reduceN5FitStates(states: N5FitStates, event: N5FitEvent): N5Fit
     // 진행 중인 같은 시도의 결과만 받는다 — 이미 끝났거나 다른 시도가 시작됐으면 늦은 결과다
     if (!cur || cur.judgingAttempt !== event.attempt) return states;
     const issues = N5_FIT_ISSUE_ORDER.filter((k) => event.judgement.issues.includes(k));
-    next.set(event.blockId, { last: { issues }, judgingAttempt: null });
+    const unknown = N5_FIT_ISSUE_ORDER.filter((k) => event.judgement.unknown?.includes(k) && !issues.includes(k));
+    next.set(event.blockId, { last: { issues, unknown }, judgingAttempt: null });
     return next;
   }
   let changed = false;
@@ -65,6 +75,8 @@ export function reduceN5FitStates(states: N5FitStates, event: N5FitEvent): N5Fit
 export interface N5FitView {
   /** 표시할 문제(마지막 완료 판정 기준). 판정 중에도 지우지 않는다 */
   issues: readonly N5FitIssueKind[];
+  /** 마지막 완료 판정에서 잴 수 없었던 종류 — 문제 없음이 아니다 */
+  unknown: readonly N5FitIssueKind[];
   /** 우측 번역문 칸 로딩 */
   loading: boolean;
   /** 완료된 판정이 한 번이라도 있었는지 — 없으면 문제 0개를 「문제 없음」으로 단정하지 않는다 */
@@ -73,7 +85,88 @@ export interface N5FitView {
 
 export function n5FitView(state: N5BlockFitState | undefined): N5FitView {
   const s = state ?? EMPTY;
-  return { issues: s.last?.issues ?? [], loading: s.judgingAttempt !== null, hasCompleted: s.last !== null };
+  return { issues: s.last?.issues ?? [], unknown: s.last?.unknown ?? [], loading: s.judgingAttempt !== null, hasCompleted: s.last !== null };
+}
+
+/* ------------------------------------------------------------------ *
+ * 섹션 렌더 상태 → 판정 진행 신호(운영 연결)
+ * ------------------------------------------------------------------ */
+
+/** /preview 섹션 렌더 상태 중 판정 신호에 쓰는 부분(lib/n5/preview-state.ts PreviewRenderState 와 같은 모양) */
+export interface N5FitRenderInput {
+  kind: 'current' | 'waiting' | 'running' | 'failed' | 'stale' | 'missing' | 'excluded' | 'invalid-contract';
+  attempt: { taskId: number } | null;
+  result: { taskId: number } | null;
+  /** stale 일 때 이유(preview-state.ts) — adoption-pending 만 「끝난 시도의 채택 대기」라 진행 중이다 */
+  staleReason?: 'adoption-pending' | 'renderer-changed' | 'input-changed' | null;
+}
+
+export type N5SectionFitSignal =
+  /** 새 입력의 렌더를 기다리는 중 — 서버 attempt pending · running, 또는 끝난 시도의 채택 대기(stale adoption-pending) */
+  | { kind: 'judging'; attempt: number }
+  /** 이번 시도가 실패했다 — 이전 완료 판정을 유지한다 */
+  | { kind: 'failed'; attempt: number }
+  /** 서버가 최신 입력과 일치한다고 계산한 채택 결과(isCurrent=true — 입력 지문 B=C)가 있다 */
+  | { kind: 'completed'; attempt: number }
+  /** 판정 대상 아님(제외 섹션) · 결과도 시도도 없음 · 계약 밖 응답 — 판정을 만들지 않는다 */
+  | { kind: 'none' };
+
+/**
+ * 섹션 렌더 상태를 판정 신호로 바꾼다. 시도 번호는 서버 taskId 라 늦게 온 이전 시도 결과는 reduceN5FitStates 가 버린다.
+ * stale 은 끝난 시도의 채택 대기(adoption-pending)만 진행 중이다. 새 시도가 없는 stale(입력 변경 · 렌더러 갱신)은 서버가 렌더를
+ * 시작하지 않은 상태라 판정 중으로 두지 않는다(끝나지 않는 로딩 · 확정 잠금을 만들지 않는다). 저장 직후의 진행은 호출부가 재렌더 task 로 더한다.
+ */
+export function n5SectionFitSignal(render: N5FitRenderInput): N5SectionFitSignal {
+  switch (render.kind) {
+    case 'current':
+      return render.result ? { kind: 'completed', attempt: render.result.taskId } : { kind: 'none' };
+    case 'waiting':
+    case 'running':
+      return render.attempt ? { kind: 'judging', attempt: render.attempt.taskId } : { kind: 'none' };
+    case 'failed':
+      return render.attempt ? { kind: 'failed', attempt: render.attempt.taskId } : { kind: 'none' };
+    case 'stale':
+      return render.staleReason === 'adoption-pending' && render.attempt ? { kind: 'judging', attempt: render.attempt.taskId } : { kind: 'none' };
+    default:
+      return { kind: 'none' };
+  }
+}
+
+/** 판정 하나에 쓰는 블록 값 — 저장된 입력(서버 렌더 입력과 같은 글 · 박스 · 배율)으로 잰 값 */
+export interface N5FitBlockInput {
+  id: number;
+  /** 서버 넘침(/preview result.overflow, 원본 규격은 자동 높이 기준). null = 서버 값 없음 */
+  overflow: boolean | null;
+  /** 저장 박스와 자동 높이 판정 박스(lib/n5/auto-height.ts — 0.5px 규칙 없음) */
+  savedBox: BoundingBox;
+  judgeBox: BoundingBox;
+  /** 실제 ink(섹션 로컬 원본 px). null = 그린 글자 없음 · 'unmeasured' = 측정 실패(정상이 아니다) */
+  ink: InkBounds | null | 'unmeasured';
+}
+
+/**
+ * 섹션 하나의 판정 — 넘침은 서버 값, 겹침은 같은 섹션 렌더 대상 블록의 판정 박스끼리(양쪽 블록 모두), 이미지 경계 이탈은
+ * 실제 ink 를 최종 이미지 경계(포함 섹션을 쌓은 이미지)와 비교한다(evaluateFinalImageBoundary). 일반 넘침으로 경계 이탈을 대신하지 않는다.
+ * offset 이 없으면(최종 출력에 없는 섹션) 경계 이탈은 잴 수 없다.
+ */
+export function judgeN5FitSection(
+  blocks: readonly N5FitBlockInput[],
+  offset: FinalOutputOffset | undefined,
+  image: { width: number; height: number },
+): Map<number, N5FitJudgement> {
+  const out = new Map<number, N5FitJudgement>();
+  const boxes = blocks.map((b) => ({ id: b.id, savedBox: b.savedBox, judgeBox: b.judgeBox }));
+  for (const b of blocks) {
+    const issues: N5FitIssueKind[] = [];
+    const unknown: N5FitIssueKind[] = [];
+    if (b.overflow === true) issues.push('overflow');
+    else if (b.overflow === null) unknown.push('overflow');
+    if (computeJudgeBoxOverlaps(b.id, boxes).overlaps.length > 0) issues.push('overlap');
+    if (b.ink === 'unmeasured' || offset === undefined) unknown.push('image-boundary');
+    else if (b.ink && evaluateFinalImageBoundary(b.ink, offset, image).any) issues.push('image-boundary');
+    out.set(b.id, { issues, unknown });
+  }
+  return out;
 }
 
 /**

@@ -1,0 +1,155 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { getAuthEpoch } from '@/lib/auth/session-store';
+import type { BlockViewModel, PreviewSectionViewModel } from '@/lib/n5/adapter';
+import {
+  type N5FitEvent,
+  type N5FitStates,
+  type N5FitView,
+  judgeN5FitSection,
+  n5FitView,
+  n5SectionFitSignal,
+  reduceN5FitStates,
+} from '@/lib/n5/fit-judgement';
+import { isLayoutRenderTarget } from '@/lib/n5/layout-adjust';
+import { buildFinalSectionOffsets, type FinalOutputLayout } from '@/lib/n5/typeset-final-output';
+
+import type { N5EditSessionApi } from './use-n5-edit-session';
+
+/**
+ * N5 자리 맞춤 판정(PM 2026-12-01) — 마지막 완료 판정을 브라우저 메모리에만 기억한다.
+ *
+ * - 진행 신호: /preview 섹션 render(attempt.status · isCurrent — lib/n5/fit-judgement.ts n5SectionFitSignal). 규칙 검사 check.state 는 쓰지 않는다.
+ * - 대상: 섹션의 렌더 대상 블록 전체(경고가 없던 블록도 로딩). 제외 섹션은 판정하지 않는다.
+ * - 완료: 서버가 최신 입력과 일치한다고 계산한 채택 결과(isCurrent)가 왔을 때. 넘침은 그 응답의 서버 값, 겹침 · 이미지 경계 이탈은
+ *   저장된 입력으로 FE 측정기가 잰 값(측정기 준비 전이면 완료로 처리하지 않고 기다린다). 섹션 렌더 성공만으로 FE 측정까지 끝났다고 보지 않는다.
+ * - 실패: 로딩을 끝내고 이전 완료 판정을 유지한다. 늦게 온 이전 시도 결과는 reduceN5FitStates 가 버린다(시도 번호 = 서버 taskId).
+ * - 작업 · 계정이 바뀌면 기록을 버린다. 새로고침하면 기록이 없다(판정 없음 — 문제 없음과 다르다).
+ */
+export interface N5FitJudgementApi {
+  viewOf: (blockId: number) => N5FitView | undefined;
+  /** 포함 섹션에서 판정 중인 블록 */
+  judgingBlockIds: ReadonlySet<number>;
+  /** 포함 섹션에서 마지막 완료 판정이 이미지 경계 이탈인 블록 */
+  boundaryBlockIds: ReadonlySet<number>;
+}
+
+type Store = { owner: string; states: N5FitStates; processed: ReadonlyMap<number, string> };
+
+
+function finalLayoutOf(sections: readonly PreviewSectionViewModel[]): FinalOutputLayout | null {
+  try {
+    return buildFinalSectionOffsets(sections.map((s) => ({ id: s.id, sectionOrder: s.sectionOrder, height: s.height, bucket: s.bucket })));
+  } catch {
+    return null; // 높이 · 순서가 잘못된 응답 — 경계 이탈을 잴 수 없다(정상으로 보지 않는다)
+  }
+}
+
+export function useN5FitJudgement({
+  jobId,
+  sections,
+  blocks,
+  editSession,
+  rerenderingSectionIds,
+}: {
+  jobId: string;
+  sections: readonly PreviewSectionViewModel[];
+  blocks: readonly BlockViewModel[];
+  editSession: Pick<N5EditSessionApi, 'measureSavedFitOf' | 'isTypesetMeasurerReady'>;
+  /**
+   * 저장으로 생긴 재렌더 task 가 아직 끝나지 않은 섹션(번역문 칸이 task 로 안다). /preview 는 task 가 끝난 뒤 다시 받으므로
+   * 저장 직후부터 판정 중으로 보이려면 이 값이 필요하다. 마지막 완료 판정은 건드리지 않는다(로딩만 더한다)
+   */
+  rerenderingSectionIds: ReadonlySet<number>;
+}): N5FitJudgementApi {
+  const owner = `${jobId}|${getAuthEpoch()}`;
+  const [store, setStore] = useState<Store>({ owner, states: new Map(), processed: new Map() });
+  const { measureSavedFitOf, isTypesetMeasurerReady } = editSession;
+  // 렌더마다 바뀌는 함수 참조로 다시 판정하지 않는다 — 최신 함수는 ref 로 읽고, 측정기 준비 여부가 바뀔 때만 완료 판정을 다시 한다
+  const measureRef = useRef(measureSavedFitOf);
+  useEffect(() => {
+    measureRef.current = measureSavedFitOf;
+  });
+  const measureGen = isTypesetMeasurerReady ? 1 : 0;
+  const storeRef = useRef(store);
+  useEffect(() => {
+    storeRef.current = store;
+  });
+
+  useEffect(() => {
+    const base: Store = storeRef.current.owner === owner ? storeRef.current : { owner, states: new Map(), processed: new Map() };
+    const layout = finalLayoutOf(sections);
+    const included = sections.filter((s) => s.bucket !== 'exclude');
+    const image = { width: Math.max(0, ...included.map((s) => s.width)), height: layout?.totalHeight ?? 0 };
+    const events: N5FitEvent[] = [];
+    const processed = new Map(base.processed);
+    for (const section of included) {
+      const rs = section.renderState as {
+        kind: string;
+        attempt?: { taskId: number } | null;
+        result?: { taskId: number } | null;
+        staleReason?: 'adoption-pending' | 'renderer-changed' | 'input-changed' | null;
+      };
+      const signal = n5SectionFitSignal({
+        kind: rs.kind as Parameters<typeof n5SectionFitSignal>[0]['kind'],
+        attempt: rs.attempt ?? null,
+        result: rs.result ?? null,
+      });
+      if (signal.kind === 'none') continue;
+      const key = signal.kind === 'completed' ? `${signal.kind}:${signal.attempt}:${measureGen}` : `${signal.kind}:${signal.attempt}`;
+      if (processed.get(section.id) === key) continue;
+      const targets = blocks.filter((b) => b.sectionId === section.id && isLayoutRenderTarget(b));
+      const ids = targets.map((b) => b.id);
+      if (signal.kind === 'judging') events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
+      else if (signal.kind === 'failed') events.push({ type: 'failure', attempt: signal.attempt, blockIds: ids });
+      else {
+        // 측정하지 못한 블록은 경계 이탈 unknown(정상 아님) — 측정기가 준비되면 measureGen 이 바뀌어 다시 판정한다
+        const judgements = judgeN5FitSection(
+          targets.map((block) => {
+            const fit = measureRef.current(block);
+            return {
+              id: block.id,
+              overflow: block.serverOverflow === 'legacy' ? null : block.serverOverflow,
+              savedBox: fit.savedBox,
+              judgeBox: fit.judgeBox,
+              ink: fit.ink,
+            };
+          }),
+          layout?.offsets.get(section.id),
+          image,
+        );
+        events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
+        for (const [blockId, judgement] of judgements) events.push({ type: 'success', attempt: signal.attempt, blockId, judgement });
+      }
+      processed.set(section.id, key);
+    }
+    if (events.length === 0 && base === storeRef.current) return;
+    const states = events.reduce<N5FitStates>((s, e) => reduceN5FitStates(s, e), base.states);
+    setStore({ owner, states, processed });
+  }, [owner, sections, blocks, measureGen]);
+
+  return useMemo(() => {
+    const states = store.owner === owner ? store.states : new Map();
+    const includedSectionIds = new Set(sections.filter((s) => s.bucket !== 'exclude').map((s) => s.id));
+    const judgingBlockIds = new Set<number>();
+    const boundaryBlockIds = new Set<number>();
+    for (const block of blocks) {
+      if (!includedSectionIds.has(block.sectionId)) continue;
+      const view = n5FitView(states.get(block.id));
+      const inFlight = rerenderingSectionIds.has(block.sectionId) && isLayoutRenderTarget(block);
+      if (view.loading || inFlight) judgingBlockIds.add(block.id);
+      if (view.issues.includes('image-boundary')) boundaryBlockIds.add(block.id);
+    }
+    return {
+      viewOf: (blockId: number) => {
+        const view = states.has(blockId) ? n5FitView(states.get(blockId)) : undefined;
+        if (!judgingBlockIds.has(blockId)) return view;
+        return { issues: view?.issues ?? [], unknown: view?.unknown ?? [], hasCompleted: view?.hasCompleted ?? false, loading: true };
+      },
+      judgingBlockIds,
+      boundaryBlockIds,
+    };
+  }, [store, owner, sections, blocks, rerenderingSectionIds]);
+}

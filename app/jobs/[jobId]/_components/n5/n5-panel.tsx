@@ -33,6 +33,7 @@ import {
   type ConfirmSaveBarrierResult,
   type ExpectedSavedBlock,
 } from '@/lib/n5/confirm-preview-barrier';
+import type { N5FitView } from '@/lib/n5/fit-judgement';
 import { buildN5ReviewIssues, formatN5ReviewIssueLocation, groupN5ReviewIssues, type N5ReviewIssue, type N5ReviewIssueKind } from '@/lib/n5/review-issues';
 
 /** 저장 버튼 위 안내의 상태 칸 — 확인창(Figma 1313:12384) 묶음 제목과 같은 말 */
@@ -60,6 +61,7 @@ import {
 } from '@/lib/queries/pixlate';
 import { ViewModeToggle } from './n5-toolbar';
 import type { N5EditSessionApi } from './use-n5-edit-session';
+import { useN5FitJudgement } from './use-n5-fit-judgement';
 import { SaveRecoveryNotice } from '../save-recovery-notice';
 
 /** [저장하러 가기]가 재렌더 완료를 기다리는 polling 주기(계약 기본 2초)와 상한(약 3분) */
@@ -284,6 +286,8 @@ const CELL_STATUS_TEXT = {
   verify: '검사하지 못했습니다',
   preview: '미리보기를 갱신하지 못했습니다',
   overflow: '글자가 넘칩니다 — 수정이 필요합니다',
+  // 이미지 경계 이탈(자리 맞춤 판정) — Figma 1702:11510 셀 상태 문구
+  imageBoundary: '섹션 밖으로 잘렸습니다',
 } as const;
 
 export function CellFailureMessage({ kind }: { kind: keyof typeof CELL_STATUS_TEXT }) {
@@ -331,10 +335,16 @@ function TranslationEditor({
   editSession,
   previewSection,
   isSectionExcluded,
+  fitView,
+  onRerenderingChange,
 }: {
   jobId: string;
   block: BlockViewModel;
   onSelect: () => void;
+  /** 이 칸이 저장해 받은 재렌더 task 가 진행 중인지 패널에 알린다(자리 맞춤 판정 진행 — 섹션 단위로 모은다) */
+  onRerenderingChange: (blockId: number, rerendering: boolean) => void;
+  /** 자리 맞춤 판정(마지막 완료 판정 · 진행 중) — use-n5-fit-judgement.ts. 판정 기록이 없으면 undefined */
+  fitView: N5FitView | undefined;
   /** N5 에서 제외한 섹션의 블록 — 저장된 번역문은 그대로 보이되 수정·[확인]은 막는다(F-CFM-14). 되돌리면 다시 편집된다 */
   isSectionExcluded: boolean;
   taskFailures: BlockTaskFailures;
@@ -405,6 +415,10 @@ function TranslationEditor({
     ? isSectionPreviewInProgress(previewSection)
     : rerenderTaskId != null && activeTaskItem?.status !== 'done' && activeTaskItem?.status !== 'failed' && activeTaskItem?.status !== 'cancelled';
   const rerenderFailed = activeTaskItem?.status === 'failed';
+  useEffect(() => {
+    onRerenderingChange(block.id, isRerendering);
+  }, [onRerenderingChange, block.id, isRerendering]);
+  useEffect(() => () => onRerenderingChange(block.id, false), [onRerenderingChange, block.id]);
   // 재렌더 완료·대체 뒤 /blocks·/preview 재조회는 이 칸이 하지 않는다 — use-n5-preview-sync.ts 한 곳이 같은 task 를 보고
   // 한 쌍으로 다시 받는다(같은 task 의 중복 재조회 · 번역 전/후 전환으로 이 칸이 다시 mount 될 때의 재조회를 만들지 않는다).
   // 이 칸은 위 activeTaskItem 으로 「재렌더링 중…」 종료·실패 표시만 바꾼다.
@@ -425,11 +439,15 @@ function TranslationEditor({
   // 인식 실패(empty_block + 원문 없음) — 원문이 없어 번역문 칸에 입력할 수 없다(PL-26). 섹션 제외로 정리한다
   const recognitionFailed = getBlockSourceState(block)?.kind === 'recognition-failed';
   // 조판 상태는 마지막 서버 결과다 — 입력 중에는 바꾸지 않고 [확인] 저장 뒤 새 결과가 오면 바뀐다
-  const overflowing = isBlockOverflowing(block);
+  // 넘침 — 최신 서버 결과가 있으면 그 값, 판정 중 · 실패로 서버 값이 없으면 마지막 완료 판정(PM 2026-12-01)
+  const overflowing = isBlockOverflowing(block) || (block.serverOverflow === null && fitView?.issues.includes('overflow') === true);
+  const imageBoundary = fitView?.issues.includes('image-boundary') === true;
+  const fitJudging = fitView?.loading === true;
   // 「글자를 줄여 맞췄습니다」는 서버가 글자 크기를 실제로 줄였을 때(autoAdjust.fontScale < 1)만 — 줄바꿈만(lineBreakApplied)이나
   // 폭 확장(autoAdjust 에 값이 없음)으로 맞춘 경우에는 축소 근거가 없어 보이지 않는다. 다른 일반 안내 문구는 PM · Figma 확인 대상이다
   const autoAdjusted = !overflowing && block.autoAdjust.fontScale < 1;
-  const hasFailureMessage = translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || overflowing;
+  const hasFailureMessage =
+    translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || overflowing || imageBoundary;
   const isReadOnly = editSession.isFinalizing || isSectionExcluded || recognitionFailed;
 
   async function handleSave() {
@@ -523,7 +541,20 @@ function TranslationEditor({
                   </>
                 )}
                 {overflowing && <CellFailureMessage kind="overflow" />}
+                {imageBoundary && <CellFailureMessage kind="imageBoundary" />}
               </div>
+            )}
+            {/* 자리 맞춤 판정 중(Figma 1702:11510 「확인 중」) — 이 블록 섹션의 새 입력 렌더 · 측정이 끝날 때까지. 이전 판정 표시는 그대로 둔다.
+                규칙 검사 진행(아래 같은 모양)과 같은 블록이면 한 번만 보인다 */}
+            {fitJudging && taskFailures.checkState !== 'in_progress' && (
+              <span
+                role="status"
+                data-testid={`n5-block-fit-judging-${block.id}`}
+                className="flex items-center gap-1 text-[12px] leading-[normal] tracking-[-0.24px] text-[#707070]"
+              >
+                <span aria-hidden="true" className="size-3 shrink-0 animate-spin rounded-full border border-[#999] border-t-transparent motion-reduce:animate-none" />
+                확인 중
+              </span>
             )}
             {autoAdjusted && (
               <CellInfoMessage testId={`n5-cell-info-auto-adjust-${block.id}`}>글자를 줄여 맞췄습니다</CellInfoMessage>
@@ -693,9 +724,13 @@ function BlockRow({
   editSession,
   previewSection,
   isSectionExcluded,
+  fitView,
+  onRerenderingChange,
 }: {
   jobId: string;
   block: BlockViewModel;
+  fitView: N5FitView | undefined;
+  onRerenderingChange: (blockId: number, rerendering: boolean) => void;
   taskFailures: BlockTaskFailures;
   editSession: N5EditSessionApi;
   previewSection: PreviewSectionViewModel | undefined;
@@ -779,6 +814,8 @@ function BlockRow({
                 taskFailures={taskFailures}
                 editSession={editSession}
                 previewSection={previewSection}
+                fitView={fitView}
+                onRerenderingChange={onRerenderingChange}
               />
             ) : (
               <ReadOnlyTranslation text={block.translatedText} />
@@ -952,6 +989,22 @@ export function N5Panel({
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
   // [돌아가서 확인하기]로 돌아왔는가 — 그 뒤로는 남은 확인 항목을 [저장하러 가기] 바로 위 안내(Figma 1702:11583)로 계속 보인다.
   // 항목은 매 렌더 다시 계산해 해결되면 줄이 빠지고, 남은 항목이 없으면 안내도 사라진다. 확인창처럼 확인 후 진행할 수 있는 항목이라 버튼을 막지 않는다.
+  // 자리 맞춤 판정 — 마지막 완료 판정을 메모리에 기억한다(작업 · 계정이 바뀌면 비운다 · 새로고침하면 없다)
+  const [rerenderingBlockIds, setRerenderingBlockIds] = useState<ReadonlySet<number>>(() => new Set());
+  const handleRerenderingChange = useCallback((blockId: number, rerendering: boolean) => {
+    setRerenderingBlockIds((prev) => {
+      if (prev.has(blockId) === rerendering) return prev;
+      const next = new Set(prev);
+      if (rerendering) next.add(blockId);
+      else next.delete(blockId);
+      return next;
+    });
+  }, []);
+  const rerenderingSectionIds = useMemo(
+    () => new Set(blocks.filter((block) => rerenderingBlockIds.has(block.id)).map((block) => block.sectionId)),
+    [blocks, rerenderingBlockIds],
+  );
+  const fit = useN5FitJudgement({ jobId, sections, blocks, editSession, rerenderingSectionIds });
   const [reviewReturned, setReviewReturned] = useState(false);
   const returnFromReviewDialog = useCallback(() => {
     setReviewIssues(null);
@@ -964,6 +1017,12 @@ export function N5Panel({
     (block) => includedSectionIds.has(block.sectionId) && blockTaskFailuresById.get(block.id)?.checkState === 'in_progress',
   );
   const isCheckInProgress = checkingBlocks.length > 0;
+  // 자리 맞춤 판정(F-CFM-09 ⑪⑫ · PM 2026-12-01) — 포함 섹션의 최신 입력 판정이 진행 중이면 비활성. 마지막 완료 판정에 이미지 경계 이탈이
+  // 남은 블록이 있으면 확인으로도 넘길 수 없다. 완료 판정이 한 번도 없는 블록은 막지 않는다. 겹침 확인 항목은 문구 확정(PM · Figma) 뒤 연결한다
+  const checkingIdSet = new Set(checkingBlocks.map((block) => block.id));
+  const fitJudgingBlocks = blocks.filter((block) => fit.judgingBlockIds.has(block.id) && !checkingIdSet.has(block.id));
+  const isFitJudging = fit.judgingBlockIds.size > 0;
+  const fitBoundaryBlocks = blocks.filter((block) => fit.boundaryBlockIds.has(block.id));
   // 저장 차단 안내(Figma 1702:11583) — 막는 블록마다 「섹션 N -M · 상태 · 할 일」 한 줄. 번호는 패널·캔버스 번호와 같다.
   // 「이미지 밖으로 잘림」(이미지 경계 이탈)은 판정 필드가 계약에 없어 만들지 않는다(BE 대기 — 일반 넘침으로 대신하지 않는다)
   const blockOrderInSection = (block: BlockViewModel) => {
@@ -973,7 +1032,14 @@ export function N5Panel({
   const sectionOrderOf = (sectionId: number) => sections.find((section) => section.id === sectionId)?.sectionOrder ?? 0;
   // 응답을 받지 못한 저장의 결과를 확인하기 전에는 확정하지 않는다(F-CFM-03 — 저장 흐름이 끝나지 않아 isServerSaving 도 true 다)
   const isConfirmBlocked =
-    allSectionsExcluded || confirmMutation.isPending || isFinalizing || isServerSaving || isCheckInProgress || editSession.uncertainSave !== null;
+    allSectionsExcluded ||
+    confirmMutation.isPending ||
+    isFinalizing ||
+    isServerSaving ||
+    isCheckInProgress ||
+    isFitJudging ||
+    fitBoundaryBlocks.length > 0 ||
+    editSession.uncertainSave !== null;
 
   /** 최신 /blocks 캐시(서버 정본) — 클릭 시점 closure 의 blocks 가 아니라 재조회 뒤의 값을 쓴다 */
   function readLatestBlocks(): BlockViewModel[] {
@@ -1433,6 +1499,8 @@ export function N5Panel({
                     taskFailures={blockTaskFailuresById.get(block.id) ?? NO_TASK_FAILURES}
                     editSession={editSession}
                     previewSection={previewSectionById.get(block.sectionId)}
+                    fitView={fit.viewOf(block.id)}
+                    onRerenderingChange={handleRerenderingChange}
                   />
                 ))}
               </ul>
@@ -1457,7 +1525,7 @@ export function N5Panel({
             {confirmError}
           </p>
         )}
-        {!confirmError && !allSectionsExcluded && (isCheckInProgress || returnedIssueRows.length > 0) && (
+        {!confirmError && !allSectionsExcluded && (isCheckInProgress || isFitJudging || fitBoundaryBlocks.length > 0 || returnedIssueRows.length > 0) && (
           // Figma 1702:11583 「저장 차단 안내」 — 행 간격 4 · 버튼 위 12. 위치(12 Light #707070, 44) · 상태(12 Regular #FF6A38, 120) · 안내(12 Light #171717)
           // 검사 중(버튼 비활성) 줄과 확인창에서 돌아온 뒤 남은 확인 항목 줄을 함께 둔다. 스크롤 패널 밖(버튼 바로 위)이라 목록에 밀려 가려지지 않는다
           <div data-testid="n5-confirm-check-notice" role="status" className="mb-3 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
@@ -1470,6 +1538,29 @@ export function N5Panel({
                   <span className="w-[120px] shrink-0 tracking-[-0.24px] text-[#ff6a38]">확인 중</span>
                 </div>
                 <span className="min-w-0 font-light tracking-[-0.48px] text-[#171717]">끝나면 저장할 수 있습니다</span>
+              </div>
+            ))}
+            {fitJudgingBlocks.map((block) => (
+              <div key={`fit-${block.id}`} data-testid={`n5-confirm-fit-row-${block.id}`} className="flex items-center gap-4 text-[12px]">
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="w-[44px] shrink-0 font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]">
+                    섹션 {sectionOrderOf(block.sectionId)} -{blockOrderInSection(block)}
+                  </span>
+                  <span className="w-[120px] shrink-0 tracking-[-0.24px] text-[#ff6a38]">확인 중</span>
+                </div>
+                <span className="min-w-0 font-light tracking-[-0.48px] text-[#171717]">끝나면 저장할 수 있습니다</span>
+              </div>
+            ))}
+            {fitBoundaryBlocks.map((block) => (
+              // Figma 1702:11583 「이미지 밖으로 잘림 · 문장을 줄이거나 위치 · 크기를 조정해 주세요」
+              <div key={`boundary-${block.id}`} data-testid={`n5-confirm-boundary-row-${block.id}`} className="flex items-center gap-4 text-[12px]">
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="w-[44px] shrink-0 font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]">
+                    섹션 {sectionOrderOf(block.sectionId)} -{blockOrderInSection(block)}
+                  </span>
+                  <span className="w-[120px] shrink-0 tracking-[-0.24px] text-[#ff6a38]">이미지 밖으로 잘림</span>
+                </div>
+                <span className="min-w-0 font-light tracking-[-0.48px] text-[#171717]">문장을 줄이거나 위치 · 크기를 조정해 주세요</span>
               </div>
             ))}
             {returnedIssueRows.map((issue) => (
@@ -1515,7 +1606,11 @@ export function N5Panel({
               ? '모든 섹션이 제외되어 있어 확정할 수 없습니다.'
               : isCheckInProgress
                 ? '번역문 검사가 끝나면 저장할 수 있습니다.'
-                : undefined
+                : isFitJudging
+                  ? '확인이 끝나면 저장할 수 있습니다.'
+                  : fitBoundaryBlocks.length > 0
+                  ? '이미지 밖으로 잘린 블록을 고치면 저장할 수 있습니다.'
+                  : undefined
           }
           onClick={() => void handleConfirmClick()}
           // Figma Button Primary · LG — 비활성은 #F5F5F5 · #999(1898:45719)

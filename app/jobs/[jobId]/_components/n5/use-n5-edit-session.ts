@@ -46,7 +46,7 @@ import {
 } from '@/lib/api/idempotent-patch';
 import { getAuthEpoch } from '@/lib/auth/session-store';
 import { openTypesetMeasurer, type TypesetMeasurer } from '@/lib/n5/typeset-measurement';
-import { isTypesetRole } from '@/lib/n5/typeset-rules';
+import { type InkBounds, isTypesetRole } from '@/lib/n5/typeset-rules';
 import type { UncertainRefetchResult } from '@/lib/n5/uncertain-save';
 import { isN5GeneralHistoryEnabled } from '@/lib/n5/release-scope';
 import type { TypesetFontGate } from './use-typeset-font-gate';
@@ -151,6 +151,10 @@ export interface N5EditSessionApi {
   commitBoxEdit: (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox) => void;
   /** 이 박스·배율에서 조판이 요구하는 높이로 맞춘 결과. 잴 수 없으면 null — 그 블록은 폭만 바꾸고 높이를 그대로 둔다 */
   fitAutoHeight: (block: BlockViewModel, box: BoundingBox) => { box: BoundingBox; overflow: boolean } | null;
+  /** 조판 측정기가 열렸는지(글꼴 확인 뒤) — 자리 맞춤 판정이 측정기 준비 뒤 다시 잰다 */
+  isTypesetMeasurerReady: boolean;
+  /** 자리 맞춤 판정용 — 저장된 입력으로 잰 판정 박스 · 실제 ink. 잴 수 없으면 ink 'unmeasured' */
+  measureSavedFitOf: (block: BlockViewModel) => { savedBox: BoundingBox; judgeBox: BoundingBox; ink: InkBounds | null | 'unmeasured' };
   /** 손잡이 폭 하한(가장 긴 단어 폭, F-CFM-15 ⑮). 잴 수 없으면 null */
   minResizeWidthOf: (block: BlockViewModel, box: BoundingBox) => number | null;
   /** 겹침 계산용 자동 높이 판정 박스(0.5px 규칙 없음). 렌더 대상이 아니면 null, 높이를 못 재면 주어진 박스 그대로 */
@@ -480,6 +484,42 @@ export function useN5EditSession({
       return needed === null || !section ? null : fitBoxToTextHeight(box, needed, section);
     },
     [measureNeededHeight],
+  );
+
+  /**
+   * 자리 맞춤 판정용 — 서버에 저장된 입력(저장 번역문 · 서버 기준 박스 · 저장 배율 · 서버 style)으로 잰 판정 박스와 실제 ink.
+   * 초안이 아니라 저장값이다(서버 렌더 결과와 같은 입력). 잴 수 없으면(측정기 · 글꼴 준비 전 · 박스 · 역할 없음) ink 'unmeasured' —
+   * 경계 이탈을 정상으로 보지 않는다. 측정기가 준비되면 이 함수가 바뀌어 판정을 다시 한다(use-n5-fit-judgement.ts)
+   */
+  const measureSavedFitOf = useCallback(
+    (block: BlockViewModel): { savedBox: BoundingBox; judgeBox: BoundingBox; ink: InkBounds | null | 'unmeasured' } => {
+      const section = sections.find((candidate) => candidate.id === block.sectionId);
+      const box = getTranslatedBaseBox(block);
+      const serverStyle = block.renderBinding?.style ?? null;
+      // 박스가 없으면 크기 0 상자 — 겹침에 참여하지 않는다(getBoxIntersection 은 넓이가 있어야 겹침)
+      if (!box) return { savedBox: { x: 0, y: 0, width: 0, height: 0 }, judgeBox: { x: 0, y: 0, width: 0, height: 0 }, ink: 'unmeasured' };
+      if (!measurer || !section || !isTypesetRole(block.role) || (serverStyle && !isFontReady(serverStyle))) {
+        return { savedBox: box, judgeBox: box, ink: 'unmeasured' };
+      }
+      const input = {
+        text: block.translatedText,
+        role: block.role,
+        sourceImageWidth: section.width,
+        userFontScale: getBaseFontScale(block),
+        bbox: box,
+        textAlign: block.textAlign,
+        serverStyle,
+      };
+      if (!block.translatedText.trim()) return { savedBox: box, judgeBox: box, ink: null };
+      const needed = measurer.measureTextHeight(input);
+      const measured = measurer.measure(input);
+      return {
+        savedBox: box,
+        judgeBox: needed === null ? box : autoHeightJudgeBox(box, needed, section),
+        ink: measured.ok ? measured.ink : 'unmeasured',
+      };
+    },
+    [measurer, isFontReady, sections],
   );
 
   /** 손잡이 폭 하한 — 지금 글 · 배율 · 서버 style 로 줄바꿈할 때 가장 긴 단어 폭(F-CFM-15 ⑮). 잴 수 없으면 null(하한 없음) */
@@ -1120,6 +1160,8 @@ export function useN5EditSession({
     fitAutoHeight,
     autoHeightJudgeBoxOf,
     minResizeWidthOf,
+    measureSavedFitOf,
+    isTypesetMeasurerReady: measurer !== null,
     fontScaleDrafts,
     changeFontScale,
     setLayoutDragging,

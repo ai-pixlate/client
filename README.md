@@ -102,7 +102,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npx playwright test e2e/n6-save-exit.spec.ts --project=chromium` | N6 [보관함에 저장] 검증 — 서버 저장 성공 뒤에만 보관함('/')으로 이동, 저장 실패 시 N6 유지·오류·다시 시도, 초록 「보관함에 저장됨」 없음, ✕ 는 저장 전후 모두 보이고 기존 작업 취소 확인창을 엶 — MSW Mock 기준 (Chromium, dev 서버 필요) |
 | `npm run verify:n5-layout-edit` | N5 배치 영역 편집 순수 계산(이동·크기 조절·[+][-]·가운데선 snap, 섹션 경계) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-auto-height` | N5 자동 높이 공통 계산(`lib/n5/auto-height.ts`) — 줄 상자 높이와 ink 구분, `min(textHeightPx, 섹션 높이 − y)`, 하단 넘침 허용 오차 0, 0.5px 화면 안정화와 판정 분리, 저장 높이 보존, 판정 박스 겹침. 원본 규격 내부 렌더(`/internal/typeset-render`)의 `measure.overflow.bottom` 운영 연결(`applyAutoHeightOverflow`)과 A+ 경로 분리도 확인 (브라우저 불필요) |
-| `npm run verify:n5-fit-judgement` | N5 자리 맞춤 판정 표시 상태(`lib/n5/fit-judgement.ts`, 개발 준비 — 운영 미연결) — 이전 완료 판정 유지·판정 중 로딩·실패 시 이전 결과 유지·늦은 결과 무시, 정책 시나리오 6건 (브라우저 불필요) |
+| `npm run verify:n5-fit-judgement` | N5 자리 맞춤 판정(`lib/n5/fit-judgement.ts` · 운영 N5 패널 `use-n5-fit-judgement.ts`) — /preview `attempt.status`·`isCurrent` 진행 신호, 넘침(서버)·겹침(자동 높이 판정 박스)·이미지 경계 이탈(실제 ink) 섹션 판정, 잴 수 없음(unknown) 구분, 이전 완료 판정 유지·판정 중 로딩·실패 시 이전 결과 유지·늦은 결과 무시 (브라우저 불필요) |
 | `npm run verify:n5-history` | N5 실행 취소·다시 실행 이력 엔진(저장 성공 뒤 commit, 실패 시 불변) 자동 검증 (브라우저 불필요) |
 | `npm run verify:save-idempotency` | 블록·섹션 PATCH 멱등 저장(요청 기록 보존·새 조작 새 키·키 생성 불가 시 미전송·layoutAdjust 형식·재생 헤더·409/5xx/503 분류·no-op 구분)과 응답 유실 복구(같은 키·같은 본문 재전송·결과 불명 동안 잠금 유지·보관 기한·계정 전환·이력 중복 방지) 자동 검증 — 서버는 Mock 멱등 기록 (브라우저 불필요) |
 | `npm run verify:aplus-typeset-input` | A+ 조판 자동 조정(BE 개발용 v1)에 FE 가 줄 측정 입력(`lib/aplus/typeset-input.ts`) — 스타일 8키·사진/장식/1B 글 상자 구역·1A·3A 쌓는 칸 위치·상자 안 세로 가운데 (브라우저 불필요) |
