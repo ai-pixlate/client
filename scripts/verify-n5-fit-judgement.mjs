@@ -68,7 +68,6 @@ console.log('\n[운영 연결] 섹션 판정 — 넘침(서버) · 겹침(판정
 {
   const box = (y, h) => ({ x: 10, y, width: 200, height: h });
   const ink = (top, bottom) => ({ left: 12, top, right: 180, bottom });
-  const image = { width: 300, height: 500 };
   const r = judgeN5FitSection(
     [
       { id: 1, overflow: true, savedBox: box(10, 40), judgeBox: box(10, 70), ink: ink(12, 60) },
@@ -78,18 +77,31 @@ console.log('\n[운영 연결] 섹션 판정 — 넘침(서버) · 겹침(판정
       { id: 5, overflow: false, savedBox: box(400, 40), judgeBox: box(400, 120), ink: ink(402, 500.1) },
       { id: 6, overflow: false, savedBox: box(150, 10), judgeBox: box(150, 10), ink: null },
     ],
+    { width: 300, height: 500 },
     100,
-    image,
+    { width: 300, height: 700 },
   );
   check('서버 넘침 true → overflow', r.get(1).issues.includes('overflow'));
   check('자동 높이 판정 박스로 겹치면 양쪽 블록 모두 overlap(1 ↔ 2)', r.get(1).issues.includes('overlap') && r.get(2).issues.includes('overlap'));
   check('서버 넘침 값 없음(null) → overflow unknown(문제 없음 아님)', r.get(3).unknown.includes('overflow') && !r.get(3).issues.includes('overflow'));
   check('ink 측정 실패 → image-boundary unknown(정상 아님)', r.get(4).unknown.includes('image-boundary') && !r.get(4).issues.includes('image-boundary'));
-  check('ink 가 최종 이미지(섹션 offset 100 + ink 500.1 > 500) 밖 → image-boundary · 일반 넘침과 별개', r.get(5).issues.includes('image-boundary') && !r.get(5).issues.includes('overflow'));
+  check('ink 가 섹션 아래(500.1 > 섹션 높이 500)로 — 최종 이미지 안(offset 100 + 500.1 < 700)이어도 섹션 촬영에서 잘리면 이탈 · 일반 넘침과 별개', r.get(5).issues.includes('image-boundary') && !r.get(5).issues.includes('overflow'));
+  check('같은 블록의 이탈은 한 번만(섹션 · 최종 둘 다여도 issue 1개)', r.get(5).issues.filter((k) => k === 'image-boundary').length === 1);
   check('ink 가 이미지 안 → 경계 이탈 없음', !r.get(2).issues.includes('image-boundary') && !r.get(2).unknown.includes('image-boundary'));
   check('그린 글자 없음(ink null) → 경계 이탈 없음', r.get(6).issues.length === 0 && r.get(6).unknown.length === 0);
-  const noOffset = judgeN5FitSection([{ id: 9, overflow: false, savedBox: box(0, 10), judgeBox: box(0, 10), ink: ink(1, 9) }], undefined, image);
-  check('최종 출력 위치를 모르면(offset 없음) 경계 이탈 unknown', noOffset.get(9).unknown.includes('image-boundary'));
+  const one = (inkValue, section, offset, img) =>
+    judgeN5FitSection([{ id: 9, overflow: false, savedBox: box(0, 10), judgeBox: box(0, 10), ink: inkValue }], section, offset, img).get(9);
+  const sec = { width: 200, height: 100 };
+  const big = { width: 400, height: 1000 };
+  check('최종 출력 위치를 모르면(offset 없음) 경계 이탈 unknown', one(ink(1, 9), sec, undefined, big).unknown.includes('image-boundary'));
+  check('섹션 크기를 모르면 경계 이탈 unknown', one(ink(1, 9), null, 0, big).unknown.includes('image-boundary'));
+  const at = (l, t, rr, bb) => ({ left: l, top: t, right: rr, bottom: bb });
+  check('섹션 위로 이탈(top -0.1)', one(at(5, -0.1, 50, 20), sec, 300, big).issues.includes('image-boundary'));
+  check('섹션 왼쪽으로 이탈(left -0.1)', one(at(-0.1, 5, 50, 20), sec, 300, big).issues.includes('image-boundary'));
+  check('최대 폭(400)보다 좁은 섹션(200)의 오른쪽 이탈(right 200.1) — 최종 이미지 안이어도 이탈', one(at(5, 5, 200.1, 20), sec, 300, big).issues.includes('image-boundary'));
+  check('다음 섹션으로 넘어감(bottom 100.1) — 최종 이미지 안이어도 이탈', one(at(5, 5, 50, 100.1), sec, 300, big).issues.includes('image-boundary'));
+  check('섹션 경계와 같으면(right 200 · bottom 100) 이탈 아님(허용 오차 0)', !one(at(0, 0, 200, 100), sec, 300, big).issues.includes('image-boundary'));
+  check('최종 합성 이미지 경계 검사 유지 — 섹션 안이어도 최종 이미지 밖(offset 950 + 60 > 1000)이면 이탈', one(at(5, 5, 50, 60), sec, 950, big).issues.includes('image-boundary'));
 }
 
 console.log('\n[운영 연결] 마지막 완료 판정 보존 · 늦은 응답 · unknown 보존');

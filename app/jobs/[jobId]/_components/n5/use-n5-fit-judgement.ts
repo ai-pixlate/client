@@ -24,7 +24,7 @@ import type { N5EditSessionApi } from './use-n5-edit-session';
  * - 진행 신호: /preview 섹션 render(attempt.status · isCurrent — lib/n5/fit-judgement.ts n5SectionFitSignal). 규칙 검사 check.state 는 쓰지 않는다.
  * - 대상: 섹션의 렌더 대상 블록 전체(경고가 없던 블록도 로딩). 제외 섹션은 판정하지 않는다.
  * - 완료: 서버가 최신 입력과 일치한다고 계산한 채택 결과(isCurrent)가 왔을 때. 넘침은 그 응답의 서버 값, 겹침 · 이미지 경계 이탈은
- *   저장된 입력으로 FE 측정기가 잰 값(측정기 준비 전이면 완료로 처리하지 않고 기다린다). 섹션 렌더 성공만으로 FE 측정까지 끝났다고 보지 않는다.
+ *   저장된 입력으로 FE 측정기가 잰 값(경계 이탈 = 섹션 촬영 영역 잘림 또는 최종 합성 이미지 이탈 — §6.6). 섹션 렌더 성공만으로 FE 측정까지 끝났다고 보지 않는다.
  * - 실패: 로딩을 끝내고 이전 완료 판정을 유지한다. 늦게 온 이전 시도 결과는 reduceN5FitStates 가 버린다(시도 번호 = 서버 taskId).
  * - 작업 · 계정이 바뀌면 기록을 버린다. 새로고침하면 기록이 없다(판정 없음 — 문제 없음과 다르다).
  */
@@ -117,6 +117,7 @@ export function useN5FitJudgement({
               ink: fit.ink,
             };
           }),
+          { width: section.width, height: section.height },
           layout?.offsets.get(section.id),
           image,
         );

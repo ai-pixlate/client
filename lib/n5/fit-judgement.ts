@@ -16,7 +16,7 @@
 import { computeJudgeBoxOverlaps } from './auto-height.ts';
 import type { BoundingBox } from '../api/types';
 import { evaluateFinalImageBoundary, type FinalOutputOffset } from './typeset-final-output.ts';
-import type { InkBounds } from './typeset-rules.ts';
+import { type InkBounds, imageBoundaryViolation } from './typeset-rules.ts';
 
 export type N5FitIssueKind = 'overflow' | 'overlap' | 'image-boundary';
 
@@ -145,15 +145,20 @@ export interface N5FitBlockInput {
 }
 
 /**
- * 섹션 하나의 판정 — 넘침은 서버 값, 겹침은 같은 섹션 렌더 대상 블록의 판정 박스끼리(양쪽 블록 모두), 이미지 경계 이탈은
- * 실제 ink 를 최종 이미지 경계(포함 섹션을 쌓은 이미지)와 비교한다(evaluateFinalImageBoundary). 일반 넘침으로 경계 이탈을 대신하지 않는다.
- * offset 이 없으면(최종 출력에 없는 섹션) 경계 이탈은 잴 수 없다.
+ * 섹션 하나의 판정 — 넘침은 서버 값, 겹침은 같은 섹션 렌더 대상 블록의 판정 박스끼리(양쪽 블록 모두).
+ * 이미지 경계 이탈(BE–AI 계약 §6.6 — 둘 다 본다, 하나라도 이탈하면 이탈 · 한 블록에 한 번만):
+ *   ① 섹션 촬영 영역 잘림 — 실제 렌더는 섹션마다 overflow:hidden 으로 찍는다(app/internal/typeset-render render-host). 섹션 로컬
+ *      ink 를 (0,0)–(섹션 폭, 섹션 높이)와 비교한다 — 다음 섹션으로 넘어가는 글자 · 최대 폭보다 좁은 섹션의 오른쪽 이탈도 잡는다.
+ *   ② 최종 합성 이미지 경계 이탈 — 포함 섹션을 쌓은 이미지(evaluateFinalImageBoundary).
+ * ink 기준 · 허용 오차 0. 일반 넘침(박스 밖)으로 경계 이탈을 대신하지 않는다. 섹션 크기 · 최종 위치를 모르면 잴 수 없다(unknown).
  */
 export function judgeN5FitSection(
   blocks: readonly N5FitBlockInput[],
+  section: { width: number; height: number } | null,
   offset: FinalOutputOffset | undefined,
   image: { width: number; height: number },
 ): Map<number, N5FitJudgement> {
+  const sectionOk = section !== null && section.width > 0 && section.height > 0 && Number.isFinite(section.width) && Number.isFinite(section.height);
   const out = new Map<number, N5FitJudgement>();
   const boxes = blocks.map((b) => ({ id: b.id, savedBox: b.savedBox, judgeBox: b.judgeBox }));
   for (const b of blocks) {
@@ -162,8 +167,12 @@ export function judgeN5FitSection(
     if (b.overflow === true) issues.push('overflow');
     else if (b.overflow === null) unknown.push('overflow');
     if (computeJudgeBoxOverlaps(b.id, boxes).overlaps.length > 0) issues.push('overlap');
-    if (b.ink === 'unmeasured' || offset === undefined) unknown.push('image-boundary');
-    else if (b.ink && evaluateFinalImageBoundary(b.ink, offset, image).any) issues.push('image-boundary');
+    if (b.ink === 'unmeasured' || offset === undefined || !sectionOk) unknown.push('image-boundary');
+    else if (b.ink) {
+      const clippedInSection = imageBoundaryViolation(b.ink, { x: 0, y: 0 }, section!).any;
+      const outOfFinalImage = evaluateFinalImageBoundary(b.ink, offset, image).any;
+      if (clippedInSection || outOfFinalImage) issues.push('image-boundary');
+    }
     out.set(b.id, { issues, unknown });
   }
   return out;
