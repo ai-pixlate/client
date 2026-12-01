@@ -54,6 +54,8 @@ check(
 // 개발 화면 경로 판정(production 에서 proxy 가 렌더 전 404) — 내부 렌더 경로는 여기에 걸리지 않는다
 check('개발 화면 경로: /spike · /spike/ · /spike/aplus-design', ['/spike', '/spike/', '/spike/aplus-design', '/spike/aplus-render/x'].every((p) => isDevOnlyPath(p)));
 check('개발 화면 아님: /spikes · /spiked · /internal/typeset-render · /internal/aplus-render · /jobs/1', ['/spikes', '/spiked', '/internal/typeset-render', '/internal/aplus-render', '/jobs/1', '/'].every((p) => !isDevOnlyPath(p)));
+check('성능 검증 경로: /perf · /perf/ · /perf/long-page', ['/perf', '/perf/', '/perf/long-page'].every((p) => isDevOnlyPath(p)));
+check('성능 검증 아님: /performance · /perfx · /archive · /home · /api/dev/perf-assets(route 가 직접 404)', ['/performance', '/perfx', '/archive', '/home', '/api/dev/perf-assets'].every((p) => !isDevOnlyPath(p)));
 
 console.log(`\n결과: ${pass} PASS / ${fail} FAIL`);
 if (fail > 0) process.exit(1);
