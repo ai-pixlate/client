@@ -23,7 +23,15 @@ export interface SaveRecoveryApi {
   run: <T extends { replayed: boolean }>(request: IdempotentPatchRequest<unknown>, send: () => Promise<T>) => Promise<SaveRunResult<T>>;
 }
 
-export function useSaveRecovery(refetchServerState: () => Promise<UncertainRefetchResult>): SaveRecoveryApi {
+/**
+ * options.unconfirmedPolicy — 재확인마저 실패했을 때. 'wait'(기본 · N3)는 「확인하지 못함」으로 잠그고 [서버 상태 다시 확인]을 기다린다.
+ * 'fail'(N5 · PM 2026-12-01)은 'unconfirmed' 결과로 끝내 잠금을 풀고 호출부가 저장 실패로 다룬다
+ */
+export function useSaveRecovery(
+  refetchServerState: () => Promise<UncertainRefetchResult>,
+  options: { unconfirmedPolicy?: 'wait' | 'fail' } = {},
+): SaveRecoveryApi {
+  const unconfirmedPolicy = options.unconfirmedPolicy ?? 'wait';
   // 저장은 섹션 · 블록마다 동시에 진행될 수 있다 — 복구도 건별로 상태를 두고, 화면에는 하나라도 「확인하지 못함」이면 그것을 보인다
   const [state, setState] = useState<SaveRecoveryState>(null);
   const activeRef = useRef(new Map<symbol, 'checking' | 'unconfirmed'>());
@@ -51,12 +59,13 @@ export function useSaveRecovery(refetchServerState: () => Promise<UncertainRefet
           onChecking: () => mark(id, 'checking'),
           getAuthEpoch,
           now: Date.now,
+          unconfirmedPolicy,
         });
       } finally {
         mark(id, null);
       }
     },
-    [mark, refetchServerState],
+    [mark, refetchServerState, unconfirmedPolicy],
   );
 
   const retry = useCallback(() => {

@@ -289,8 +289,10 @@ export function useN5EditSession({
   // ── 결과를 알 수 없는 저장(F-CFM-03) ─ 연결 끊김 · 응답 유실 · 시간 초과 · 커밋 여부가 불명확한 5xx. 서버가 이미 반영했을 수 있다.
   // 같은 요청 기록(키 · 본문)을 다시 보내 결과를 확인한다(lib/queries/use-save-recovery.ts). 확인될 때까지 호출부의 저장 흐름이 끝나지 않아
   // 호출부가 잡은 저장 잠금(pendingEdits · inFlight)이 그대로다 — 추가 저장 · 확정 · 실행 취소/다시 실행 · 섹션 제외가 시작되지 않는다.
-  // 서버 상태 다시 받기는 한 번에 상한(N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS)까지만 기다리고, 넘거나 실패하면 「확인하지 못함」으로 둔다 —
-  // 잠금은 풀지 않고 사용자가 [서버 상태 다시 확인](retryServerCheck)을 누를 때까지 기다린다.
+  // 서버 상태 다시 받기는 한 번에 상한(N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS)까지만 기다린다.
+  // PM 2026-12-01: 재확인(같은 기록 재전송)마저 결과를 알 수 없으면 「저장 실패」로 끝내 잠금을 푼다(unconfirmedPolicy 'fail').
+  // 첫 결과 불명만으로는 풀지 않는다. 저장하지 않았다는 증명이 아니므로 — 번역문은 입력값을 「저장하지 않은 수정」으로 두고 [확인]을 다시 누를 수 있게,
+  // 배치는 마지막 확인값(서버 값)으로 되돌린다. 다음 저장은 새 키 · 그때 서버 revision 이라, 앞 요청이 늦게 반영됐다면 409 REVISION_CONFLICT 로 멈춘다.
   const refetchServerState = useCallback(async (): Promise<UncertainRefetchResult> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<UncertainRefetchResult>((resolve) => {
@@ -310,7 +312,7 @@ export function useN5EditSession({
     }
   }, [jobId, queryClient]);
 
-  const { state: uncertainSave, retry: retryServerCheck, run: runSave } = useSaveRecovery(refetchServerState);
+  const { state: uncertainSave, retry: retryServerCheck, run: runSave } = useSaveRecovery(refetchServerState, { unconfirmedPolicy: 'fail' });
   /** 성공을 이력에 남긴 요청 기록 키 — 같은 기록의 성공(재전송 · 재생 확인 포함)을 두 번 남기지 않는다 */
   const committedKeysRef = useRef(new Set<string>());
 
@@ -594,6 +596,18 @@ export function useN5EditSession({
     if (dirty) layoutDirtyRef.current.add(blockId);
     else layoutDirtyRef.current.delete(blockId);
   }, []);
+  /** 배치 초안(박스 · 글자 배율)을 버리고 마지막 확인값(서버 값)으로 돌아간다 — 저장 재확인 실패(PM 2026-12-01)에서만 쓴다 */
+  const discardLayoutDraft = useCallback((blockId: number) => {
+    const without = <T,>(drafts: ReadonlyMap<number, T>) => {
+      if (!drafts.has(blockId)) return drafts;
+      const next = new Map(drafts);
+      next.delete(blockId);
+      return next;
+    };
+    setBboxDrafts(without);
+    setFontScaleDrafts(without);
+    layoutDirtyRef.current.delete(blockId);
+  }, []);
 
   /**
    * 저장할 배치 — 사용자 박스 초안(box)·배율 초안(fontScale) 중 있는 것만. 초안이 서버 값과 같아 지워졌으면 그 키는 싣지 않는다(서버 값 유지).
@@ -741,10 +755,11 @@ export function useN5EditSession({
         }
         if (result.kind === 'abandoned') return { started: true, ok: false, conflict: null, error: null };
         // 초안은 그대로 두고 실패 표시만 켠다(번역문 저장 실패는 입력 유지) — 409 는 기존 충돌 표시로 넘긴다.
-        // 결과 불명 뒤 반영 여부를 단정할 수 없는 경우(unknown)도 성공으로 보지 않는다 — 다시 받은 서버 값과 초안이 함께 보인다
+        // 결과 불명 뒤 반영 여부를 단정할 수 없는 경우(unknown)도 성공으로 보지 않는다 — 다시 받은 서버 값과 초안이 함께 보인다.
+        // 재확인 실패(unconfirmed)도 같다 — 입력값을 유지한 「저장하지 않은 수정」이고 [확인]을 다시 누를 수 있다
         updateTranslationDraft(blockId, resolveTranslationSaveFailed);
         const conflict = recordConflict(blockId, result.failure, result.error);
-        return { started: true, ok: false, conflict, error: result.error ?? new UncertainSaveResultError() };
+        return { started: true, ok: false, conflict, error: result.kind === 'unconfirmed' ? new UncertainSaveResultError() : (result.error ?? new UncertainSaveResultError()) };
       } finally {
         endServerEdit();
       }
@@ -1018,13 +1033,18 @@ export function useN5EditSession({
         // local 초안(번역문·배치)은 그대로 — 확정하지 않고 N5 에 남는다. 409 는 기존 충돌 표시로.
         // 결과 불명 뒤 단정할 수 없으면(unknown) 실패로 둔다 — 다음 [저장하러 가기]는 다시 받은 최신 revision 으로 새 요청(새 키)을 보낸다
         if (text != null) updateTranslationDraft(blockId, resolveTranslationSaveFailed);
+        if (result.kind === 'unconfirmed') {
+          // 재확인 실패(PM 2026-12-01) — 배치는 마지막 확인값(서버 값)으로 되돌린다. 확정 거절(503 등)은 위처럼 local 초안을 그대로 둔다
+          discardLayoutDraft(blockId);
+          return { started: true, ok: false, conflict: null, error: new UncertainSaveResultError() };
+        }
         const conflict = recordConflict(blockId, result.failure, result.error);
         return { started: true, ok: false, conflict, error: result.error ?? new UncertainSaveResultError() };
       } finally {
         endServerEdit();
       }
     },
-    [beginServerEdit, clearHistoryConflict, createBlockRequest, endServerEdit, jobId, pendingLayoutPatch, queryClient, recordConflict, runBlockSave, serverBlockAfter, setLayoutDirty, setRerenderTask, updateTranslationDraft],
+    [beginServerEdit, clearHistoryConflict, createBlockRequest, discardLayoutDraft, endServerEdit, jobId, pendingLayoutPatch, queryClient, recordConflict, runBlockSave, serverBlockAfter, setLayoutDirty, setRerenderTask, updateTranslationDraft],
   );
 
   const isIdle = session.inFlight === null && pendingEdits === 0;

@@ -218,7 +218,7 @@ function makeRequest(server, text, keySeed = 'key-A', epoch = 1) {
   ).request;
 }
 
-function recoveryDeps({ epoch = () => 1, now = () => 0, refetchResults = [] } = {}) {
+function recoveryDeps({ epoch = () => 1, now = () => 0, refetchResults = [], unconfirmedPolicy } = {}) {
   const log = { refetch: 0, waits: 0, checking: 0, resume: null };
   const results = [...refetchResults];
   return {
@@ -238,6 +238,7 @@ function recoveryDeps({ epoch = () => 1, now = () => 0, refetchResults = [] } = 
       },
       getAuthEpoch: epoch,
       now,
+      unconfirmedPolicy,
     },
   };
 }
@@ -373,6 +374,77 @@ console.log('\n복구 — 응답 유실 뒤 같은 키 · 같은 본문 재전�
     throw namedError('AuthSessionChangedError');
   }, recoveryDeps().deps);
   check('응답 폐기(AuthSessionChangedError) → abandoned', switched.kind === 'abandoned');
+}
+
+console.log('\n복구 — N5 재확인 실패 정책(unconfirmedPolicy fail · PM 2026-12-01)');
+{
+  // 첫 결과 불명만으로는 끝내지 않는다 — 같은 기록 재전송이 성공하면 applied
+  const server = createFakeServer();
+  const request = makeRequest(server, 'new');
+  server.plan(['drop', 'ok']);
+  const { deps, log } = recoveryDeps({ unconfirmedPolicy: 'fail' });
+  const result = await runSaveWithRecovery(request, server.send(request), deps);
+  check('fail: 첫 결과 불명 → 같은 키 재전송으로 확인(바로 실패로 끝내지 않음)', result.kind === 'applied' && server.sent.length === 2 && server.sent[0].key === server.sent[1].key && log.waits === 0);
+}
+{
+  // 최초 요청은 실제로 반영됐는데 재전송도 결과 불명 → unconfirmed(저장하지 않았다는 증명이 아니다)
+  const server = createFakeServer();
+  const request = makeRequest(server, 'new');
+  server.plan(['apply-drop', 'drop']);
+  const { deps, log } = recoveryDeps({ unconfirmedPolicy: 'fail' });
+  const result = await runSaveWithRecovery(request, server.send(request), deps);
+  check('fail: 재전송도 결과 불명 → unconfirmed(사용자 재확인 대기 없음 = 잠금 해제)', result.kind === 'unconfirmed' && log.waits === 0);
+  check('fail: 재전송은 같은 키 · 같은 본문 1회뿐', server.sent.length === 2 && new Set(server.sent.map((s) => s.key + s.body)).size === 1);
+  check('fail: 끝내기 전에 서버 현재 상태를 한 번 받아 본다', log.refetch === 1);
+  check('fail: unconfirmed 이어도 서버에는 반영돼 있을 수 있다(실패 증명 아님)', server.state.applied === 1);
+  // 다음 [확인] — 새 키 · 화면 캐시의 오래된 revision(3) → 409 로 멈춘다(두 번 반영되지 않음)
+  const stale = createIdempotentPatchRequest(
+    { operation: 'blockPatch', jobId: '1', targetId: 9, body: { trans1: 'new', revision: 3 }, authEpoch: 1 },
+    { now: () => 0, createKey: () => 'key-B' },
+  ).request;
+  const next = await runSaveWithRecovery(stale, server.send(stale), recoveryDeps({ unconfirmedPolicy: 'fail' }).deps);
+  check('fail 뒤 새 키 · 오래된 revision → 409 REVISION_CONFLICT(이중 반영 없음)', next.kind === 'failed' && next.failure.kind === 'revision-conflict' && server.state.applied === 1);
+}
+{
+  // 요청이 서버에 닿지 않았다(두 번 모두 끊김) → unconfirmed → 다음 저장(새 키 · 같은 revision)이 한 번 반영
+  const server = createFakeServer();
+  const request = makeRequest(server, 'new');
+  server.plan(['drop', 'drop']);
+  const result = await runSaveWithRecovery(request, server.send(request), recoveryDeps({ unconfirmedPolicy: 'fail' }).deps);
+  check('fail: 도착 전 끊김 두 번 → unconfirmed · 서버 반영 0', result.kind === 'unconfirmed' && server.state.applied === 0);
+  const again = makeRequest(server, 'new', 'key-C');
+  const next = await runSaveWithRecovery(again, server.send(again), recoveryDeps({ unconfirmedPolicy: 'fail' }).deps);
+  check('fail 뒤 다시 저장(새 키) → 한 번 반영', next.kind === 'applied' && server.state.applied === 1 && again.key !== request.key);
+}
+{
+  // 재전송 503 도 최초 결과를 알려 주지 않는다 → fail 정책에서는 unconfirmed
+  const server = createFakeServer();
+  const request = makeRequest(server, 'new');
+  server.plan(['drop', '503']);
+  const { deps, log } = recoveryDeps({ unconfirmedPolicy: 'fail' });
+  const result = await runSaveWithRecovery(request, server.send(request), deps);
+  check('fail: 재전송 503 → unconfirmed(대기 없음)', result.kind === 'unconfirmed' && log.waits === 0);
+}
+{
+  // 재전송이 재생으로 반영을 확인했는데 서버 상태 다시 받기만 실패 → 반영은 확정이라 applied(대기 없음)
+  const server = createFakeServer();
+  const request = makeRequest(server, 'new');
+  server.plan(['apply-drop', 'ok']);
+  const { deps, log } = recoveryDeps({ unconfirmedPolicy: 'fail', refetchResults: [false] });
+  const result = await runSaveWithRecovery(request, server.send(request), deps);
+  check('fail: 재생 확인 뒤 재조회만 실패 → applied · 대기 없음', result.kind === 'applied' && result.response.replayed === true && log.waits === 0 && log.refetch === 1);
+}
+{
+  // 기본(wait) 정책은 그대로 — N3
+  const server = createFakeServer();
+  const request = makeRequest(server, 'new');
+  server.plan(['apply-drop', 'drop']);
+  const { deps, log } = recoveryDeps();
+  let settled = false;
+  void runSaveWithRecovery(request, server.send(request), deps).then(() => (settled = true));
+  await tick();
+  await tick();
+  check('기본 정책(wait)은 여전히 「확인하지 못함」 대기', !settled && log.waits === 1);
 }
 
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}\n`);

@@ -248,6 +248,11 @@ export type SaveRunResult<T> =
   | { kind: 'failed'; failure: PatchFailure; error: unknown; recovered: boolean }
   /** 결과 불명 뒤 반영 여부를 단정할 수 없다 — 서버 현재 상태만 다시 받았다 */
   | { kind: 'unknown'; failure: PatchFailure | null; error: unknown }
+  /**
+   * 재확인 실패(unconfirmedPolicy 'fail' 일 때만) — 같은 기록 재전송도 결과를 알 수 없었다. 저장하지 않았다는 증명이 아니다:
+   * 호출부는 잠금을 풀고 저장 실패로 다루되, 다음 저장은 새 키 · 서버 현재 revision 으로 보내 revision 검사(409)가 이중 반영을 막게 한다
+   */
+  | { kind: 'unconfirmed'; failure: PatchFailure | null; error: unknown }
   /** 계정 · 세션이 바뀌었다 — 새 계정에 아무것도 반영하지 않는다 */
   | { kind: 'abandoned' };
 
@@ -260,6 +265,12 @@ export interface SaveRecoveryDeps {
   onChecking: () => void;
   getAuthEpoch: () => number;
   now: () => number;
+  /**
+   * 재확인(같은 기록 재전송 · 서버 상태 다시 받기)마저 실패했을 때.
+   * - 'wait'(기본 · N3): 「확인하지 못함」으로 잠근 채 [서버 상태 다시 확인]을 기다린다
+   * - 'fail'(N5 · PM 2026-12-01): 서버 상태를 한 번 더 받아 보고(실패해도 진행) 'unconfirmed' 로 끝낸다 — 잠금이 풀린다
+   */
+  unconfirmedPolicy?: 'wait' | 'fail';
 }
 
 /**
@@ -268,17 +279,21 @@ export interface SaveRecoveryDeps {
  *    결과가 정해지면(재생 성공 · 거절) 서버 현재 상태를 다시 받은 뒤 끝낸다. 다시 결과 불명이면 사용자 재확인을 기다린다.
  * 3. 보관 기한이 지났으면 재전송하지 않고 현재 상태만 확인한다(unknown). 계정 · 세션이 바뀌면 끝낸다(abandoned).
  * 끝날 때까지 호출부의 저장 잠금이 유지된다 — 시간이 지났다는 이유로 끝내지 않는다.
+ * unconfirmedPolicy 'fail'(N5)은 2의 재전송도 결과 불명이면 사용자 재확인을 기다리지 않고 'unconfirmed' 로 끝낸다(첫 결과 불명만으로는 끝내지 않는다).
  */
 export async function runSaveWithRecovery<T extends { replayed: boolean }>(
   request: Pick<IdempotentPatchRequest<unknown>, 'startedAt' | 'authEpoch'>,
   send: () => Promise<T>,
   deps: SaveRecoveryDeps,
 ): Promise<SaveRunResult<T>> {
+  const failFast = deps.unconfirmedPolicy === 'fail';
+  // 서버 현재 상태 다시 받기. false = 계정 · 세션이 바뀌었다. 'fail' 정책은 한 번만 받아 보고 결과와 관계없이 진행한다
+  // (받지 못하면 화면 캐시가 오래됐을 수 있다 — 다음 저장의 revision 검사가 막는다)
   const confirmServerState = async (): Promise<boolean> => {
     for (;;) {
       if (deps.getAuthEpoch() !== request.authEpoch) return false;
       deps.onChecking();
-      if (await deps.refetchServerState()) return true;
+      if ((await deps.refetchServerState()) || failFast) return true;
       await deps.waitForRetry();
     }
   };
@@ -310,6 +325,11 @@ export async function runSaveWithRecovery<T extends { replayed: boolean }>(
     const step = nextRecoveryStep(outcome.ok ? { ok: true } : { ok: false, failure: outcome.failure });
     if (step === 'abandon') return { kind: 'abandoned' };
     if (step === 'still-uncertain') {
+      if (failFast) {
+        // 재확인 실패 — 저장 실패로 끝낸다(반영되지 않았다고 단정하지 않는다). 서버 현재 값을 한 번 받아 둔다
+        if (!(await confirmServerState())) return { kind: 'abandoned' };
+        return { kind: 'unconfirmed', failure: outcome.ok ? null : outcome.failure, error: outcome.ok ? null : outcome.error };
+      }
       await deps.waitForRetry();
       continue;
     }
