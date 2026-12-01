@@ -417,8 +417,9 @@ function TranslationEditor({
   // 일반 넘침(서버 render.result.overflow · width_overflow)은 사용자에게 「짧은 표현이 필요합니다」로 알리지 않는다(팀 QA 결정).
   // 서버 넘침 값(block.serverOverflow)은 그대로 받아 두고 이 칸에 표시만 하지 않는다.
   // 서버 저장값과 달라지는 순간부터(입력 중·칸을 벗어난 뒤 모두) 「저장하지 않은 수정」을 보인다.
-  // 저장 중([확인] → 저장 중…)·저장 실패(409 충돌 · 오류 문구)는 각자의 표시가 우선이라 함께 내지 않는다
-  const showUnsaved = isDirty && !isSaving && !saveError && !conflictLatest;
+  // 저장 중([확인] → 저장 중…)에는 내지 않는다. 저장 실패(오류 문구 · 409 충돌)에는 입력을 남긴 채 함께 보인다
+  // (PRD v3.6.6 F-CFM-02 「번역문 저장이 실패하면 칸에 입력한 글자를 남긴 채 「저장하지 않은 수정」으로 두고 실패를 안내한다」)
+  const showUnsaved = isDirty && !isSaving;
   // 지금 보이는 검사 결과(금지 표현 등 signal·검사 실패)는 입력 중인 초안이 아니라 마지막 저장값의 서버 결과다 — 그 기준을 함께 알린다
   const hasServerChecks = taskFailures.verifyFailed || getSignalRows(block.badges).length > 0;
   // 인식 실패(empty_block + 원문 없음) — 원문이 없어 번역문 칸에 입력할 수 없다(PL-26). 섹션 제외로 정리한다
@@ -1134,6 +1135,18 @@ export function N5Panel({
     }),
   );
   const returnedIssues = reviewReturned && !allSectionsExcluded ? buildIssuesNow(renderUnsavedDraftIds) : [];
+  // 저장하지 않은 번역문이 남은 채 새로고침 · 창 닫기 → 브라우저 기본 경고(문구는 브라우저가 정함, PRD v3.6.6 F-CFM-02).
+  // 작업 나가기(뒤로 가기 · 상단 메뉴)는 F-JOB-07 확인창이 맡는다 — 이 경고는 페이지를 떠나는 경우만이다
+  const hasUnsavedDrafts = renderUnsavedDraftIds.size > 0;
+  useEffect(() => {
+    if (!hasUnsavedDrafts) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedDrafts]);
   const returnedIssueRows = returnedIssues.filter((issue) => issue.blockId == null || !checkingBlockIds.has(issue.blockId));
 
   async function handleConfirmClick() {

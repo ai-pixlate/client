@@ -149,10 +149,19 @@ test('오류 종합 — section·signal·번역문 칸 실패가 함께 보이�
   await editor.blur();
   await expect(unsaved).toHaveText('저장하지 않은 수정 · 검사 결과는 마지막 저장값 기준');
   await expect(editor).toHaveValue('Short');
-  // 서버값으로 되돌리면 dirty 가 풀려 사라진다
+  // 저장하지 않은 번역문이 있으면 새로고침 · 창 닫기에 브라우저 기본 경고(beforeunload 취소)를 건다(F-CFM-02)
+  const unloadBlocked = () =>
+    page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  expect(await unloadBlocked()).toBe(true);
+  // 서버값으로 되돌리면 dirty 가 풀려 사라지고 경고도 없다
   await editor.fill(original);
   await editor.blur();
   await expect(page.getByTestId('n5-block-unsaved-9103')).toHaveCount(0);
+  await expect.poll(unloadBlocked).toBe(false);
 });
 
 test('저장 성공 응답에서 해결된 금지 표현 signal 이 바로 사라지고, 재렌더 뒤 /blocks 재조회에도 다시 나오지 않는다', async ({ page }) => {
