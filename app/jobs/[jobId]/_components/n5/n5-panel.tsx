@@ -256,7 +256,7 @@ function EvidenceSection({
   );
 }
 
-function AlertGlyph() {
+export function AlertGlyph() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="shrink-0">
       <path d="M7.99961 2.80005L14.3996 13.2H1.59961L7.99961 2.80005Z" stroke="#FF6A38" strokeLinecap="round" strokeLinejoin="round" />
