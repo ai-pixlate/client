@@ -99,7 +99,7 @@ test('2. 재시도 202 → 재조회 N4 처리 중 → 새 실행의 진행 화�
   });
   await expect(errorPanel(page)).toHaveCount(0, { timeout: 10_000 });
   await expect(page.getByTestId('processing-panel')).toBeVisible();
-  await expect(headerTitle(page)).toHaveText('번역 중');
+  await expect(headerTitle(page)).toHaveText('번역 진행 중');
   const restartedPercent = Number(await page.getByRole('progressbar').first().getAttribute('aria-valuenow'));
   expect(restartedPercent).toBeLessThan(failedPercent);
 
@@ -175,7 +175,7 @@ test('5. 409 INVALID_STATE → 안내 · 자동 재전송 없음 → 다시 눌�
   await retryButton(page).click();
   await expect(errorPanel(page)).toHaveCount(0, { timeout: 10_000 });
   await expect(page.getByTestId('processing-panel')).toBeVisible();
-  await expect(headerTitle(page)).toHaveText('번역 중');
+  await expect(headerTitle(page)).toHaveText('번역 진행 중');
   expect(log.count(RESUME)).toBe(2);
   expect(log.forbidden()).toEqual([]);
 });

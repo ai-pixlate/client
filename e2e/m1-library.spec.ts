@@ -287,7 +287,7 @@ test('2차 범위 — 새 작업은 기존 N1 경로로 가고, 브랜드·작�
   });
   await page.getByTestId('library-add-card-link').click();
   await expect(page).toHaveURL(/\/jobs\/new\?brandId=101$/);
-  await expect(page.getByTestId('job-header-title')).toHaveText('정보 입력');
+  await expect(page.getByTestId('job-header-title')).toHaveText('이미지 정보 입력');
   // brandId 는 GET /brands 응답(브랜드 1개)의 id 다 — FE 가 임의 값을 만들지 않고, 브랜드·작업을 자동으로 만들지 않는다
   expect(new URL(page.url()).searchParams.get('brandId')).toBe('101');
   await page.waitForTimeout(500);
@@ -1180,14 +1180,14 @@ test.describe('브랜드 보관함', () => {
       if (new URL(r.url()).pathname === '/library') libraryRequests.push(r.url());
     });
     await page.goto('/archive?brandId=101');
-    await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트');
+    await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
     await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
     await expect(page.locator('[data-testid^="library-card-"]:not([data-testid^="library-card-select"])')).toHaveCount(0);
     await expect(page.getByTestId('library-add-card-link')).toHaveAttribute('href', '/jobs/new?brandId=101');
     await expect(page.getByTestId('library-select-all')).toBeDisabled();
     await expect(page.getByTestId('library-download')).toBeDisabled();
     await page.reload();
-    await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트');
+    await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
     expect(libraryRequests).toEqual([]);
   });
 
@@ -1202,7 +1202,7 @@ test.describe('브랜드 보관함', () => {
   test('탭마다 브랜드 맥락이 독립 — 한 탭의 브랜드 보관함이 다른 탭의 전체 보관함을 바꾸지 않는다', async ({ page, context }) => {
     const other = await context.newPage();
     await other.goto('/archive?brandId=101');
-    await expect(other.getByTestId('app-header-title')).toHaveText('픽슬레이트');
+    await expect(other.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
     await page.reload();
     await expect(page.getByTestId('app-header-title')).toHaveText('보관함');
     await expect(card(page, 9001)).toBeVisible();

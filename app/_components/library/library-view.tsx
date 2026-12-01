@@ -36,8 +36,8 @@ import { LibraryPagination } from './library-pagination';
 // ─────────────────────────────────────────────────────────────────
 // M1 보관함 (Figma 719:7428, 기준 frame 1920×1080 — 2026-11 최신본)
 //
-//   공통 헤더(1806:32280)    0/0/1920/72 — AppHeader work 변형. 화면명 자리는 현재 브랜드 이름(/archive?brandId=)이고,
-//                           브랜드 맥락이 없으면(/archive) 「보관함」이다. 브랜드 보관함은 GET /library 에 브랜드 조건이 없어 목록 대신 「조회 준비 중」.
+//   공통 헤더(1806:32280)    0/0/1920/72 — AppHeader work 변형. 화면명은 「현재 브랜드 이름 / 보관함」(/archive?brandId=, 최신 Figma
+//                           2026-12-01 — 다운로드 창 2064:59958 에서도 같다)이고, 브랜드 맥락이 없으면(/archive) 「보관함」이다. 브랜드 보관함은 GET /library 에 브랜드 조건이 없어 목록 대신 「조회 준비 중」.
 //   필터1 (1069:11738)       x120 y96, 높이 39, 좌(검색 404·국가 124·정렬 124, gap 16) ↔ 우(gap 12)
 //   카드 grid (1843:30258)   x120 y147, 4열, column gap 27, row gap 40(행 y 0·304·608), 카드 400×264
 //   이전 Figma 의 큰 제목·설명(753:6374)과 좌측 back 버튼은 최신본에 없어 그리지 않는다. 화면 제목(h1)은 보조기기·모달 포커스 복귀용으로만 남긴다.
@@ -140,11 +140,11 @@ export default function LibraryView() {
   return (
     <div className="relative flex min-h-screen flex-col bg-white">
       {/* 로그아웃(정식·로컬 인증 시험용 임시)은 공통 헤더의 같은 자리에 있다 — 두 버튼은 노출 조건이 겹치지 않는다 */}
-      {/* Figma 1806:32280 화면명 자리 = 현재 브랜드(F-ACC-02 「현재 브랜드 컨텍스트(상단 표시)」). 맥락이 없으면 「보관함」 */}
+      {/* Figma 1806:32280 화면명 = 「현재 브랜드 / 보관함」(F-ACC-02 「현재 브랜드 컨텍스트(상단 표시)」). 맥락이 없으면 「보관함」 */}
       {/* [브랜드 정보](03_화면정의서 M1) → 그 브랜드의 M2. 브랜드 맥락이 있을 때만 둔다(목록 차단과 무관하게 브랜드 정보는 열 수 있다) */}
       <AppHeader
         variant="work"
-        title={contextBrand ? getBrandDisplayName(contextBrand) : '보관함'}
+        title={contextBrand ? `${getBrandDisplayName(contextBrand)} / 보관함` : '보관함'}
         scope="M1"
         titleAction={
           contextBrand

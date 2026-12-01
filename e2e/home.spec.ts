@@ -123,7 +123,7 @@ test('브랜드 영역 — API 브랜드만, [정보 수정]·선택 없음, 카
 
   await page.getByTestId('home-all-brands').click();
   await expect(page).toHaveURL(/\/brand\/select$/);
-  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 선택');
+  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 관리');
 });
 
 test('최근 작업 — GET /library 저장 카드를 최신 변경순 4건까지, 상태 「완료」 · 표시 전용', async ({ page }) => {
@@ -458,7 +458,7 @@ test('Figma 에 없는 [전체 보관함 보기]는 없다 — 브랜드 카드�
   await expect(page.getByTestId('home-all-library')).toHaveCount(0);
   await page.getByTestId('brand-card-link-101').click();
   await expect(page).toHaveURL(/\/archive\?brandId=101$/);
-  await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트');
+  await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
   await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
   await expect(page.getByTestId('library-card-9001')).toHaveCount(0);
 });

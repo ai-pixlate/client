@@ -16,12 +16,12 @@ type Step = (typeof STEPS)[number];
 
 /** N4 Figma(1821:48003)의 「이미지 분석」은 복사 잔여로 보고 서비스 단계명 「번역 중」을 쓴다 */
 const TITLES: Record<Step, string> = {
-  N1: '정보 입력',
+  N1: '이미지 정보 입력',
   N2: '이미지 분석',
   N3: '섹션 확인',
-  N4: '번역 중',
+  N4: '번역 진행 중',
   N5: '번역 결과 검수',
-  N6: '저장 및 내보내기',
+  N6: '결과물 저장',
 };
 
 /** 헤더 추가 전(dd1707f) 실측 본문 위치 — 이번 변경으로 움직이면 안 된다 */
@@ -257,7 +257,7 @@ async function loginToN1(page: Page, provider: 'kakao' | 'google' = 'kakao') {
   await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await page.getByTestId('library-add-card-link').click();
   await page.waitForURL((url) => url.pathname === '/jobs/new');
-  await expect(page.getByTestId('job-header-title')).toHaveText('정보 입력');
+  await expect(page.getByTestId('job-header-title')).toHaveText('이미지 정보 입력');
 }
 
 /** GET 이 아닌 요청(페이지 이동 제외)을 기록한다 — 메뉴를 열고 닫는 것만으로는 아무 요청도 없어야 한다 */

@@ -123,7 +123,7 @@ test('N4 오류 → [중단] → N3 복귀(포함·제외 유지) → 섹션 제
   await page.getByTestId(`n3-section-action-${targetId}`).click();
   await expect(page.getByTestId(`n3-section-card-${targetId}`)).toHaveAttribute('data-bucket', 'exclude');
   await proceedButton(page).click();
-  await expect(page.getByTestId('job-header-title')).toHaveText('번역 중', { timeout: 10_000 });
+  await expect(page.getByTestId('job-header-title')).toHaveText('번역 진행 중', { timeout: 10_000 });
   await expect(errorPanel(page)).toHaveCount(0);
   await expect(page.getByTestId('job-header-title')).toHaveText('번역 결과 검수', { timeout: 40_000 });
   expect(log.count(ABORT)).toBe(1);
@@ -143,7 +143,7 @@ test('N2 오류 → [중단] → 같은 작업 N1 복원 → 다시 진행해도
 
   // 서버 draft/N1 확인 뒤 같은 작업 id 로 N1 을 연다
   await page.waitForURL(new RegExp(`/jobs/new\\?jobId=${MOCK_JOB_ID}$`), { timeout: 10_000 });
-  await expect(page.getByTestId('job-header-title')).toHaveText('정보 입력');
+  await expect(page.getByTestId('job-header-title')).toHaveText('이미지 정보 입력');
   expect(log.count(ABORT)).toBe(1);
 
   // 서버 값 복원 — 상품명 · 국가 · 언어 · 카테고리 · 규제 분류 · 원본 1장
@@ -244,12 +244,12 @@ test('N4 처리 중 [중단] → 서버 review/N3 확인 → 포함·제외 유�
   const bucketsBeforeN4 = await sectionBuckets(page);
   await proceedButton(page).click();
 
-  await expect(page.getByTestId('job-header-title')).toHaveText('번역 중', { timeout: 10_000 });
+  await expect(page.getByTestId('job-header-title')).toHaveText('번역 진행 중', { timeout: 10_000 });
   await expect(errorPanel(page)).toHaveCount(0);
   await processingAbort(page).click();
   await expect(processingAbort(page)).toHaveAttribute('aria-busy', 'true');
   // 성공 확인 전에는 N4 처리 화면 그대로다
-  await expect(page.getByTestId('job-header-title')).toHaveText('번역 중');
+  await expect(page.getByTestId('job-header-title')).toHaveText('번역 진행 중');
 
   await expect(proceedButton(page)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('job-header-title')).toHaveText('섹션 확인');

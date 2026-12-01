@@ -1250,7 +1250,7 @@ export function N6ResultView({ jobId, abort }: { jobId: string; abort: N6RenderA
           왼쪽은 S0 rail(80) 을 먼저 빼는 N5 와 같은 공식(1920 에서 40). 화면명은 공통 작업 헤더가 보이고 h1 은 화면 읽기·포커스 복귀용이다 */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-[72px] pr-[clamp(45px,3.125vw,60px)] pb-[clamp(32px,5.56vh,60px)] pl-[clamp(0px,calc(6.25vw_-_80px),40px)]">
         <h1 ref={headingRef} tabIndex={-1} className="sr-only">
-          저장 및 내보내기
+          결과물 저장
         </h1>
 
         {body}

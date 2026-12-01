@@ -43,7 +43,7 @@ test('저장 성공 → 보관함으로 이동하고 저장한 카드가 보인�
 
   await page.getByTestId('n6-save-button').click();
   await expect(page).toHaveURL(BRAND_ARCHIVE_URL, { timeout: 10_000 });
-  await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트');
+  await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
   await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
   expect(saves(requests)).toHaveLength(1);
   await expect(page.getByTestId('n6-save-done')).toHaveCount(0);

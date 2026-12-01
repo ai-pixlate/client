@@ -251,7 +251,7 @@ test('변경이 있을 때 헤더 이동은 확인창을 열고, 실제 변경 �
   await page.getByTestId('app-header-brand').click();
   await dialog.getByRole('button', { name: '변경사항 버리고 나가기' }).click();
   await expect(page).toHaveURL(/\/brand\/select$/);
-  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 선택');
+  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 관리');
 });
 
 test('변경이 없으면 헤더 이동은 바로 된다', async ({ page }) => {

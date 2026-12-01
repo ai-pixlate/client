@@ -20,7 +20,7 @@ import { useBrandsQuery } from '@/lib/queries/pixlate';
 // ─────────────────────────────────────────────────────────────────
 // M0 브랜드 선택 (Figma 1792:20008, 기준 frame 1920×1080)
 //
-//   공통 헤더(1792:20853)   0/0/1920/72 — AppHeader work 변형 · 화면명 「브랜드 선택」 · [브랜드 관리] 없음(자기 자신)
+//   공통 헤더(1792:20853)   0/0/1920/72 — AppHeader work 변형 · 화면명 「브랜드 관리」(최신 Figma 2026-12-01) · 우측 [브랜드 관리] 없음(자기 자신)
 //   필터1 (1792:20031)      x120 y96, 높이 39 — 좌(검색 404 · 국가 124 · 정렬 124, gap 16) ↔ 우(전체선택)
 //   카드 grid (1821:45446)  x120 y147, 폭 1682 · 4열 = 브랜드 추가 404 + 브랜드 400×3, column gap 26(첫 줄 x 0·430·856·1282) · row gap 40(행 y 0·304·608) · 카드 264 높이
 //     Figma 둘째 줄부터는 400×4 가 27.33 간격이라 x 427·855 로 최대 2.7px 다르다 — 한 grid 로 첫 줄(실측 정본)에 맞춘다
@@ -57,11 +57,11 @@ export default function M0BrandSelectView() {
 
   return (
     <div className="relative flex min-h-screen flex-col bg-white">
-      <AppHeader variant="work" title="브랜드 선택" scope="M0" showBrandManage={false} />
+      <AppHeader variant="work" title="브랜드 관리" scope="M0" showBrandManage={false} />
 
       <main data-testid="m0-brand-select" className="flex flex-1 flex-col pb-[60px]">
         <div className="ml-[120px] w-[calc(100%-238px)] max-w-[1682px] pt-6">
-          <h1 className="sr-only">브랜드 선택</h1>
+          <h1 className="sr-only">브랜드 관리</h1>
 
           {/* 필터1 — M1 과 같은 Select / Dropdown(28:142) · Checkbox 인스턴스 */}
           <div className="flex items-center justify-between gap-4">

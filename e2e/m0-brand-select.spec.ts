@@ -34,7 +34,7 @@ test('Figma 1792:20008 — 1920×1080 헤더 · 필터 · 첫 칸 브랜드 추�
 
   const header = await box(page, 'app-header');
   expect([header.x, header.y, header.width, header.height]).toEqual([0, 0, 1920, 72]);
-  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 선택');
+  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 관리');
   // M0 헤더에는 [브랜드 관리]가 없다(자기 자신)
   await expect(page.getByTestId('app-header-brand')).toHaveCount(0);
   const title = await box(page, 'app-header-title');

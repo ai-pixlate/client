@@ -300,7 +300,7 @@ test('H. 여러 브랜드 — ?brandId 없는 /brand 는 고르지 않고 M0 로
   const requests = recordBrandRequests(page);
   await page.goto('/brand?mockScenario=m2-multi-brand');
   await expect(page).toHaveURL(/\/brand\/select/);
-  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 선택');
+  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 관리');
   await page.goto('/brand?mode=create&next=n1&mockScenario=m2-multi-brand');
   await expect(m2(page)).toHaveAttribute('data-m2-status', 'create');
   expect(calls(requests, 'POST')).toEqual([]);

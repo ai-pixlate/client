@@ -121,5 +121,5 @@ test('5. 통합 진입 — H 홈 → M0 브랜드 선택 → N1~N6 작업 흐름
 
   // N1 → N2 → N3 → N4 → N5 → [저장하러 가기] → N6 완료(통합 후보의 N4 재시도·N6 복귀 변경이 기본 흐름을 깨지 않는다)
   await reachN6(page);
-  await expect(page.getByTestId('job-header-title')).toHaveText('저장 및 내보내기');
+  await expect(page.getByTestId('job-header-title')).toHaveText('결과물 저장');
 });

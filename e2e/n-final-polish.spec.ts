@@ -193,7 +193,7 @@ test.describe('N6', () => {
     await expect(dialog).toContainText('창을 닫아도 렌더는 계속 됩니다');
     await expect(page.getByTestId('n6-render-dim')).toBeVisible();
     await expect(page.getByTestId('n6-preparing-banner')).toContainText('최종 결과물을 만들고 있습니다.');
-    await expect(page.getByRole('heading', { name: '저장 및 내보내기' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '결과물 저장' })).toBeVisible();
     // 12월(PRD F-JOB-07)에는 ✕ 가 없다 — 렌더 중에도 나가기는 상단 메뉴·뒤로 가기다
     await expect(page.getByTestId('s0-exit')).toHaveCount(0);
     await expect(page.getByTestId('job-header-home')).toBeVisible();
