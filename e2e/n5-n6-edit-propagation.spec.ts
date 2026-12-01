@@ -192,7 +192,15 @@ test('E. [확인] 저장 직후(재렌더 진행 중) 바로 [저장하러 가�
     await expect(saveButton(page, 9101)).toBeDisabled();
   });
   await expect(page.getByText('재렌더링 중…')).toBeVisible(); // 아직 진행 중
+  // 재렌더 · 자리 맞춤 판정 중에는 [저장하러 가기]가 비활성이다(PRD F-CFM-09 ⑪) — 클릭은 판정이 끝나 활성이 된 뒤에 눌린다
   await page.getByTestId('n5-confirm-button').click();
+  // 이 문장(85px 제목 두 줄)은 아래 블록과 실제로 겹친다 — 겹침은 막지 않고 확인창에서 확인한 뒤 진행한다(PM 12-01). 겹침을 숨기지 않는다
+  const dialog = page.getByTestId('n5-review-dialog');
+  await expect.poll(async () => (await dialog.isVisible()) || (await page.getByText('번역이 완료되었습니다.').isVisible()), { timeout: 40_000 }).toBe(true);
+  if (await dialog.isVisible()) {
+    await expect(dialog.getByTestId('n5-review-group-overlap')).toBeVisible();
+    await dialog.getByTestId('n5-review-continue').click();
+  }
 
   expect(await n6ResultTexts(page)).toContain('Saved while rerendering');
   const confirmAt = net.first('POST confirm');
