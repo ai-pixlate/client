@@ -978,12 +978,14 @@ test('다운로드 모달 — 열기, dim, 크기, 문구, 산출물 4행과 초
 
   const rows = [
     ['images', 'images/', true],
-    ['html', 'HTML', true],
+    // HTML — 서버 내보내기 미지원(OpenAPI export 1.0.0)이라 N6 와 같이 비활성 · 처음 선택 없음(PM 12-01)
+    ['html', 'HTML', false],
     ['csv', 'content.csv', false],
     ['psd', 'PSD', false],
   ] as const;
-  // PSD는 N6와 같이 항상 비활성 — 선택할 수 없다
+  // PSD · HTML 은 N6와 같이 비활성 — 선택할 수 없다
   await expect(page.getByTestId('library-download-output-psd')).toBeDisabled();
+  await expect(page.getByTestId('library-download-output-html')).toBeDisabled();
   await page.getByTestId('library-download-output-psd').click({ force: true });
   await expect(page.getByTestId('library-download-output-psd')).not.toBeChecked();
   await page.getByTestId('library-download-row-psd').getByText('PSD', { exact: true }).click({ force: true });
@@ -1082,8 +1084,8 @@ test('다운로드 모달 키보드 — 브라우저 기본 Tab과 무관하게 
   const download = page.getByTestId('library-download');
   const dialog = page.getByRole('dialog', { name: '해당 작업을 다운로드할까요?' });
   const active = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid ?? document.activeElement?.tagName);
-  // 활성 control = 체크 3개(images/·HTML·content.csv) + 취소. PSD·다운로드·개별 다운로드는 disabled라 빠진다.
-  const order = ['library-download-output-images', 'library-download-output-html', 'library-download-output-csv', 'library-download-cancel'];
+  // 활성 control = 체크 2개(images/·content.csv) + 취소. PSD·HTML·다운로드·개별 다운로드는 disabled라 빠진다.
+  const order = ['library-download-output-images', 'library-download-output-csv', 'library-download-cancel'];
 
   for (let round = 0; round < 3; round += 1) {
     await download.click();
