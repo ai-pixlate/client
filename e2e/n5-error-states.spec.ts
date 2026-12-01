@@ -205,3 +205,22 @@ test('기본 화면 — signal 사유가 바로 읽히고 하단 중앙 도구�
   await expect(page.locator('[data-testid^="n5-section-header-"]')).toHaveCount(0);
   expect(Math.round((await page.getByTestId('n5-slice-translated-501').boundingBox())!.y)).toBe(156);
 });
+
+test('되살린 섹션을 N5 에서 제외했다가 되돌리면 원래 판정 배지(N3에서 되살린 섹션 · 대표 사유)가 서버 값으로 다시 보인다', async ({ page }) => {
+  await reachN5(page, { mockScenario: 'n5-errors' });
+  const status = page.getByTestId('n5-section-header-1').getByTestId('n5-canvas-section-status');
+  await expect(status).toContainText('N3에서 되살린 섹션');
+  const statusGets = { count: 0 };
+  page.on('request', (req) => {
+    if (req.method() === 'GET' && /\/jobs\/[^/]+\/sections(\?|$)/.test(req.url())) statusGets.count += 1;
+  });
+  await page.getByTestId('n5-section-exclude-501').click();
+  await expect(page.getByTestId('n5-section-restore-501')).toBeVisible({ timeout: 15_000 });
+  const beforeRestore = statusGets.count;
+  await page.getByTestId('n5-section-restore-501').click();
+  await expect(page.getByTestId('n5-section-exclude-501')).toBeVisible({ timeout: 15_000 });
+  // 저장이 끝나면 섹션 상태(배지) 조회를 다시 받는다 — 화면에 남은 이전 캐시로 판단하지 않는다
+  await expect.poll(() => statusGets.count - beforeRestore, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect(status).toContainText('N3에서 되살린 섹션', { timeout: 15_000 });
+  await expect(status.getByText('규제 위반', { exact: true })).toBeVisible();
+});

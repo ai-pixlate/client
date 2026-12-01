@@ -1128,6 +1128,8 @@ export function useUpdateSectionBucketMutation(jobId: string) {
       queryClient,
       sectionsKey: pixlateKeys.sections(jobId),
       previewKey: pixlateKeys.n5Preview(jobId),
+      // N5 섹션 상태 배지 — 제외 · 복원 뒤 서버 판정(되살린 섹션 배지 · 제외 사유)을 다시 받는다
+      relatedKeys: [pixlateKeys.n5SectionStatus(jobId)],
       update: (sectionId, payload, options) => updateSectionBucket(jobId, sectionId, payload, options),
     }),
   );

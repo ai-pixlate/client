@@ -43,6 +43,11 @@ export interface SectionBucketMutationDeps {
   queryClient: QueryClient;
   sectionsKey: QueryKey;
   previewKey: QueryKey;
+  /**
+   * 저장이 끝나면(성공 · 실패 모두) 함께 다시 받을 서버 정본 — N5 섹션 상태 배지(SEC-01 · 되살린 섹션 SEC-02 판정)처럼 bucket 에 따라
+   * 표시가 바뀌는 캐시. 복원 뒤 원래 판정 배지를 서버 값으로 다시 읽는다. 없으면 섹션 목록 · 프리뷰만
+   */
+  relatedKeys?: readonly QueryKey[];
   update: (sectionId: number, payload: SectionPatchBody, options: { idempotencyKey: string; timeoutMs: number }) => Promise<SectionPatchResult>;
 }
 
@@ -64,6 +69,7 @@ export function sectionBucketMutationOptions({
   queryClient,
   sectionsKey,
   previewKey,
+  relatedKeys = [],
   update,
 }: SectionBucketMutationDeps): MutationOptions<SectionPatchResult, Error, SectionBucketVariables, SectionBucketContext> {
   return {
@@ -132,6 +138,8 @@ export function sectionBucketMutationOptions({
       if (!isSameAuthSession(context)) return;
       queryClient.invalidateQueries({ queryKey: sectionsKey });
       queryClient.invalidateQueries({ queryKey: previewKey });
+      // 무효화는 진행 중이던 이전 조회를 취소하고 새로 받는다 — 늦게 끝난 이전 응답이 최신 섹션 상태를 덮지 않는다
+      for (const key of relatedKeys) queryClient.invalidateQueries({ queryKey: key });
     },
   };
 }

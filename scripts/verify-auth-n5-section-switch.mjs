@@ -337,5 +337,31 @@ console.log('\n[회귀: 계정이 그대로면 기존 optimistic·rollback·inva
   check('같은 계정 저장 성공 → 프리뷰 bucket 반영', queryClient.getQueryData(PREVIEW_KEY)?.sections?.[0]?.bucket === 'exclude');
 }
 
+console.log('\n[N5 섹션 상태 배지 캐시] 제외 · 복원 저장이 끝나면 함께 다시 받는다(relatedKeys)');
+{
+  const STATUS_KEY = ['pixlate', 'job', JOB, 'n5-section-status'];
+  const qc = new QueryClient();
+  for (const key of [SECTIONS_KEY, PREVIEW_KEY, STATUS_KEY]) qc.setQueryData(key, { marker: true });
+  const options = sectionBucketMutationOptions({ queryClient: qc, sectionsKey: SECTIONS_KEY, previewKey: PREVIEW_KEY, relatedKeys: [STATUS_KEY], update: async () => ({}) });
+  options.onSettled(undefined, null, undefined, { previous: undefined, epoch: getAuthEpoch() });
+  check('같은 계정 — 저장이 끝나면 섹션 상태 배지 캐시도 무효화(서버 판정 재조회)', qc.getQueryState(STATUS_KEY)?.isInvalidated === true);
+  const other = new QueryClient();
+  other.setQueryData(STATUS_KEY, { marker: true });
+  sectionBucketMutationOptions({ queryClient: other, sectionsKey: SECTIONS_KEY, previewKey: PREVIEW_KEY, relatedKeys: [STATUS_KEY], update: async () => ({}) }).onSettled(
+    undefined,
+    null,
+    undefined,
+    { previous: undefined, epoch: getAuthEpoch() + 1 },
+  );
+  check('계정 · 세션이 바뀐 뒤 끝난 저장은 배지 캐시를 건드리지 않는다', other.getQueryState(STATUS_KEY)?.isInvalidated === false);
+  const plain = new QueryClient();
+  plain.setQueryData(STATUS_KEY, { marker: true });
+  sectionBucketMutationOptions({ queryClient: plain, sectionsKey: SECTIONS_KEY, previewKey: PREVIEW_KEY, update: async () => ({}) }).onSettled(undefined, null, undefined, {
+    previous: undefined,
+    epoch: getAuthEpoch(),
+  });
+  check('relatedKeys 없이(N3) 쓰면 배지 캐시는 그대로(기존 동작)', plain.getQueryState(STATUS_KEY)?.isInvalidated === false);
+}
+
 console.log(`\n결과: ${pass} PASS / ${fail} FAIL`);
 if (fail > 0) process.exit(1);
