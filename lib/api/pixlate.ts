@@ -537,6 +537,18 @@ export function getLibraryExportDownload(jobId: number, artifactId: number): Pro
   return libraryFetch<ApiDownloadResponse>(`/jobs/${jobId}/exports/${artifactId}/download`);
 }
 
+/**
+ * M1 결과물 카드 삭제(F-LST-04) — DELETE /library/{jobId}. OpenAPI 자리만 있고 상세 계약 · 서버 구현이 없다(lib/library/delete.ts 가 켤 때만 부른다).
+ * 2xx 면 삭제로 보고 본문은 읽지 않는다(형식 미확정). 실패는 status · 본문을 보존한다.
+ */
+export async function deleteLibraryCard(jobId: number): Promise<void> {
+  const res = await authorizedFetch(`/library/${jobId}`, { method: 'DELETE' });
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => null);
+    throw new ApiRequestError(res.status, body, body != null ? errorMessageFromBody(body, res.status) : `API error: ${res.status}`);
+  }
+}
+
 /** 저장 = 보관함 카드 생성 (API-FIN-06). 응답은 { saved: boolean }이 아니라 LibraryCard다. */
 export function saveJob(jobId: string, payload?: ApiSaveRequest): Promise<ApiLibraryCard> {
   return apiFetch<ApiLibraryCard>(`/jobs/${jobId}/save`, {

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { toLibraryCardViewModels } from '@/lib/library/adapter';
 import {
@@ -24,13 +24,15 @@ import { resolveNewJobEntry } from '@/lib/brand/m2-adapter';
 import { getBrandDisplayName, toM0Brands } from '@/lib/brand/m0-view';
 import { BRAND_SELECT_PATH, parseArchiveBrandId } from '@/lib/routes';
 import { useSearchParams } from 'next/navigation';
-import { useBrandsQuery, useLibraryQuery, useMasterCountriesQuery } from '@/lib/queries/pixlate';
+import { useBrandsQuery, useLibraryDeleteMutation, useLibraryQuery, useMasterCountriesQuery } from '@/lib/queries/pixlate';
 
 import { AppHeader } from '../app-header/app-header';
 
 import { LibraryAddCard, LibraryCard } from './library-card';
 import { ChevronDownGlyph14, CompactCheckbox, SearchGlyph14 } from './library-controls';
+import { LibraryDeleteModal } from './library-delete-modal';
 import { LibraryDownloadModal } from './library-download-modal';
+import { applyLibraryDeleteResults, isLibraryDeleteEnabled } from '@/lib/library/delete';
 import { libraryDownloadTarget } from '@/lib/library/download';
 import { LibraryPagination } from './library-pagination';
 
@@ -56,7 +58,8 @@ import { LibraryPagination } from './library-pagination';
 // 페이지는 세로 flex라 내용이 짧으면 pagination이 화면 하단(아래 여백 60)에, 길면 내용 아래에 온다.
 // pagination이 없을 때도 아래 여백 60은 main이 유지한다.
 //
-// 계약이 없어 연결하지 않은 것: 삭제(DELETE /library/{jobId} 12월 미확정), 다운로드(bulk API 없음),
+// 계약이 없어 실서버에서 켜지 않은 것: 삭제(DELETE /library/{jobId} 12월 미확정 — Mock 스위치로만 · Figma 2085:41396), 여러 작업 묶음 다운로드(bulk API 없음 —
+// 작업 하나는 F-LST-06 으로 연결),
 // 다른 버전 만들기(POST /jobs/{jobId}/versions 12월 미확정 — 최신 카드에 버튼 자리도 없다), 미완료 카드(status/currentStep 없음).
 //
 // 2차 정책(PM 확정): 로그인 후 기존·신규 계정 모두 M1 로 오고, 다음 기능으로 진입하는 활성 액션은
@@ -75,6 +78,10 @@ export default function LibraryView() {
   // 브랜드 맥락(F-ACC-02) — 주소 ?brandId= 에만 둔다(새로고침 유지 · 탭마다 독립).
   const searchParams = useSearchParams();
   const contextBrandId = parseArchiveBrandId(searchParams.get('brandId'));
+  const contextBrandIdRef = useRef(contextBrandId);
+  useEffect(() => {
+    contextBrandIdRef.current = contextBrandId;
+  }, [contextBrandId]);
   const contextBrand = useMemo(
     () => (contextBrandId != null && brandsQuery.data ? (toM0Brands(brandsQuery.data).find((b) => b.id === contextBrandId) ?? null) : null),
     [contextBrandId, brandsQuery.data],
@@ -137,6 +144,39 @@ export default function LibraryView() {
   const downloadButtonRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const closeDownload = useCallback(() => setDownloadOpen(false), []);
+
+  // 결과물 카드 삭제(F-LST-04 · lib/library/delete.ts) — 서버 계약 전이라 실서버는 꺼져 있다(Mock 스위치로만 켠다).
+  // 지울 대상 = 현재 검색 · 필터 결과 안의 선택. 성공한 카드만 선택에서 빼고 목록은 서버 재조회로 바뀐다. 실패한 카드는 선택된 채 창에 남는다.
+  const [deleteEnabled] = useState(isLibraryDeleteEnabled);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteFailedCount, setDeleteFailedCount] = useState(0);
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
+  const deleteMutation = useLibraryDeleteMutation();
+  const deletePendingRef = useRef(false);
+  const closeDelete = useCallback(() => {
+    if (deletePendingRef.current) return; // 요청 중에는 닫지 않는다(Escape 포함)
+    setDeleteOpen(false);
+    setDeleteFailedCount(0);
+  }, []);
+  const confirmDelete = () => {
+    const targets = visibleIds.filter((id) => selected.has(id));
+    if (targets.length === 0 || deletePendingRef.current) return;
+    deletePendingRef.current = true;
+    // 요청 사이 브랜드 맥락이 바뀌면(다른 보관함으로 이동) 이전 결과로 이 화면의 선택을 바꾸지 않는다
+    const scopeAtStart = contextBrandId;
+    deleteMutation.mutate(targets, {
+      onSuccess: (results) => {
+        if (scopeAtStart !== contextBrandIdRef.current) return;
+        const failed = results.filter((r) => !r.ok).length;
+        setSelected((prev) => applyLibraryDeleteResults(prev, results).selection);
+        setDeleteFailedCount(failed);
+        if (failed === 0) setDeleteOpen(false);
+      },
+      onSettled: () => {
+        deletePendingRef.current = false;
+      },
+    });
+  };
 
   return (
     <div className="relative flex min-h-screen flex-col bg-white">
@@ -269,8 +309,8 @@ export default function LibraryView() {
               </div>
               {/* Button Tertiary/SM(57:1605): px 12 + label container px 8(좌우 합 20), 12 Regular −0.24 →
                   81×30. Button Danger/XS(57:1704): border #E5484D(inside), px 10 + label px 2,
-                  12 Regular −0.24 → 45×24. 다운로드(F-LST-06)는 선택이 있으면 모달을 연다(실제 파일
-                  다운로드는 계약 대기). 삭제(F-LST-04): API 계약 확정 후 활성화. */}
+                  12 Regular −0.24 → 45×24. 다운로드(F-LST-06)는 선택이 있으면 모달을 연다(작업 하나만 내려받는다).
+                  삭제(F-LST-04): 서버 계약 확정 전에는 비활성(lib/library/delete.ts). */}
               <button
                 ref={downloadButtonRef}
                 type="button"
@@ -283,8 +323,11 @@ export default function LibraryView() {
                 다운로드
               </button>
               <button
+                ref={deleteButtonRef}
                 type="button"
-                disabled
+                disabled={!deleteEnabled || !hasVisibleSelection || deleteMutation.isPending}
+                onClick={() => setDeleteOpen(true)}
+                aria-haspopup="dialog"
                 data-testid="library-delete"
                 className="flex items-center justify-center rounded-[4px] border border-[#e5484d] bg-white px-[11px] py-1 text-[12px] leading-[normal] tracking-[-0.24px] whitespace-nowrap text-[#e5484d] disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -365,6 +408,17 @@ export default function LibraryView() {
 
       </main>
 
+      {deleteOpen && (
+        <LibraryDeleteModal
+          count={selectedCount}
+          pending={deleteMutation.isPending}
+          failedCount={deleteFailedCount}
+          onCancel={closeDelete}
+          onConfirm={confirmDelete}
+          returnFocusRef={deleteButtonRef}
+          fallbackFocusRef={titleRef}
+        />
+      )}
       {downloadOpen && (
         <LibraryDownloadModal
           target={libraryDownloadTarget(visibleIds.filter((id) => selected.has(id)))}

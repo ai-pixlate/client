@@ -1301,3 +1301,61 @@ test('다운로드 — 생성 실패는 성공처럼 보이지 않고 다시 누
   for (const key of ['images', 'html', 'csv', 'psd']) await expect(page.getByTestId(`library-download-single-${key}`)).toBeDisabled();
   expect(requests.length).toBe(before);
 });
+
+// ─────────────────────────────────────────────────────────────────
+// 결과물 카드 삭제(F-LST-04 · Figma 2085:41396) — 서버 계약 · 구현이 없어 실서버는 비활성. 켠 흐름은 Mock 검증 스위치로만 본다.
+// ─────────────────────────────────────────────────────────────────
+
+test('삭제 — 기본(실서버와 같음)은 선택해도 비활성', async ({ page }) => {
+  await page.getByTestId('library-card-select-9003').check();
+  await expect(page.getByTestId('library-download')).toBeEnabled();
+  await expect(page.getByTestId('library-delete')).toBeDisabled();
+});
+
+test('삭제(Mock 스위치) — 확인창 · 취소는 선택 유지 · 카드별 요청 · 성공만 목록에서 빠지고 실패는 선택된 채 다시 시도', async ({ page }) => {
+  await page.evaluate(() => window.sessionStorage.setItem('pixlate:test:library-delete', 'enabled'));
+  await page.reload();
+  await expect(card(page, 9001)).toBeVisible();
+  const deletes: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'DELETE') deletes.push(new URL(r.url()).pathname);
+  });
+  const del = page.getByTestId('library-delete');
+  await expect(del).toBeDisabled();
+  await page.getByTestId('library-card-select-9001').check();
+  await page.getByTestId('library-card-select-9003').check();
+  await expect(del).toBeEnabled();
+
+  await del.click();
+  const modal = page.getByRole('alertdialog', { name: '선택한 카드 2개를 삭제할까요?' });
+  await expect(modal).toBeVisible();
+  const m = await box(modal);
+  expect([m.width, m.height]).toEqual([360, 193]);
+  await expect(modal).toContainText('삭제된 카드는 되돌릴 수 없습니다.');
+  await page.getByTestId('library-delete-cancel').click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByTestId('library-card-select-9001')).toBeChecked();
+  expect(deletes).toEqual([]);
+
+  // 9001 만 서버 실패
+  await page.evaluate(() => {
+    (globalThis as Record<string, unknown>).__pixlateMockLibraryDeleteFailIds = [9001];
+  });
+  await del.click();
+  await page.getByTestId('library-delete-confirm').click();
+  await expect(page.getByTestId('library-delete-error')).toHaveText('1개를 삭제하지 못했습니다. 다시 시도해 주세요.');
+  await expect(card(page, 9003)).toHaveCount(0);
+  await expect(card(page, 9001)).toBeVisible();
+  await expect(page.getByTestId('library-card-select-9001')).toBeChecked();
+  await expect(page.getByRole('alertdialog', { name: '선택한 카드 1개를 삭제할까요?' })).toBeVisible();
+
+  await page.evaluate(() => {
+    (globalThis as Record<string, unknown>).__pixlateMockLibraryDeleteFailIds = [];
+  });
+  await page.getByTestId('library-delete-confirm').click();
+  await expect(page.getByTestId('library-delete-modal')).toHaveCount(0);
+  await expect(card(page, 9001)).toHaveCount(0);
+  await expect(del).toBeDisabled();
+  // 카드 삭제 경로만 — 작업 취소(DELETE /jobs/{id})를 쓰지 않는다
+  expect([...deletes].sort()).toEqual(['/library/9001', '/library/9001', '/library/9003']);
+});

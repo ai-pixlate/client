@@ -785,6 +785,19 @@ function isN6RenderDone(): boolean {
 let n6ExportArtifactIdCounter = 70000;
 const n6ExportArtifactState = new Map<number, { jobId: string; artifactType: ApiExportResponse['artifactType']; components: string[] }>();
 
+// M1 결과물 카드 삭제(F-LST-04 · 계약 미확정 · 실서버 미구현) — 검증 스위치(lib/library/delete.ts 와 같은 키)가 있을 때만 DELETE /library/:jobId 를 받는다.
+// 스위치가 없으면 지금 서버처럼 경로가 없다(405). 지운 카드는 이 페이지 메모리에서만 목록에서 빠진다.
+// e2e 실패 주입: globalThis.__pixlateMockLibraryDeleteFailIds = [jobId, …] — 그 카드 요청만 500
+const MOCK_LIBRARY_DELETE_FLAG_KEY = 'pixlate:test:library-delete';
+const mockDeletedLibraryJobIds = new Set<number>();
+function mockLibraryDeleteEnabled(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(MOCK_LIBRARY_DELETE_FLAG_KEY) === 'enabled';
+  } catch {
+    return false;
+  }
+}
+
 /** M1 보관함 카드의 작업(저장 완료 · done/N6) — 재다운로드 흐름(GET /deliverables · POST /export · GET 다운로드 링크)을 같은 계약으로 흉내 낸다 */
 function isMockLibraryJob(jobId: string): boolean {
   return mockLibraryCards.some((card) => String(card.jobId) === jobId);
@@ -2533,8 +2546,18 @@ export const handlers = [
   // 계약: job(is_saved=true) 투영. 고정 fixture(저장 완료 job들) 뒤에, 흐름 job이
   // 저장됐으면 그 카드도 함께 돌려준다. 미저장 job은 포함하지 않는다.
   // ──────────────────────────────────────────
+  http.delete('/library/:jobId', ({ params }) => {
+    if (!mockLibraryDeleteEnabled()) return contractError(405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
+    const jobId = Number(params.jobId);
+    const failIds = (globalThis as Record<string, unknown>).__pixlateMockLibraryDeleteFailIds;
+    if (Array.isArray(failIds) && failIds.includes(jobId)) return contractError(500, 'INTERNAL_ERROR', 'mock library delete failure');
+    if (!mockLibraryCards.some((c) => c.jobId === jobId) || mockDeletedLibraryJobIds.has(jobId)) return notFound(`Library card '${jobId}' not found`);
+    mockDeletedLibraryJobIds.add(jobId);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.get('/library', () => {
-    const cards: ApiLibraryCard[] = [...mockLibraryCards];
+    const cards: ApiLibraryCard[] = mockLibraryCards.filter((c) => c.jobId == null || !mockDeletedLibraryJobIds.has(c.jobId));
     if (jobState.isSaved) cards.push(buildMockLibraryCardFromJobState(mockJobSavedAt));
     return HttpResponse.json(cards);
   }),
