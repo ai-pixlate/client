@@ -149,8 +149,8 @@ export const pixlateKeys = {
 
 export function useCreateJobMutation() {
   return useMutation({
-    mutationFn: ({ brandId, idempotencyKey }: { brandId: string; idempotencyKey?: string }) =>
-      createJob(brandId, { idempotencyKey }),
+    mutationFn: ({ brandId, idempotencyKey, extraBody }: { brandId: string; idempotencyKey?: string; extraBody?: { salesSite?: string } }) =>
+      createJob(brandId, { idempotencyKey, extraBody }),
   });
 }
 

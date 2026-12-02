@@ -38,10 +38,12 @@ import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, resolv
 import { buildRestoredN1, parseRestoreJobId, type RestoredN1 } from './_lib/n1-restore';
 import {
   SALES_SITE_OPTIONS,
+  buildSalesSiteCreateFields,
   buildSalesSiteUpdateFields,
   isSalesSiteFieldError,
   needsSalesSiteConfirm,
   parseSalesSite,
+  readJobSalesSite,
   readSalesSiteConfirmSkipped,
   restoreSalesSite,
   salesSiteNoteOf,
@@ -616,7 +618,8 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
     : salesSitesQuery.data
       ? toSalesSiteListState(salesSitesQuery.data)
       : { kind: 'loading' };
-  // 서버에 저장돼 있는 값 — 복원한 작업은 job.salesSite, 새 작업은 생성 때 보내지 않았으므로 미선택(null). 저장에 성공하면 그 값으로 바꾼다
+  // 서버에 저장돼 있는 값 — 복원한 작업은 job.salesSite, 새 작업은 POST /jobs 응답의 salesSite(속성이 없으면 구형 서버 — 이후 PATCH 에도 싣지 않는다).
+  // 저장에 성공하면 그 값으로 바꾼다
   const savedSalesSiteRef = useRef<JobSalesSiteRead>(
     !salesSiteServer ? { kind: 'unsupported' } : (restored?.salesSite ?? { kind: 'none' }),
   );
@@ -779,6 +782,8 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
   const [draftJobId, setDraftJobId] = useState<string | null>(restored?.jobId ?? null);
   // POST /jobs 네트워크 중복 방지용. 같은 draft 생성 시도(성공 전 재요청)에서만 재사용한다.
   const idempotencyKeyRef = useRef<string | null>(null);
+  // 같은 키의 재요청은 본문도 같아야 한다 — 첫 생성 시도에 실은 판매 사이트를 키와 함께 고정한다. 그 뒤 바꾼 값은 이어지는 PATCH 가 맞춘다
+  const createSalesSiteRef = useRef<{ salesSite?: string } | null>(null);
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -847,7 +852,15 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
       let jobId = draftJobId;
       if (!jobId) {
         idempotencyKeyRef.current ??= createIdempotencyKey();
-        ({ jobId } = await createMutation.mutateAsync({ brandId, idempotencyKey: idempotencyKeyRef.current ?? undefined }));
+        // 판매 사이트 — 서버 지원(릴리스 범위)이고 골랐을 때만 생성 본문에 싣는다. 미선택은 생략(= 미선택) · 구형 서버에는 보내지 않는다
+        createSalesSiteRef.current ??= buildSalesSiteCreateFields(salesSite, salesSiteServer);
+        const created = await createMutation.mutateAsync({
+          brandId,
+          idempotencyKey: idempotencyKeyRef.current ?? undefined,
+          extraBody: createSalesSiteRef.current,
+        });
+        jobId = created.jobId;
+        if (salesSiteServer) savedSalesSiteRef.current = readJobSalesSite(created.job);
         setDraftJobId(jobId);
       }
 

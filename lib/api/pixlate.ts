@@ -128,23 +128,33 @@ export class ApiRequestError extends Error {
 // ─────────────────────────────────────────────
 
 /**
- * draft 생성 (API-JOB-02). body는 JobCreate의 brandId만 보낸다 — N1 값은 PATCH로 세팅한다.
+ * draft 생성 (API-JOB-02). body는 JobCreate의 brandId — N1 값은 PATCH로 세팅한다.
+ * 판매 사이트(BE 12-01 제안 JobCreate.salesSite · 공개 OpenAPI 미반영)는 호출부가 릴리스 범위를 확인해 넘길 때만 싣는다(extraBody).
  * 응답은 Job이고 식별자는 Job.id(number)다. 이후 router/API path가 문자열 jobId를 쓰므로
- * 이 경계에서 String(id)로 바꾼다. idempotencyKey는 같은 생성 재요청(네트워크 중복)에서만
- * 재사용한다 — 파일 업로드 재시도와는 무관하다.
+ * 이 경계에서 String(id)로 바꾼다. 생성 응답(job)은 판매 사이트 저장값 확인용으로 함께 돌려준다.
+ * idempotencyKey는 같은 생성 재요청(네트워크 중복)에서만 재사용한다 — 파일 업로드 재시도와는 무관하다.
  */
-export async function createJob(brandId: string, options: { idempotencyKey?: string } = {}): Promise<{ jobId: string }> {
+export async function createJob(
+  brandId: string,
+  options: { idempotencyKey?: string; extraBody?: { salesSite?: string } } = {},
+): Promise<{ jobId: string; job: ApiJob }> {
   const brandIdNum = Number(brandId);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-  const created = await apiFetch<ApiJob>('/jobs', {
+  const res = await authorizedFetch('/jobs', {
     method: 'POST',
     headers,
     // brandId는 int64 계약이다. mock brand id(문자열)는 숫자로 바꿀 수 없어 그대로 보낸다.
-    body: JSON.stringify({ brandId: Number.isFinite(brandIdNum) ? brandIdNum : brandId }),
+    body: JSON.stringify({ brandId: Number.isFinite(brandIdNum) ? brandIdNum : brandId, ...options.extraBody }),
   });
+  // 실패 본문을 보존한다(patchJob 과 같은 방식 · 문구는 apiFetch 와 같다) — 생성 본문의 판매 사이트 입력 오류를 그 칸에 알리기 위해서다
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => null);
+    throw new ApiRequestError(res.status, body, body != null ? errorMessageFromBody(body, res.status) : `API error: ${res.status}`);
+  }
+  const created = (await res.json()) as ApiJob;
   if (created.id == null) throw new Error('작업 생성 응답에 id가 없습니다.');
-  return { jobId: String(created.id) };
+  return { jobId: String(created.id), job: created };
 }
 
 /** 4xx/5xx 응답에서 공통 Error의 error.code를 꺼낸다 (없으면 null) */

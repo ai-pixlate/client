@@ -1391,11 +1391,20 @@ export const handlers = [
   http.post('/jobs', async ({ request }) => {
     const body = await request.json().catch(() => null) as Record<string, unknown> | null;
     if (!body?.brandId) return contractError(400, 'VALIDATION_ERROR', 'brandId가 필요합니다');
+    // 판매 사이트(JobCreate.salesSite · BE 12-01 제안) — 스위치가 있을 때만 받는다. 없으면 지금 서버처럼 무시하고 응답에도 속성이 없다
+    const createSalesSiteMode = mockSalesSiteMode();
+    const createSalesSite = createSalesSiteMode && typeof body.salesSite === 'string' ? body.salesSite : null;
+    if (createSalesSite !== null && !mockSalesSiteList(createSalesSiteMode === 'list-failed' ? 'enabled' : createSalesSiteMode!).some((i) => i.code === createSalesSite)) {
+      return HttpResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: '알 수 없는 판매 사이트입니다', retryable: false, details: { fields: [{ loc: ['body', 'salesSite'], msg: 'unknown sales site' }] }, traceId: 'mock-sales-site' } },
+        { status: 400 },
+      );
+    }
 
     // 새 job 생성 시 이전 브라우저 테스트에서 진행됐던 mock 상태를 다시 시작
     // (리셋 기준값이 N2인 이유는 위 jobState 선언부 주석 참고)
     resetJobState();
-    n1Draft = { patch: {}, sourceImages: [], nextSourceImageId: 101, failedOnce: new Set() };
+    n1Draft = { patch: createSalesSiteMode ? ({ salesSite: createSalesSite } as MockN1Draft['patch']) : {}, sourceImages: [], nextSourceImageId: 101, failedOnce: new Set() };
     analyzedN1Draft = null;
     processingErrorScenarioAborted = false;
     mockJobCancelled = false;
@@ -1408,6 +1417,7 @@ export const handlers = [
       userFacingStatus: 'draft',
       productName: null,
       productCode: null,
+      ...(createSalesSiteMode ? { salesSite: createSalesSite } : {}),
     };
     return HttpResponse.json(draft, { status: 201 });
   }),

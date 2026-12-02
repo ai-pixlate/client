@@ -54,6 +54,13 @@ check('수정: 미선택 → 선택', j(buildSalesSiteUpdateFields(readJobSalesS
 check('수정: 응답에 속성이 없던 작업(미지원 서버)은 보내지 않는다', j(buildSalesSiteUpdateFields(readJobSalesSite({}), 'amazon', true)) === '{}');
 check('수정: 서버 미지원 플래그면 보내지 않는다', j(buildSalesSiteUpdateFields(saved, null, false)) === '{}');
 
+console.log('\n[최초 생성 응답 → 이어지는 PATCH]');
+// N1 은 생성 응답의 salesSite 를 저장값으로 두고 PATCH 를 정한다(app/jobs/new/page.tsx submitJob)
+check('생성에 실은 값이 응답에 저장됨 → PATCH 생략', j(buildSalesSiteUpdateFields(readJobSalesSite({ id: 1, salesSite: 'amazon' }), 'amazon', true)) === '{}');
+check('생성 응답에 속성 없음(구형 서버) → PATCH 에도 안 보냄', j(buildSalesSiteUpdateFields(readJobSalesSite({ id: 1 }), 'amazon', true)) === '{}');
+check('생성 뒤 해제 → PATCH null', j(buildSalesSiteUpdateFields(readJobSalesSite({ id: 1, salesSite: 'amazon' }), null, true)) === j({ salesSite: null }));
+check('생성 응답이 null(서버가 받지 않음) → PATCH 로 다시 보냄', j(buildSalesSiteUpdateFields(readJobSalesSite({ id: 1, salesSite: null }), 'amazon', true)) === j({ salesSite: 'amazon' }));
+
 console.log('\n[N2 중단 뒤 N1 복원 — 목록 밖 저장값(PM 12-01 FE 판단)]');
 const list = toSalesSiteListState({ ok: true, body: [{ code: 'amazon', name: 'Amazon' }] });
 check('저장값 복원 — 목록 이름으로 · 활성', j(restoreSalesSite(saved, list)) === j({ selected: 'amazon', display: { code: 'amazon', label: 'Amazon', selectable: true }, listIssue: null }));
