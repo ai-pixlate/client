@@ -7,8 +7,11 @@
 import {
   filterBrands,
   getBrandDisplayName,
+  BRANDS_SERVER_ORDER_RELEASED,
   getBrandWordmark,
+  hasServerBrandOrder,
   isAllBrandsSelected,
+  orderBrandsForDisplay,
   pickBrandLogoUrl,
   sortBrandsByNewest,
   toggleBrandSelection,
@@ -87,6 +90,33 @@ console.log('\n[6] 선택 — 개별 토글 · 전체선택은 현재 결과에�
   const cleared = toggleSelectAllBrands(all, [1, 2]);
   check('전체해제 — 결과만 해제, 결과 밖 유지', !cleared.has(1) && !cleared.has(2) && cleared.has(9));
   check('결과 0건이면 전체선택 아님', !isAllBrandsSelected(new Set([1]), []));
+}
+
+console.log('\n[서버 정렬 계약 준비 — PM 12-02 H0 · M0 최근 작업 변경 순]');
+{
+  const ids = (list) => list.map((b) => b.id).join(',');
+  // 서버 순서 1,2,3 — updatedAt 최신순이면 2,3,1
+  const server = [
+    brand(1, { updatedAt: '2026-09-01T00:00:00Z', lastJobChangedAt: '2026-12-01T09:00:00Z' }),
+    brand(2, { updatedAt: '2026-11-30T00:00:00Z', lastJobChangedAt: '2026-10-01T00:00:00Z' }),
+    brand(3, { updatedAt: '2026-11-01T00:00:00Z', lastJobChangedAt: null }),
+  ];
+  check('운영 플래그 false 유지', BRANDS_SERVER_ORDER_RELEASED === false);
+  check('새 형식 판별(null 포함)', hasServerBrandOrder(server));
+  check('켜짐 + 새 형식 → 서버 순서 그대로', ids(orderBrandsForDisplay(server, true)) === '1,2,3');
+  check('서버 순서를 lastJobChangedAt 으로 다시 정렬하지 않는다(null 자리도 서버)', ids(orderBrandsForDisplay([server[2], server[0], server[1]], true)) === '3,1,2');
+  check('꺼짐 → 기존 updatedAt 최신순', ids(orderBrandsForDisplay(server, false)) === '2,3,1');
+  const legacy = [brand(1, { updatedAt: '2026-09-01T00:00:00Z' }), brand(2, { updatedAt: '2026-11-30T00:00:00Z' })];
+  check('구형 응답(속성 없음) → 켜져도 기존 정렬', !hasServerBrandOrder(legacy) && ids(orderBrandsForDisplay(legacy, true)) === '2,1');
+  const mixed = [server[0], legacy[1]];
+  check('일부만 새 형식 → 서버 정렬로 추정하지 않음', !hasServerBrandOrder(mixed) && ids(orderBrandsForDisplay(mixed, true)) === '2,1');
+  const bad = [brand(1, { updatedAt: '2026-09-01T00:00:00Z', lastJobChangedAt: 'not-a-date' }), brand(2, { updatedAt: '2026-11-30T00:00:00Z', lastJobChangedAt: null })];
+  check('형식 밖 값 → 기존 정렬', !hasServerBrandOrder(bad) && ids(orderBrandsForDisplay(bad, true)) === '2,1');
+  check('빈 목록', ids(orderBrandsForDisplay([], true)) === '');
+  const input = [...server];
+  orderBrandsForDisplay(input, true);
+  check('입력 배열을 바꾸지 않는다', ids(input) === '1,2,3');
+  check('검색은 서버 순서를 지킨다', ids(filterBrands(orderBrandsForDisplay(server, true), 'brand')) === '1,2,3');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

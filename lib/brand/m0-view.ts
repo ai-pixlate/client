@@ -6,7 +6,8 @@
  *
  * 계약 범위:
  *   - Brand 에 국가 필드가 없다 — 국가 필터는 거를 기준이 없어 여기서 만들지 않는다(가짜 필터 금지).
- *   - 정렬은 Figma 「최신순」 하나다. Brand.updatedAt(없으면 createdAt) 내림차순이고, 둘 다 없거나 읽을 수 없으면 뒤로 보낸다.
+ *   - 정렬은 Figma 「최신순」 하나다. 지금 운영은 Brand.updatedAt(없으면 createdAt) 내림차순이고, 둘 다 없거나 읽을 수 없으면 뒤로 보낸다.
+ *     서버 정렬 계약(최근 작업 변경 순 · PM 12-02)이 배포되면 응답 순서를 그대로 쓴다(orderBrandsForDisplay).
  *   - 브랜드별 보관함(M1) 조회 계약이 없어 「브랜드 진입」은 여기서 다루지 않는다. 선택은 화면 안 시각 상태일 뿐이다.
  */
 
@@ -54,6 +55,35 @@ export function sortBrandsByNewest<T extends ApiBrand>(brands: readonly T[]): T[
     if (tb === null) return -1;
     return tb - ta;
   });
+}
+
+/* ------------------------------------------------------------------ *
+ * 서버 정렬 계약 준비(PM 12-02 확정 · BE 제안 — 공개 OpenAPI 미반영 · 실서버 미배포)
+ *   GET /brands 응답 순서 = 최근 작업 변경 시각(lastJobChangedAt) 기준 서버 정렬. H0 · M0 가 같은 순서를 쓴다.
+ *   lastJobChangedAt(최근 작업 변경 시각)과 updatedAt(브랜드 정보 수정 시각)은 다른 값이다 — 서로 대신하지 않는다.
+ *   작업이 없는 브랜드(null)의 자리도 서버가 정한다. FE 는 날짜를 만들거나 다시 정렬하지 않는다.
+ * 전환: 서버 정렬이 켜졌고(BRANDS_SERVER_ORDER_RELEASED · brand-order-release.ts) 응답이 새 형식이면 서버 순서 그대로,
+ *       아니면 지금 운영 정렬(sortBrandsByNewest)을 그대로 쓴다.
+ * ------------------------------------------------------------------ */
+
+/** 브랜드 서버 정렬 계약이 배포됐는지. BE 배포 · OpenAPI 확정 확인 전까지 false — 기존 updatedAt 정렬 유지 */
+export const BRANDS_SERVER_ORDER_RELEASED = false;
+
+/**
+ * 응답이 새 정렬 계약 형식인지 — 모든 브랜드에 lastJobChangedAt 속성이 있고 값이 null 또는 읽을 수 있는 시각이어야 한다.
+ * 속성이 빠진 항목(구형 응답)이나 형식 밖 값이 하나라도 있으면 서버 정렬이라고 추정하지 않는다.
+ */
+export function hasServerBrandOrder(brands: readonly ApiBrand[]): boolean {
+  return brands.every((brand) => {
+    if (!Object.hasOwn(brand, 'lastJobChangedAt')) return false;
+    const value = (brand as { lastJobChangedAt?: unknown }).lastJobChangedAt;
+    return value === null || (typeof value === 'string' && !Number.isNaN(Date.parse(value)));
+  });
+}
+
+/** H0 · M0 브랜드 표시 순서 — 서버 정렬이면 응답 순서 그대로(복사만), 아니면 기존 최신순(updatedAt) */
+export function orderBrandsForDisplay<T extends ApiBrand>(brands: readonly T[], serverOrderEnabled: boolean): T[] {
+  return serverOrderEnabled && hasServerBrandOrder(brands) ? [...brands] : sortBrandsByNewest(brands);
 }
 
 /**

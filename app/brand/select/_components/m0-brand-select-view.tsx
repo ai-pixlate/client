@@ -6,10 +6,11 @@ import { AppHeader } from '@/app/_components/app-header/app-header';
 import { BrandAddCard, BrandCard } from '@/app/_components/brand/brand-card';
 import { ChevronDownGlyph14, CompactCheckbox, SearchGlyph14 } from '@/app/_components/library/library-controls';
 import { LibraryPagination } from '@/app/_components/library/library-pagination';
+import { isBrandServerOrderEnabled } from '@/lib/brand/brand-order-release';
 import {
   filterBrands,
   isAllBrandsSelected,
-  sortBrandsByNewest,
+  orderBrandsForDisplay,
   toggleBrandSelection,
   toggleSelectAllBrands,
   toM0Brands,
@@ -29,7 +30,7 @@ import { useBrandsQuery } from '@/lib/queries/pixlate';
 // 폭 규칙: 좌측 120에서 시작하고 "viewport − 238", 최대 1682(Figma 1821:45446). 좁은 화면에서는 4열이 같은 비율(404:400)로 줄어 가로로 넘치지 않는다.
 //
 // 데이터(OpenAPI v3.5.10): GET /brands(목록) + 카드마다 GET /brands/{brandId}/logos(대표 로고). Figma 의 브랜드명·로고는 예시다.
-//   검색 — 한글명·영문명 · 최신순 — updatedAt(없으면 createdAt) 내림차순(lib/brand/m0-view.ts)
+//   검색 — 한글명·영문명 · 최신순 — 지금 운영은 updatedAt(없으면 createdAt) 내림차순, 서버 정렬 계약이 켜지면 응답 순서(lib/brand/m0-view.ts)
 //   국가 — Brand 계약에 국가가 없어 거를 수 없다. Figma 자리는 두되 비활성으로 둔다(가짜 필터 금지)
 //   pagination — Figma Frame 477 자리. M1 과 같은 쪽 크기(브랜드 7 + 추가 카드 1)를 쓴다. 2쪽 이상일 때만 보인다
 //
@@ -47,7 +48,9 @@ export default function M0BrandSelectView() {
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [page, setPage] = useState(1);
 
-  const visibleBrands = useMemo(() => sortBrandsByNewest(filterBrands(brands, query)), [brands, query]);
+  // 순서는 전체 목록에서 먼저 정한다(서버 정렬 형식 판단을 검색 결과 일부로 하지 않는다) — 검색은 순서를 바꾸지 않는다. H0 와 같은 함수다
+  const [serverOrder] = useState(isBrandServerOrderEnabled);
+  const visibleBrands = useMemo(() => filterBrands(orderBrandsForDisplay(brands, serverOrder), query), [brands, query, serverOrder]);
   const visibleIds = useMemo(() => visibleBrands.map((brand) => brand.id), [visibleBrands]);
   const totalPages = getTotalPages(visibleBrands.length);
   const currentPage = clampPage(page, totalPages);
