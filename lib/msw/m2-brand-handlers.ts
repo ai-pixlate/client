@@ -18,6 +18,8 @@ import { M2_MOCK_BRAND, M2_MOCK_BRAND_ID, M2_MOCK_LOGOS } from '@/lib/mock-api/m
 //   create-duplicate-fields · save-duplicate-fields: 409 DUPLICATE · details.reason=brand_name_duplicate · 한글명·영문명이 서로 다른 기존 브랜드와 겹침
 //   create-validation-400: 새 계약 400 VALIDATION_ERROR · details.fields[] 두 이름 모두
 //   create-validation-422: 기존 서버 422 VALIDATION_ERROR · details.fields[] 두 이름 모두
+// 브랜드 서버 정렬(PM 12-02 · BE 제안 · 실서버 미배포) — brand-server-order: 최근 작업 변경 순으로 정렬된 응답 + lastJobChangedAt.
+//   updatedAt 순서는 일부러 다르게 둔다(FE 가 다시 정렬하면 드러난다). FE 처리는 sessionStorage 스위치(brand-order-release.ts)가 켤 때만.
 // ─────────────────────────────────────────────────────────────────
 
 type M2Scenario =
@@ -41,7 +43,8 @@ type M2Scenario =
   | 'save-duplicate-fields'
   | 'create-validation-400'
   | 'create-validation-422'
-  | 'list-fail';
+  | 'list-fail'
+  | 'brand-server-order';
 
 function scenarioOf(referrer: string): M2Scenario | null {
   try {
@@ -140,7 +143,17 @@ async function toDataUrl(file: File, format: ApiBrandLogoFormat): Promise<string
 }
 
 /** 이 계정이 GET /brands 로 보는 목록(시나리오 반영) */
+/** brand-server-order — 서버 순서 [기본 브랜드, 정보 최근 수정, 작업 없음]. updatedAt 최신순이면 [정보 최근 수정, 작업 없음, 기본 브랜드] 가 된다 */
+function serverOrderedBrands(): (ApiBrand & { lastJobChangedAt: string | null })[] {
+  return [
+    { ...brand, updatedAt: '2026-09-01T00:00:00Z', lastJobChangedAt: '2026-12-01T09:00:00Z' },
+    { ...brand, id: M2_MOCK_BRAND_ID + 1, nameKo: '정보 최근 수정', nameEn: 'Recently Edited', updatedAt: '2026-11-30T00:00:00Z', lastJobChangedAt: '2026-10-01T00:00:00Z' },
+    { ...brand, id: M2_MOCK_BRAND_ID + 2, nameKo: '작업 없음', nameEn: 'No Jobs', updatedAt: '2026-11-01T00:00:00Z', lastJobChangedAt: null },
+  ];
+}
+
 function listedBrands(scenario: M2Scenario | null): ApiBrand[] {
+  if (scenario === 'brand-server-order') return serverOrderedBrands();
   if (scenario === 'no-brand' || scenario?.startsWith('create-') || (scenario == null && noBaseBrandAccount)) return createdBrands;
   if (scenario === 'multi-brand') return [brand, { ...brand, id: M2_MOCK_BRAND_ID + 1, nameKo: '두 번째 브랜드', nameEn: 'Second' }, ...createdBrands];
   return [brand, ...createdBrands];
@@ -172,6 +185,7 @@ export const m2BrandHandlers = [
     if (scenario === 'no-brand' || scenario?.startsWith('create-') || (scenario == null && noBaseBrandAccount)) return HttpResponse.json(createdBrands);
     if (scenario === 'multi-brand')
       return HttpResponse.json([brand, { ...brand, id: M2_MOCK_BRAND_ID + 1, nameKo: '두 번째 브랜드', nameEn: 'Second' }, ...createdBrands]);
+    if (scenario === 'brand-server-order') return HttpResponse.json(serverOrderedBrands());
     return HttpResponse.json([brand, ...createdBrands]);
   }),
 

@@ -74,7 +74,7 @@ export async function reachN5(page: Page, options: { mockScenario?: string; debu
   await page.getByRole('button', { name: '이대로 진행' }).click();
   // N4는 N2와 같은 ProcessingStageLayout을 공유하는 Figma(660:4221) 기준
   // 실제 화면이다(placeholder였던 "번역을 진행하고 있습니다" 문구는 폐기).
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible();
 
   // N4 mock이 실제 계약(inpaint→translate→verify→render) 4단계를 모두
   // 순서대로 최소 한 번씩 지나가도록 바뀌면서(lib/msw/handlers.ts

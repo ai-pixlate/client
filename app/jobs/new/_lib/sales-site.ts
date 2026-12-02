@@ -10,6 +10,8 @@
  * React를 쓰지 않는 순수 함수라 scripts/verify-n1-category-tree.mjs가 그대로 import한다.
  */
 
+import { hasBodyFieldError, parseApiFieldErrors } from '../../../../lib/api/field-errors.ts';
+
 export const SALES_SITE_OPTIONS = [{ value: 'amazon', label: '아마존' }] as const;
 export type SalesSite = (typeof SALES_SITE_OPTIONS)[number]['value'];
 
@@ -58,7 +60,7 @@ export function writeSalesSiteConfirmSkipped(storage: Pick<Storage, 'setItem'> |
 }
 
 /** [다음] — 다른 필수 조건이 모두 충족된 뒤, 판매 사이트가 없고 기억도 없으면 모달 ①을 띄운다 */
-export function needsSalesSiteConfirm(salesSite: SalesSite | null, skipped: boolean): boolean {
+export function needsSalesSiteConfirm(salesSite: string | null, skipped: boolean): boolean {
   return salesSite === null && !skipped;
 }
 
@@ -151,12 +153,29 @@ export function salesSiteSelectOptions(list: SalesSiteListState, restored: Resto
   return [{ value: '', label: '선택 안 함', disabled: false }, ...orphan, ...items];
 }
 
-/** 400 VALIDATION_ERROR 의 판매 사이트 입력 오류인지 — details.fields[].loc 로만 본다(msg 문자열로 분기하지 않는다) */
+/** 판매 사이트 칸 아래 안내(서버 지원일 때만) — 목록 상태와 목록 밖 저장값을 구분한다. 채널 정책 판정 완료를 뜻하지 않는다 */
+export type SalesSiteNote = { kind: 'loading' | 'list-failed' | 'list-empty' | 'not-in-list'; text: string };
+
+export function salesSiteNoteOf(list: SalesSiteListState, restored: RestoredSalesSite, current: string | null): SalesSiteNote | null {
+  const keepsSaved = restored.selected !== null && current === restored.selected;
+  if (restored.listIssue === 'not-in-list' && keepsSaved) {
+    return { kind: 'not-in-list', text: `저장된 판매 사이트(${restored.selected})는 지금 목록에 없어 다시 고를 수 없어요. 그대로 두면 저장된 값이 유지돼요.` };
+  }
+  if (list.kind === 'failed') {
+    return {
+      kind: 'list-failed',
+      text: keepsSaved ? `판매 사이트 목록을 불러오지 못했어요. 저장된 값(${restored.selected})은 그대로 유지돼요.` : '판매 사이트 목록을 불러오지 못했어요.',
+    };
+  }
+  if (list.kind === 'empty') return { kind: 'list-empty', text: '지금 고를 수 있는 판매 사이트가 없어요.' };
+  if (list.kind === 'loading') return { kind: 'loading', text: '판매 사이트 목록을 불러오는 중이에요.' };
+  return null;
+}
+
+/**
+ * 400 VALIDATION_ERROR 의 판매 사이트 입력 오류인지 — details.fields[].loc = ['body', 'salesSite'] 로만 본다(msg 문자열로 분기하지 않는다).
+ * BE 제안 계약 그대로 400 · body 접두어만 받는다. 422 · 접두어 없는 loc 을 받을지는 BE 공통 오류 계약 확정 뒤 정한다(공통 파서 lib/api/field-errors.ts).
+ */
 export function isSalesSiteFieldError(status: number, body: unknown): boolean {
-  if (status !== 400 || !isObj(body) || !isObj(body.error) || body.error.code !== 'VALIDATION_ERROR') return false;
-  const fields = isObj(body.error.details) ? body.error.details.fields : undefined;
-  return (
-    Array.isArray(fields) &&
-    fields.some((f) => isObj(f) && Array.isArray(f.loc) && f.loc.length === 2 && f.loc[0] === 'body' && f.loc[1] === 'salesSite')
-  );
+  return hasBodyFieldError(parseApiFieldErrors(status, body, [400]), 'salesSite', false);
 }

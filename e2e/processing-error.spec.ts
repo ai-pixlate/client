@@ -59,7 +59,7 @@ const CASES = [
   {
     step: 'N4',
     label: '번역 중',
-    heading: '번역 중',
+    heading: '번역 진행 중',
     section: 'TRANSLATION STATUS',
     title: '번역을 완료하지 못했습니다',
     description: '번역 처리 중 오류가 발생했습니다.',

@@ -672,16 +672,25 @@ const N6_RENDER_DONE_POLLS = 3;
  * e2e 전용 — 값(배열)이 있으면 새 최종 렌더 실행(confirm 자동 등록 · POST /render 새 실행)마다 앞에서 하나씩 꺼내 결과를 정한다.
  * - 'input-invalid': BE 11/28 제안대로 확정 트랜잭션에서 입력 구성이 실패한다 — 작업 failed · N6, 현재 최종 렌더 task failed ·
  *   errorCode RENDER_INPUT_INVALID · retryable=false(confirm 200 본문의 status 도 failed)
+ * - 'boundary-exceeded': BE 제안(정본 미반영)대로 최종 렌더가 이미지 경계 이탈로 실패한다 — errorCode IMAGE_BOUNDARY_EXCEEDED · retryable=false.
+ *   같은 입력으로 POST /render 를 다시 보내면 409 RETRY_NOT_ALLOWED(자동 재시도 없음)
  * - 'ok': 기본 진행(폴링 3번째에 done)
  * 소진 뒤에는 기본 진행이다.
  */
 const MOCK_N6_RENDER_SCRIPT_FLAG = '__pixlateMockN6RenderScript';
 
-function takeN6RenderScriptStep(): 'input-invalid' | 'ok' | null {
+type MockN6RenderStep = 'input-invalid' | 'boundary-exceeded' | 'ok';
+
+function takeN6RenderScriptStep(): MockN6RenderStep | null {
   const script = (globalThis as Record<string, unknown>)[MOCK_N6_RENDER_SCRIPT_FLAG];
   if (!Array.isArray(script) || script.length === 0) return null;
-  return script.shift() as 'input-invalid' | 'ok';
+  return script.shift() as MockN6RenderStep;
 }
+
+const MOCK_N6_RENDER_FAILURES: Partial<Record<MockN6RenderStep, { errorCode: string; retryable: boolean }>> = {
+  'input-invalid': { errorCode: 'RENDER_INPUT_INVALID', retryable: false },
+  'boundary-exceeded': { errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: false },
+};
 
 function registerOrReuseN6RenderTask(): number {
   if (n6LatestRenderTaskId != null) {
@@ -690,7 +699,8 @@ function registerOrReuseN6RenderTask(): number {
   }
   const taskId = n6RenderTaskIdCounter++;
   const outcome = takeN6RenderScriptStep();
-  n6RenderTaskState.set(taskId, outcome === 'input-invalid' ? { pollCount: 0, failure: { errorCode: 'RENDER_INPUT_INVALID', retryable: false } } : { pollCount: 0 });
+  const failure = outcome ? MOCK_N6_RENDER_FAILURES[outcome] : undefined;
+  n6RenderTaskState.set(taskId, failure ? { pollCount: 0, failure } : { pollCount: 0 });
   n6RenderSnapshots.set(taskId, snapshotN5BlocksForFinalRender());
   n6LatestRenderTaskId = taskId;
   return taskId;
@@ -773,7 +783,25 @@ function isN6RenderDone(): boolean {
  * 있지 않으므로 호출마다 새 artifactId를 발급한다.
  */
 let n6ExportArtifactIdCounter = 70000;
-const n6ExportArtifactState = new Map<number, { artifactType: ApiExportResponse['artifactType']; components: string[] }>();
+const n6ExportArtifactState = new Map<number, { jobId: string; artifactType: ApiExportResponse['artifactType']; components: string[] }>();
+
+// M1 결과물 카드 삭제(F-LST-04 · 계약 미확정 · 실서버 미구현) — 검증 스위치(lib/library/delete.ts 와 같은 키)가 있을 때만 DELETE /library/:jobId 를 받는다.
+// 스위치가 없으면 지금 서버처럼 경로가 없다(405). 지운 카드는 이 페이지 메모리에서만 목록에서 빠진다.
+// e2e 실패 주입: globalThis.__pixlateMockLibraryDeleteFailIds = [jobId, …] — 그 카드 요청만 500
+const MOCK_LIBRARY_DELETE_FLAG_KEY = 'pixlate:test:library-delete';
+const mockDeletedLibraryJobIds = new Set<number>();
+function mockLibraryDeleteEnabled(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(MOCK_LIBRARY_DELETE_FLAG_KEY) === 'enabled';
+  } catch {
+    return false;
+  }
+}
+
+/** M1 보관함 카드의 작업(저장 완료 · done/N6) — 재다운로드 흐름(GET /deliverables · POST /export · GET 다운로드 링크)을 같은 계약으로 흉내 낸다 */
+function isMockLibraryJob(jobId: string): boolean {
+  return mockLibraryCards.some((card) => String(card.jobId) === jobId);
+}
 /** POST /export 로 한 번이라도 만든 구성요소(타입별 개별 다운로드 GET /export/download 가 조회한다). */
 const n6GeneratedComponents = new Set<string>();
 /** e2e 가 page 에서 true 로 두면 다음 POST /export 한 번이 500 으로 실패한다(MSW 핸들러는 페이지 쪽에서 돈다). */
@@ -1244,6 +1272,23 @@ function cancelReasonField(cancel: MockServerCancel, where: 'tasks' | 'job'): Re
   return target === 'both' || target === where ? { cancelReason: cancel.reason } : {};
 }
 
+// N1 판매 사이트(BE 12-01 제안 계약 · 실서버 미배포) — 검증용 sessionStorage 스위치가 있을 때만 서버가 지원하는 것처럼 답한다.
+// 키 · 값은 app/jobs/new/_lib/sales-site-release.ts 와 같다(enabled · list-failed · list-empty · list-other · disabled).
+// 스위치가 없으면 지금 서버처럼 경로가 없고(404) Job 에 salesSite 속성도 없다.
+const MOCK_SALES_SITE_FLAG_KEY = 'pixlate:test:n1-sales-site';
+const MOCK_SALES_SITES = [{ code: 'amazon', name: '아마존' }];
+function mockSalesSiteMode(): string | null {
+  try {
+    const mode = typeof window !== 'undefined' ? window.sessionStorage.getItem(MOCK_SALES_SITE_FLAG_KEY) : null;
+    return mode && mode !== 'disabled' ? mode : null;
+  } catch {
+    return null;
+  }
+}
+function mockSalesSiteList(mode: string): { code: string; name: string }[] {
+  return mode === 'list-empty' ? [] : mode === 'list-other' ? [{ code: 'mock-site', name: 'Mock 사이트' }] : MOCK_SALES_SITES;
+}
+
 function takeAbortScriptStep(): MockAbortScriptStep | null {
   const script = (globalThis as Record<string, unknown>)[MOCK_ABORT_SCRIPT_FLAG];
   if (!Array.isArray(script) || script.length === 0) return null;
@@ -1374,11 +1419,20 @@ export const handlers = [
   http.post('/jobs', async ({ request }) => {
     const body = await request.json().catch(() => null) as Record<string, unknown> | null;
     if (!body?.brandId) return contractError(400, 'VALIDATION_ERROR', 'brandId가 필요합니다');
+    // 판매 사이트(JobCreate.salesSite · BE 12-01 제안) — 스위치가 있을 때만 받는다. 없으면 지금 서버처럼 무시하고 응답에도 속성이 없다
+    const createSalesSiteMode = mockSalesSiteMode();
+    const createSalesSite = createSalesSiteMode && typeof body.salesSite === 'string' ? body.salesSite : null;
+    if (createSalesSite !== null && !mockSalesSiteList(createSalesSiteMode === 'list-failed' ? 'enabled' : createSalesSiteMode!).some((i) => i.code === createSalesSite)) {
+      return HttpResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: '알 수 없는 판매 사이트입니다', retryable: false, details: { fields: [{ loc: ['body', 'salesSite'], msg: 'unknown sales site' }] }, traceId: 'mock-sales-site' } },
+        { status: 400 },
+      );
+    }
 
     // 새 job 생성 시 이전 브라우저 테스트에서 진행됐던 mock 상태를 다시 시작
     // (리셋 기준값이 N2인 이유는 위 jobState 선언부 주석 참고)
     resetJobState();
-    n1Draft = { patch: {}, sourceImages: [], nextSourceImageId: 101, failedOnce: new Set() };
+    n1Draft = { patch: createSalesSiteMode ? ({ salesSite: createSalesSite } as MockN1Draft['patch']) : {}, sourceImages: [], nextSourceImageId: 101, failedOnce: new Set() };
     analyzedN1Draft = null;
     processingErrorScenarioAborted = false;
     mockJobCancelled = false;
@@ -1391,6 +1445,7 @@ export const handlers = [
       userFacingStatus: 'draft',
       productName: null,
       productCode: null,
+      ...(createSalesSiteMode ? { salesSite: createSalesSite } : {}),
     };
     return HttpResponse.json(draft, { status: 201 });
   }),
@@ -1472,7 +1527,16 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
     if (!n1Draft) return contractError(409, 'INVALID_STATE', 'draft 단계에서만 수정할 수 있습니다');
-    const patch = await request.json() as ApiJobPatch;
+    const patch = await request.json() as ApiJobPatch & { salesSite?: string | null };
+    // 판매 사이트 — 서버 지원(Mock 스위치) 때만 받는다. 목록에 없는 값은 400 VALIDATION_ERROR(details.fields[].loc = body.salesSite)
+    const salesSiteMode = mockSalesSiteMode();
+    if (!salesSiteMode) delete patch.salesSite;
+    else if (typeof patch.salesSite === 'string' && !mockSalesSiteList(salesSiteMode === 'list-failed' ? 'enabled' : salesSiteMode).some((i) => i.code === patch.salesSite)) {
+      return HttpResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: '알 수 없는 판매 사이트입니다', retryable: false, details: { fields: [{ loc: ['body', 'salesSite'], msg: 'unknown sales site' }] }, traceId: 'mock-sales-site' } },
+        { status: 400 },
+      );
+    }
     n1Draft.patch = { ...n1Draft.patch, ...patch };
     jobState = {
       ...jobState,
@@ -1495,6 +1559,7 @@ export const handlers = [
       categoryId: categoryId ?? null,
       keywords: keywords ?? [],
       imageType: imageType ?? null,
+      ...(salesSiteMode ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
     };
     return HttpResponse.json(response);
   }),
@@ -1814,6 +1879,7 @@ export const handlers = [
         categoryId: categoryId ?? null,
         keywords: keywords ?? [],
         imageType: imageType ?? null,
+        ...(mockSalesSiteMode() ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
       } satisfies ApiJob);
     }
     return HttpResponse.json(jobState);
@@ -2265,6 +2331,14 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
+    // 경계 이탈로 실패한 같은 입력의 재시도는 받지 않는다(BE 제안 — 409 RETRY_NOT_ALLOWED · 자동 재시도 없음)
+    const latest = n6LatestRenderTaskId != null ? n6RenderTaskState.get(n6LatestRenderTaskId) : undefined;
+    if (latest?.failure?.errorCode === 'IMAGE_BOUNDARY_EXCEEDED') {
+      return HttpResponse.json(
+        { error: { code: 'RETRY_NOT_ALLOWED', message: '같은 입력으로 다시 렌더링할 수 없습니다', retryable: false, traceId: 'mock-boundary' } },
+        { status: 409 },
+      );
+    }
     const renderTaskId = registerOrReuseN6RenderTask();
     return HttpResponse.json({ renderTaskId }, { status: 202 });
   }),
@@ -2278,6 +2352,8 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/jobs/:jobId/deliverables', ({ params }) => {
     const jobId = params.jobId as string;
+    // 보관함 카드 작업 — 이미 렌더 · 저장이 끝난 작업이라 구성요소 상태만 준다(images · csv 활성, html · psd 비활성)
+    if (isMockLibraryJob(jobId)) return HttpResponse.json({ deliverables: [], components: mockN6Components } satisfies ApiDeliverableList);
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
     const renderDone = isN6RenderDone();
@@ -2308,7 +2384,7 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.post('/jobs/:jobId/export', async ({ params, request }) => {
     const jobId = params.jobId as string;
-    if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    if (jobId !== MOCK_JOB_ID && !isMockLibraryJob(jobId)) return notFound(`Job '${jobId}' not found`);
 
     const body = (await request.json().catch(() => ({}))) as { components?: unknown };
     const components = Array.isArray(body.components)
@@ -2336,7 +2412,7 @@ export const handlers = [
     const artifactId = n6ExportArtifactIdCounter++;
     // 계약(API-FIN-04): 둘 이상이면 zip 하나, 하나면 그 구성요소(csv·images)를 돌려준다
     const artifactType = (components.length > 1 ? 'zip' : components[0]) as ApiExportResponse['artifactType'];
-    n6ExportArtifactState.set(artifactId, { artifactType, components });
+    n6ExportArtifactState.set(artifactId, { jobId, artifactType, components });
     for (const c of components) n6GeneratedComponents.add(c);
     if (components.length > 1) n6GeneratedComponents.add('zip');
 
@@ -2354,11 +2430,12 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/jobs/:jobId/exports/:artifactId/download', ({ params }) => {
     const jobId = params.jobId as string;
-    if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    if (jobId !== MOCK_JOB_ID && !isMockLibraryJob(jobId)) return notFound(`Job '${jobId}' not found`);
 
     const artifactId = Number(params.artifactId);
     const artifact = n6ExportArtifactState.get(artifactId);
-    if (!artifact) return notFound(`Export artifact '${artifactId}' not found`);
+    // 다른 작업이 만든 산출물은 이 작업의 링크가 아니다(남의 job · 미생성 = 404)
+    if (!artifact || artifact.jobId !== jobId) return notFound(`Export artifact '${artifactId}' not found`);
     if (takeMockFlag(MOCK_EXPORT_DOWNLOAD_NOT_FOUND_ONCE_FLAG)) return notFound(`Export artifact '${artifactId}' not found`);
 
     const fileName = artifact.artifactType === 'csv' ? 'export.csv' : 'export.zip'; // images 단독도 zip 묶음(BE 와 같음)
@@ -2469,8 +2546,18 @@ export const handlers = [
   // 계약: job(is_saved=true) 투영. 고정 fixture(저장 완료 job들) 뒤에, 흐름 job이
   // 저장됐으면 그 카드도 함께 돌려준다. 미저장 job은 포함하지 않는다.
   // ──────────────────────────────────────────
+  http.delete('/library/:jobId', ({ params }) => {
+    if (!mockLibraryDeleteEnabled()) return contractError(405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
+    const jobId = Number(params.jobId);
+    const failIds = (globalThis as Record<string, unknown>).__pixlateMockLibraryDeleteFailIds;
+    if (Array.isArray(failIds) && failIds.includes(jobId)) return contractError(500, 'INTERNAL_ERROR', 'mock library delete failure');
+    if (!mockLibraryCards.some((c) => c.jobId === jobId) || mockDeletedLibraryJobIds.has(jobId)) return notFound(`Library card '${jobId}' not found`);
+    mockDeletedLibraryJobIds.add(jobId);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.get('/library', () => {
-    const cards: ApiLibraryCard[] = [...mockLibraryCards];
+    const cards: ApiLibraryCard[] = mockLibraryCards.filter((c) => c.jobId == null || !mockDeletedLibraryJobIds.has(c.jobId));
     if (jobState.isSaved) cards.push(buildMockLibraryCardFromJobState(mockJobSavedAt));
     return HttpResponse.json(cards);
   }),
@@ -2483,6 +2570,13 @@ export const handlers = [
   http.get('/master/channel-specs', () => HttpResponse.json(mockMasterChannelSpecs)),
   // N1 카테고리 트리 (API-MST-04) — 실서버와 같은 Category 평면 배열
   http.get('/master/categories', () => HttpResponse.json(mockMasterCategories)),
+  // 판매 사이트 목록(BE 12-01 제안 · 미배포) — 스위치가 없으면 지금 서버처럼 경로 없음(404)
+  http.get('/master/sales-sites', () => {
+    const mode = mockSalesSiteMode();
+    if (!mode) return contractError(404, 'NOT_FOUND', 'Not Found');
+    if (mode === 'list-failed') return contractError(500, 'INTERNAL_ERROR', '판매 사이트 목록을 불러오지 못했습니다');
+    return HttpResponse.json(mockSalesSiteList(mode));
+  }),
 
   // M2 — 브랜드 정보·로고 (lib/msw/m2-brand-handlers.ts)
   ...m2BrandHandlers,

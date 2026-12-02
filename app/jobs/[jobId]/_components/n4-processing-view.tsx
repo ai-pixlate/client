@@ -261,7 +261,8 @@ export function N4ProcessingView({
   return (
     <ProcessingStageLayout
       header={{
-        title: '번역 중',
+        // 화면 읽기용 h1 — 공통 작업 헤더(「번역 진행 중」 · job-header.tsx)와 같은 말. 단계 표시(step-nav 「번역 중」)는 따로다
+        title: '번역 진행 중',
       }}
       visual={{
         // N2/N4 공용 GIF — 별도 복사본을 만들지 않는다.
