@@ -146,6 +146,7 @@ export default function LibraryView() {
   const downloadButtonRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const closeDownload = useCallback(() => setDownloadOpen(false), []);
+  const downloadTarget = libraryDownloadTarget(visibleIds.filter((id) => selected.has(id)));
 
   // 결과물 카드 삭제(F-LST-04 · lib/library/delete.ts) — 서버 계약 전이라 실서버는 꺼져 있다(Mock 스위치로만 켠다).
   // 지울 대상 = 현재 검색 · 필터 결과 안의 선택. 성공한 카드만 선택에서 빼고 목록은 서버 재조회로 바뀐다. 실패한 카드는 선택된 채 창에 남는다.
@@ -160,6 +161,16 @@ export default function LibraryView() {
     setDeleteOpen(false);
     setDeleteFailedCount(0);
   }, []);
+  // 브랜드 맥락이 바뀌면(뒤로 가기 등 — 같은 화면이 그대로 남는다) 열린 다운로드 · 삭제 창을 닫는다. 진행 중인 다운로드는 창이 사라져 결과를 쓰지 않고,
+  // 이미 보낸 삭제는 FE 가 취소할 수 없어 서버에서 끝나며(목록은 재조회로 정해진다) 이전 맥락의 결과로 이 화면의 선택을 바꾸지 않는다(scopeAtStart)
+  const [brandAtRender, setBrandAtRender] = useState(contextBrandId);
+  if (brandAtRender !== contextBrandId) {
+    setBrandAtRender(contextBrandId);
+    setDownloadOpen(false);
+    setDeleteOpen(false);
+    setDeleteFailedCount(0);
+  }
+
   const confirmDelete = () => {
     const targets = visibleIds.filter((id) => selected.has(id));
     if (targets.length === 0 || deletePendingRef.current) return;
@@ -423,7 +434,9 @@ export default function LibraryView() {
       )}
       {downloadOpen && (
         <LibraryDownloadModal
-          target={libraryDownloadTarget(visibleIds.filter((id) => selected.has(id)))}
+          // 대상 작업이 바뀌면 창을 새로 만든다 — 이전 작업의 진행 중 요청 결과(다운로드 시작 · 오류 안내)가 새 대상에 남지 않게(언마운트하면 mutate 콜백이 돌지 않는다)
+          key={downloadTarget.kind === 'single' ? `job-${downloadTarget.jobId}` : downloadTarget.kind}
+          target={downloadTarget}
           onClose={closeDownload}
           returnFocusRef={downloadButtonRef}
           fallbackFocusRef={titleRef}

@@ -1380,3 +1380,85 @@ test('브랜드 보관함으로 앱 안에서 옮기면 캐시에 남은 전체 
   await expect(page.getByTestId('library-select-all')).toBeDisabled();
   await expect(page.getByTestId('library-selected-count-visible')).toHaveCount(0);
 });
+
+// ─────────────────────────────────────────────────────────────────
+// 비동기 격리 — 진행 중 요청의 결과가 닫힌 창 · 바뀐 브랜드 맥락에 쓰이지 않는다. 창 하나에서 export 는 한 번에 하나다.
+// 요청을 늦추려고 window.fetch 를 감싼다(page.route 는 Service Worker 응답을 가로채지 못한다).
+// ─────────────────────────────────────────────────────────────────
+
+async function slowExport(page: import('@playwright/test').Page, ms: number) {
+  await page.evaluate((delay) => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST' && /\/jobs\/\d+\/export$/.test(new URL(url, location.href).pathname)) {
+        await new Promise((r) => setTimeout(r, delay));
+      }
+      return original(input, init);
+    };
+  }, ms);
+}
+const pushRoute = (page: import('@playwright/test').Page, href: string) =>
+  page.evaluate((h) => (window as unknown as { next: { router: { push: (href: string) => void } } }).next.router.push(h), href);
+
+test('비동기 격리 — 요청 중 창을 닫거나 브랜드 맥락이 바뀌면 이전 요청으로 내려받지 않고 창도 남지 않는다', async ({ page }) => {
+  let downloads = 0;
+  page.on('download', () => {
+    downloads += 1;
+  });
+  await slowExport(page, 1_500);
+  await page.getByTestId('library-card-select-9003').check();
+
+  // 1) 요청 중 창 닫기(Escape)
+  await page.getByTestId('library-download').click();
+  await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
+  await page.getByTestId('library-download-confirm').click();
+  await expect(page.getByTestId('library-download-confirm')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('library-download-modal')).toHaveCount(0);
+  await page.waitForTimeout(2_500);
+  expect(downloads).toBe(0);
+
+  // 2) 요청 중 브랜드 맥락 변경(같은 화면이 남는 앱 안 이동)
+  await page.getByTestId('library-download').click();
+  await expect(page.getByTestId('library-download-single-csv')).toBeEnabled();
+  await page.getByTestId('library-download-single-csv').click();
+  await pushRoute(page, '/archive?brandId=101');
+  await expect(page.getByTestId('library-grid')).toHaveAttribute('data-scope', 'brand');
+  await expect(page.getByTestId('library-download-modal')).toHaveCount(0);
+  await page.waitForTimeout(2_500);
+  expect(downloads).toBe(0);
+  await expect(page.getByTestId('library-download')).toBeDisabled();
+});
+
+test('비동기 격리 — 묶음 · 행별 다운로드는 창 하나에서 한 번에 하나(같은 작업에 겹친 export 없음)', async ({ page }) => {
+  await slowExport(page, 1_200);
+  const exportsPosted: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/jobs\/\d+\/export$/.test(new URL(r.url()).pathname)) exportsPosted.push(new URL(r.url()).pathname);
+  });
+  await page.getByTestId('library-card-select-9003').check();
+  await page.getByTestId('library-download').click();
+  await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
+  const done = page.waitForEvent('download');
+  await page.getByTestId('library-download-confirm').click();
+  // 진행 중에는 행별 버튼 · 다운로드가 모두 잠긴다
+  for (const id of ['library-download-confirm', 'library-download-single-images', 'library-download-single-csv']) await expect(page.getByTestId(id)).toBeDisabled();
+  await page.getByTestId('library-download-single-csv').click({ force: true });
+  await done;
+  await expect(page.getByTestId('library-download-single-csv')).toBeEnabled();
+  expect(exportsPosted).toEqual(['/jobs/9003/export']);
+});
+
+test('비동기 격리 — 브랜드 맥락이 바뀌면 열린 삭제 창이 닫히고 이전 대상이 남지 않는다(Mock 스위치)', async ({ page }) => {
+  await page.evaluate(() => window.sessionStorage.setItem('pixlate:test:library-delete', 'enabled'));
+  await page.reload();
+  await expect(card(page, 9003)).toBeVisible();
+  await page.getByTestId('library-card-select-9003').check();
+  await page.getByTestId('library-delete').click();
+  await expect(page.getByTestId('library-delete-modal')).toBeVisible();
+  await pushRoute(page, '/archive?brandId=101');
+  await expect(page.getByTestId('library-grid')).toHaveAttribute('data-scope', 'brand');
+  await expect(page.getByTestId('library-delete-modal')).toHaveCount(0);
+  await expect(page.getByTestId('library-delete')).toBeDisabled();
+});

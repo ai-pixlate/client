@@ -80,17 +80,31 @@ export function LibraryDownloadModal({
     jobId == null ? 'unavailable' : libraryOutputAvailability(key, componentsState);
   const exportComponents = jobId == null ? [] : libraryExportComponents(OUTPUT_ORDER, checked, componentsState);
 
+  // 창 하나의 요청 잠금 — 묶음 · 행별 다운로드가 함께 쓴다. 한 번에 export 하나만(같은 작업에 겹친 내보내기를 만들지 않는다).
+  // ref 는 같은 틱의 연속 클릭을, state 는 버튼 비활성을 맡는다. 창이 닫히거나 대상이 바뀌면 창이 새로 만들어져 잠금 · 결과가 함께 사라진다
+  const lockRef = useRef(false);
+  const [locked, setLocked] = useState(false);
+  const lock: DownloadLock = {
+    locked,
+    acquire: () => {
+      if (lockRef.current) return false;
+      lockRef.current = true;
+      setLocked(true);
+      return true;
+    },
+    release: () => {
+      lockRef.current = false;
+      setLocked(false);
+    },
+  };
+
   const bulk = useLibraryDownloadMutation(jobId);
-  const bulkInFlightRef = useRef(false);
   const bulkError = bulk.error instanceof LibraryDownloadError ? libraryDownloadFailureText(bulk.error.failure) : null;
   const startBulk = () => {
-    if (exportComponents.length === 0 || bulk.isPending || bulkInFlightRef.current) return;
-    bulkInFlightRef.current = true;
+    if (exportComponents.length === 0 || !lock.acquire()) return;
     bulk.mutate(exportComponents, {
       onSuccess: (link) => startBrowserDownload(link.url ?? undefined, link.fileName ?? undefined),
-      onSettled: () => {
-        bulkInFlightRef.current = false;
-      },
+      onSettled: lock.release,
     });
   };
 
@@ -137,6 +151,7 @@ export function LibraryDownloadModal({
               output={output}
               checked={checked.has(output.key)}
               availability={availabilityOf(output.key)}
+              lock={lock}
               onToggle={() => toggle(output.key)}
               dividerGapClass={i === 0 ? 'gap-5' : 'gap-4'}
             />
@@ -174,7 +189,7 @@ export function LibraryDownloadModal({
           </button>
           <button
             type="button"
-            disabled={exportComponents.length === 0 || bulk.isPending}
+            disabled={exportComponents.length === 0 || lock.locked}
             onClick={startBulk}
             aria-busy={bulk.isPending || undefined}
             data-testid="library-download-confirm"
@@ -190,11 +205,19 @@ export function LibraryDownloadModal({
   );
 }
 
+interface DownloadLock {
+  locked: boolean;
+  /** 잡았으면 true — 이미 다른 요청이 진행 중이면 false */
+  acquire: () => boolean;
+  release: () => void;
+}
+
 function OutputRow({
   jobId,
   output,
   checked,
   availability,
+  lock,
   onToggle,
   dividerGapClass,
 }: {
@@ -202,6 +225,7 @@ function OutputRow({
   output: (typeof OUTPUTS)[number];
   checked: boolean;
   availability: LibraryOutputAvailability;
+  lock: DownloadLock;
   onToggle: () => void;
   dividerGapClass: 'gap-5' | 'gap-4';
 }) {
@@ -211,16 +235,12 @@ function OutputRow({
   const usable = availability === 'available';
   // 행별 개별 다운로드 — 그 산출물 하나로 POST /export → GET 링크(묶음과 별개 mutation)
   const single = useLibraryDownloadMutation(jobId);
-  const inFlightRef = useRef(false);
   const rowError = single.error instanceof LibraryDownloadError ? libraryDownloadFailureText(single.error.failure) : null;
   const startSingle = () => {
-    if (!usable || single.isPending || inFlightRef.current) return;
-    inFlightRef.current = true;
+    if (!usable || !lock.acquire()) return;
     single.mutate([output.key], {
       onSuccess: (link) => startBrowserDownload(link.url ?? undefined, link.fileName ?? undefined),
-      onSettled: () => {
-        inFlightRef.current = false;
-      },
+      onSettled: lock.release,
     });
   };
   return (
@@ -243,7 +263,7 @@ function OutputRow({
           {/* Button Tertiary/XS(57:1572) 97×24 — 그 산출물 하나만 내려받는다 */}
           <button
             type="button"
-            disabled={!usable || single.isPending}
+            disabled={!usable || lock.locked}
             onClick={startSingle}
             aria-busy={single.isPending || undefined}
             aria-label={`${output.name} 개별 다운로드`}
