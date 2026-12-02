@@ -322,6 +322,10 @@ export function useN5EditSession({
   }, [jobId, queryClient]);
 
   const { state: uncertainSave, retry: retryServerCheck, run: runSave } = useSaveRecovery(refetchServerState, { unconfirmedPolicy: 'fail' });
+  const uncertainSaveRef = useRef(uncertainSave);
+  useEffect(() => {
+    uncertainSaveRef.current = uncertainSave;
+  });
   /** 성공을 이력에 남긴 요청 기록 키 — 같은 기록의 성공(재전송 · 재생 확인 포함)을 두 번 남기지 않는다 */
   const committedKeysRef = useRef(new Set<string>());
 
@@ -1006,7 +1010,8 @@ export function useN5EditSession({
   const runHistory = useCallback(
     (direction: HistoryDirection) => {
       if (!isHistoryAvailable || !isN5GeneralHistoryEnabled() || layoutDraggingRef.current || finalizingRef.current) return;
-      if (!canStartSave(sessionRef.current) || pendingEditsRef.current > 0) return;
+      // 버튼(canUndo · canRedo)과 같은 조건 — 저장 진행 · 저장 결과 확인 중(결정 44)에는 단축키도 이력을 움직이지 않는다
+      if (!canStartSave(sessionRef.current) || pendingEditsRef.current > 0 || uncertainSaveRef.current !== null) return;
       const { history } = sessionRef.current;
       const command = direction === 'undo' ? peekUndo(history) : peekRedo(history);
       if (!command) return;
@@ -1043,8 +1048,7 @@ export function useN5EditSession({
   const undo = useCallback(() => runHistory('undo'), [runHistory]);
   const redo = useCallback(() => runHistory('redo'), [runHistory]);
 
-  // 단축키 — 입력칸의 글자 실행 취소와 열린 확인창은 가로채지 않는다(F-CFM-03).
-  // 12월 범위에서는 일반 실행 취소·다시 실행을 숨겨 캔버스 단축키를 듣지 않는다(lib/n5/release-scope.ts) — 브라우저 기본 동작도 막지 않는다
+  // 단축키 — 입력칸의 글자 실행 취소와 열린 확인창은 가로채지 않는다(F-CFM-03). 릴리스 범위가 꺼지면 듣지 않는다(lib/n5/release-scope.ts)
   useEffect(() => {
     if (!isN5GeneralHistoryEnabled()) return;
     function handleKeyDown(e: KeyboardEvent) {
