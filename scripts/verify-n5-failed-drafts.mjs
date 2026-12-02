@@ -8,8 +8,11 @@ import {
   countFailedDrafts,
   editTranslationDraft,
   isFailedDraft,
+  PREVIEW_RETRY_BLOCKED_BY_DRAFT,
+  previewRetryBlockedReason,
   resolveTranslationSaveFailed,
   resolveTranslationSaveSucceeded,
+  sectionIdsWithUnsavedDrafts,
   updateTranslationDrafts,
 } from '../lib/n5/failed-drafts.ts';
 
@@ -65,6 +68,34 @@ console.log('\n[2] 여러 칸 집계 — 초안 Map 하나에서 센다');
 
 console.log('\n[3] 확인창 문구(PM 승인)');
 {
+}
+
+console.log('\n[4] 미리보기 [다시 시도] — 미저장 초안이 있으면 막는다(PM 12-02)');
+{
+  // 칸의 상태 흐름: 저장값과 같음 → 입력(초안) → 저장 중 → 저장 성공 / 저장 실패 / 되돌림
+  const reason = (entry, saving = false) => previewRetryBlockedReason({ hasUnsavedDraft: entry !== undefined, saving });
+  check('저장된 문장과 같음 → 막지 않음', reason(undefined) === null);
+  let e = editTranslationDraft(undefined, 'Draft', SERVER);
+  check('미저장 초안 → 「수정한 문장을 먼저 저장해 주세요.」', reason(e) === PREVIEW_RETRY_BLOCKED_BY_DRAFT && PREVIEW_RETRY_BLOCKED_BY_DRAFT === '수정한 문장을 먼저 저장해 주세요.');
+  check('초안 저장 중 → 막음', reason(e, true) === PREVIEW_RETRY_BLOCKED_BY_DRAFT);
+  const failed = resolveTranslationSaveFailed(e);
+  check('저장 실패 → 초안 유지 · 계속 막음', failed?.draft === 'Draft' && reason(failed) === PREVIEW_RETRY_BLOCKED_BY_DRAFT);
+  check('저장 성공 → 막지 않음(서버 retryable 로 다시 판단)', reason(resolveTranslationSaveSucceeded(e, 'Draft')) === null);
+  check('저장 중 더 고쳤으면 성공 뒤에도 막음', reason(resolveTranslationSaveSucceeded(editTranslationDraft(e, 'Draft 2', SERVER), 'Draft')) === PREVIEW_RETRY_BLOCKED_BY_DRAFT);
+  check('저장값으로 되돌림 → 막지 않음', reason(editTranslationDraft(failed, SERVER, SERVER)) === null);
+  check('저장 중이면 초안이 없어도 막음', reason(undefined, true) === PREVIEW_RETRY_BLOCKED_BY_DRAFT);
+
+  const blocks = [
+    { id: 1, sectionId: 10, translatedText: 'a' },
+    { id: 2, sectionId: 10, translatedText: 'b' },
+    { id: 3, sectionId: 20, translatedText: 'c' },
+  ];
+  const drafts = new Map([
+    [2, { draft: 'b2', lastSaveFailed: false }],
+    [3, { draft: 'c', lastSaveFailed: false }],
+  ]);
+  const sections = sectionIdsWithUnsavedDrafts(drafts, blocks);
+  check('섹션 안내 — 초안이 있는 섹션만', sections.has(10) && !sections.has(20) && sections.size === 1);
 }
 
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}\n`);
