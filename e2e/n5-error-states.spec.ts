@@ -34,18 +34,14 @@ test('오류 종합 — section·signal·번역문 칸 실패가 함께 보이�
   // 번역 실패 재시도는 이후 기능이라 칸에 [다시 시도]가 없다(Figma 1244:8238 도 실패 문구와 [확인]만)
   await expect(page.getByTestId('n5-block-translate-retry-9111')).toHaveCount(0);
 
-  // 9103 — 서버 넘침은 셀 상태 「글자가 넘칩니다 — 수정이 필요합니다」(PRD v3.6.4 F-CFM-05 · Figma 1675:7501 — 이전 팀 QA 결정을 대체).
-  // 검사 실패(block.check.state=failed)는 조판 상태보다 위에 보인다.
+  // 9103 — 서버 넘침이지만 일반 넘침은 셀 상태로 보이지 않는다(팀 QA 결정 · PM 12-02 재확인). 검사 실패(block.check.state=failed)는 보인다.
   // 블록 「미리보기를 갱신하지 못했습니다」는 이 화면에서 저장한 재렌더(섹션 render task)가 실패할 때만 칸에 보인다 —
   // 서버는 블록 단위 render task 를 만들지 않으므로 처음 열 때는 없다(그 흐름은 n5-task-retry.spec.ts)
   const preview = page.getByTestId('n5-block-row-9103');
   await expect(preview.getByTestId('n5-cell-failure-verify')).toHaveText('검사하지 못했습니다');
   await expect(preview.getByTestId('n5-cell-failure-preview')).toHaveCount(0);
   await expect(preview.getByTestId('n5-block-preview-retry-9103')).toHaveCount(0);
-  await expect(preview.getByTestId('n5-cell-failure-overflow')).toHaveText('글자가 넘칩니다 — 수정이 필요합니다');
-  const verifyBox = (await preview.getByTestId('n5-cell-failure-verify').boundingBox())!;
-  const overflowBox = (await preview.getByTestId('n5-cell-failure-overflow').boundingBox())!;
-  expect(verifyBox.y).toBeLessThan(overflowBox.y);
+  await expect(preview.getByTestId('n5-cell-failure-overflow')).toHaveCount(0);
   // 넘침은 번역문 경고 칩(「영역 초과」)으로 다시 보이지 않는다
   await expect(preview).not.toContainText('영역 초과');
 
@@ -134,7 +130,7 @@ test('오류 종합 — section·signal·번역문 칸 실패가 함께 보이�
   const original = await editor.inputValue();
   await editor.fill('Short');
   await expect(preview.getByTestId('n5-cell-failure-verify')).toBeVisible();
-  await expect(preview.getByTestId('n5-cell-failure-overflow')).toHaveText('글자가 넘칩니다 — 수정이 필요합니다');
+  await expect(preview.getByTestId('n5-cell-failure-overflow')).toHaveCount(0);
   // 서버값과 달라지는 순간부터(입력 중에도) 「저장하지 않은 수정」 — 보이는 검사 결과는 마지막 저장값 기준임을 함께 알린다
   const unsaved = page.getByTestId('n5-block-unsaved-9103');
   await expect(editor).toBeFocused();
@@ -191,8 +187,8 @@ test('기본 화면 — signal 사유가 바로 읽히고 하단 중앙 도구�
   await expect(page.getByTestId('n5-block-signal-9112-prohibited_expression')).toContainText('규제 경고');
   await expect(page.getByTestId('n5-placement-toolbar')).toHaveCount(0);
   await expect(page.getByTestId('n5-undo-redo')).toBeVisible();
-  // 9104 는 서버 넘침 — 셀 상태 「글자가 넘칩니다 — 수정이 필요합니다」(PRD v3.6.4 · Figma 1675:7501)
-  await expect(page.getByTestId('n5-block-row-9104').getByTestId('n5-cell-failure-overflow')).toHaveText('글자가 넘칩니다 — 수정이 필요합니다');
+  // 9104 는 서버 넘침이지만 일반 넘침 셀 상태는 없다(팀 QA 결정 · PM 12-02 재확인)
+  await expect(page.getByTestId('n5-block-row-9104').getByTestId('n5-cell-failure-overflow')).toHaveCount(0);
   // 기본 fixture에는 실패 상태가 없고(렌더 대기·제외 문구만), 이미지도 정상 위치(y156)에서 시작한다
   await expect(page.locator('[data-testid$="-failed"]')).toHaveCount(0);
   await expect(page.getByTestId('n5-section-status-1')).toHaveCount(0);

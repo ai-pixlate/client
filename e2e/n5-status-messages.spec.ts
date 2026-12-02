@@ -87,18 +87,15 @@ test('C 미리보기 실패 — 이 칸 저장의 재렌더가 실패하면 「�
   await expect(page.getByTestId('n5-block-unsaved-9102')).toBeVisible();
 });
 
-test('D·E — 서버 overflow=true 는 「글자가 넘칩니다 — 수정이 필요합니다」, 줄여 맞춰도 넘치면 「글자를 줄여 맞췄습니다」 대신 넘침만 보인다', async ({ page }) => {
+test('D·E — 서버 overflow=true 여도 일반 넘침 셀 상태는 없고, 줄여 맞춰도 넘친 블록에 「글자를 줄여 맞췄습니다」를 보이지 않는다', async ({ page }) => {
   await reachN5(page);
   const r = row(page, 9104);
   await r.scrollIntoViewIfNeeded();
-  // PRD v3.6.4 — 넘침 경고는 조판 조정으로도 들어가지 않은 블록(서버 autoAdjust 85% 이지만 넘침 true)
-  await expect(r.getByTestId('n5-cell-failure-overflow')).toHaveText('글자가 넘칩니다 — 수정이 필요합니다');
+  // 팀 QA 결정 · PM 12-02 재확인 — 일반 넘침은 셀 상태로 보이지 않는다. 서버 autoAdjust 85% 이지만 넘침 true 라 축소 안내도 없다(넘침 값은 그대로 판단에 쓴다)
+  await expect(r.getByTestId('n5-cell-failure-overflow')).toHaveCount(0);
   await expect(r.getByTestId('n5-cell-info-auto-adjust-9104')).toHaveCount(0);
+  await expect(r).not.toContainText('글자가 넘칩니다');
   await expect(r).not.toContainText('짧은 표현이 필요합니다');
   await expect(r).not.toContainText('자동 글자 크기 조정');
-  // 셀 상태는 [확인]과 같은 줄 왼쪽이다(Figma 1675:7501)
-  const status = (await r.getByTestId('n5-cell-failure-overflow').boundingBox())!;
-  const save = (await page.getByTestId('n5-block-save-9104').boundingBox())!;
-  expect(status.x + status.width).toBeLessThan(save.x);
-  expect(Math.abs(status.y + status.height / 2 - (save.y + save.height / 2))).toBeLessThanOrEqual(4);
+  await expect(page.getByTestId('n5-block-save-9104')).toBeVisible();
 });
