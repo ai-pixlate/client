@@ -41,8 +41,6 @@ import {
   isSalesSiteSaved,
   needsSalesSiteConfirm,
   parseSalesSite,
-  readSalesSiteConfirmSkipped,
-  writeSalesSiteConfirmSkipped,
   type SalesSite,
 } from './_lib/sales-site';
 import { INITIAL_SIZE_SELECTION, sizeSelectionReducer } from './_lib/size-selection';
@@ -777,7 +775,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
     }
     if (!canSubmit || submitInFlightRef.current) return;
     // 다른 필수 조건이 모두 충족된 뒤에만 확인 모달 ①(F-CH-12) — 진행을 막지 않고 한 번 묻는다
-    if (needsSalesSiteConfirm(salesSite, readSalesSiteConfirmSkipped(window.localStorage))) {
+    if (needsSalesSiteConfirm(salesSite)) {
       setSalesSiteConfirmOpen(true);
       return;
     }
@@ -790,9 +788,8 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
     salesSiteSelectRef.current?.scrollIntoView({ block: 'nearest' });
   }, []);
 
-  // 모달 ① [이대로 진행] — 체크한 채 진행을 확정했을 때만 브라우저에 기억한다
-  const handleProceedWithoutSalesSite = (skipNextTime: boolean) => {
-    if (skipNextTime) writeSalesSiteConfirmSkipped(window.localStorage);
+  // 모달 ① [이대로 진행] — 판매 사이트 없이 기존 작업 생성 · 재진행 흐름을 잇는다(아무것도 기억하지 않는다)
+  const handleProceedWithoutSalesSite = () => {
     setSalesSiteConfirmOpen(false);
     void submitJob();
   };

@@ -1,5 +1,5 @@
 /**
- * N1 판매 사이트 선택(PRD v3.6.4 F-CH-12) — 화면 상태와 확인 모달 ①의 「다음부터 보지 않기」 기억.
+ * N1 판매 사이트 선택(PRD v3.6.4 F-CH-12) — 화면 상태와 확인 모달 ① 표시 조건.
  *
  * - 규격 선택(size-selection.ts)과 독립이다. 원본 유지에서도 보이고, 규격을 골라도 판매 사이트는 정해지지 않는다.
  * - 목록은 채널 정책 규칙 데이터가 있는 사이트만 둔다(12월 아마존). 처음은 미선택이고 다시 미선택으로 되돌릴 수 있다.
@@ -35,31 +35,11 @@ export function buildSalesSitePatchFields(salesSite: SalesSite | null): Record<s
 }
 
 /**
- * 확인 모달 ① — 「다음부터 보지 않기」(F-CH-12). 계정이 아니라 브라우저에 기억한다:
- * 창을 닫고 다시 접속해도 유지되고 같은 브라우저의 다른 계정에도 적용된다. 계정 정보는 담지 않는다.
+ * [다음] — 다른 필수 조건이 모두 충족된 뒤, 판매 사이트가 없으면 모달 ①을 띄운다.
+ * 「다음부터 보지 않기」는 두지 않는다(PM 12-02 #54 리뷰) — 브라우저 저장값으로 건너뛰지 않고 매번 묻는다.
  */
-export const SALES_SITE_CONFIRM_SKIP_KEY = 'pixlate:n1:skip-sales-site-confirm';
-
-/** localStorage를 쓸 수 없는 환경(차단·SSR)에서는 기억이 없는 것으로 본다 — 모달이 다시 뜨는 쪽이 안전하다 */
-export function readSalesSiteConfirmSkipped(storage: Pick<Storage, 'getItem'> | null): boolean {
-  try {
-    return storage?.getItem(SALES_SITE_CONFIRM_SKIP_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function writeSalesSiteConfirmSkipped(storage: Pick<Storage, 'setItem'> | null): void {
-  try {
-    storage?.setItem(SALES_SITE_CONFIRM_SKIP_KEY, '1');
-  } catch {
-    // 저장하지 못하면 다음에 모달이 다시 뜰 뿐이다
-  }
-}
-
-/** [다음] — 다른 필수 조건이 모두 충족된 뒤, 판매 사이트가 없고 기억도 없으면 모달 ①을 띄운다 */
-export function needsSalesSiteConfirm(salesSite: SalesSite | null, skipped: boolean): boolean {
-  return salesSite === null && !skipped;
+export function needsSalesSiteConfirm(salesSite: SalesSite | null): boolean {
+  return salesSite === null;
 }
 
 /* ------------------------------------------------------------------ *
