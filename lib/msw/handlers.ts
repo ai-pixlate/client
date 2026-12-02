@@ -672,16 +672,25 @@ const N6_RENDER_DONE_POLLS = 3;
  * e2e 전용 — 값(배열)이 있으면 새 최종 렌더 실행(confirm 자동 등록 · POST /render 새 실행)마다 앞에서 하나씩 꺼내 결과를 정한다.
  * - 'input-invalid': BE 11/28 제안대로 확정 트랜잭션에서 입력 구성이 실패한다 — 작업 failed · N6, 현재 최종 렌더 task failed ·
  *   errorCode RENDER_INPUT_INVALID · retryable=false(confirm 200 본문의 status 도 failed)
+ * - 'boundary-exceeded': BE 제안(정본 미반영)대로 최종 렌더가 이미지 경계 이탈로 실패한다 — errorCode IMAGE_BOUNDARY_EXCEEDED · retryable=false.
+ *   같은 입력으로 POST /render 를 다시 보내면 409 RETRY_NOT_ALLOWED(자동 재시도 없음)
  * - 'ok': 기본 진행(폴링 3번째에 done)
  * 소진 뒤에는 기본 진행이다.
  */
 const MOCK_N6_RENDER_SCRIPT_FLAG = '__pixlateMockN6RenderScript';
 
-function takeN6RenderScriptStep(): 'input-invalid' | 'ok' | null {
+type MockN6RenderStep = 'input-invalid' | 'boundary-exceeded' | 'ok';
+
+function takeN6RenderScriptStep(): MockN6RenderStep | null {
   const script = (globalThis as Record<string, unknown>)[MOCK_N6_RENDER_SCRIPT_FLAG];
   if (!Array.isArray(script) || script.length === 0) return null;
-  return script.shift() as 'input-invalid' | 'ok';
+  return script.shift() as MockN6RenderStep;
 }
+
+const MOCK_N6_RENDER_FAILURES: Partial<Record<MockN6RenderStep, { errorCode: string; retryable: boolean }>> = {
+  'input-invalid': { errorCode: 'RENDER_INPUT_INVALID', retryable: false },
+  'boundary-exceeded': { errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: false },
+};
 
 function registerOrReuseN6RenderTask(): number {
   if (n6LatestRenderTaskId != null) {
@@ -690,7 +699,8 @@ function registerOrReuseN6RenderTask(): number {
   }
   const taskId = n6RenderTaskIdCounter++;
   const outcome = takeN6RenderScriptStep();
-  n6RenderTaskState.set(taskId, outcome === 'input-invalid' ? { pollCount: 0, failure: { errorCode: 'RENDER_INPUT_INVALID', retryable: false } } : { pollCount: 0 });
+  const failure = outcome ? MOCK_N6_RENDER_FAILURES[outcome] : undefined;
+  n6RenderTaskState.set(taskId, failure ? { pollCount: 0, failure } : { pollCount: 0 });
   n6RenderSnapshots.set(taskId, snapshotN5BlocksForFinalRender());
   n6LatestRenderTaskId = taskId;
   return taskId;
@@ -2303,6 +2313,14 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
+    // 경계 이탈로 실패한 같은 입력의 재시도는 받지 않는다(BE 제안 — 409 RETRY_NOT_ALLOWED · 자동 재시도 없음)
+    const latest = n6LatestRenderTaskId != null ? n6RenderTaskState.get(n6LatestRenderTaskId) : undefined;
+    if (latest?.failure?.errorCode === 'IMAGE_BOUNDARY_EXCEEDED') {
+      return HttpResponse.json(
+        { error: { code: 'RETRY_NOT_ALLOWED', message: '같은 입력으로 다시 렌더링할 수 없습니다', retryable: false, traceId: 'mock-boundary' } },
+        { status: 409 },
+      );
+    }
     const renderTaskId = registerOrReuseN6RenderTask();
     return HttpResponse.json({ renderTaskId }, { status: 202 });
   }),

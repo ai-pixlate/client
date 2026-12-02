@@ -38,6 +38,7 @@
     "verify:displayed-progress": "node --experimental-strip-types scripts/verify-displayed-progress.mjs",
     "verify:processing-abort": "node --experimental-strip-types scripts/verify-processing-abort.mjs",
     "verify:n6-recovery": "node --experimental-strip-types scripts/verify-n6-recovery.mjs",
+    "verify:n6-render-error": "node --experimental-strip-types scripts/verify-n6-render-error.mjs",
     "verify:n6-first-download": "node --experimental-strip-types scripts/verify-n6-first-download.mjs",
     "verify:n4-resume": "node --experimental-strip-types scripts/verify-n4-resume.mjs",
     "verify:n1-category": "node --experimental-strip-types scripts/verify-n1-category-tree.mjs",
