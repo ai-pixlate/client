@@ -73,6 +73,20 @@ export function getSignalLabel(code: ApiSignalCode): string {
   return (SIGNAL_LABELS as Record<string, string>)[code] ?? '확인 필요';
 }
 
+/**
+ * prohibited_expression 의 칩 라벨 — 판정 유형(regulationVerdict)으로만 나눈다. reason 문자열에서 유형을 추측하지 않는다.
+ * 구분값이 없는 기존 서버 응답은 「규제 경고」(공통)로 보인다 — 경고가 사라지지 않는다.
+ */
+export const REGULATION_SIGNAL_LABELS = {
+  regulated: '금지 표현',
+  conditional: '조건부 규제',
+  common: '규제 경고',
+} as const;
+
+export function getRegulationSignalLabel(verdict: 'regulated' | 'conditional' | null): string {
+  return verdict ? REGULATION_SIGNAL_LABELS[verdict] : REGULATION_SIGNAL_LABELS.common;
+}
+
 /** Section.warningBadge(OpenAPI WarningBadge) 표시 문구. 렌더 실패 판별에는 쓰지 않는다(JOB-05 items로 판별) */
 export const SECTION_WARNING_LABELS: Record<'processing_failed' | 'quality_warning', string> = {
   processing_failed: '인페인팅 처리 실패',

@@ -96,12 +96,41 @@ async function editDraft(page: Page, blockId: number, text: string) {
   await editor(page, blockId).fill(text);
 }
 
+/**
+ * 번역문을 칸의 [확인]으로 저장하고 그 재렌더가 끝날 때까지(자리 맞춤 판정 중 비활성이 풀릴 때까지) 기다린다.
+ * PRD F-CFM-09 — [저장하러 가기]는 [확인]하지 않은 초안을 저장하지 않는다(11-26 정책). 저장 장벽 · 지문 검증은 이렇게 저장한 입력으로 본다
+ */
+async function saveInput(page: Page, blockId: number, text: string) {
+  await editDraft(page, blockId, text);
+  const saved = page.waitForResponse((res) => res.request().method() === 'PATCH' && res.url().endsWith(`/blocks/${blockId}`));
+  await page.getByTestId(`n5-block-save-${blockId}`).click();
+  expect((await saved).ok()).toBe(true);
+}
+
+/** 박스 이동(배치 초안) — [저장하러 가기]가 직접 저장하는 입력이다. 확정 저장의 PATCH 뒤 장벽이 지문을 다시 받는 상황을 만든다 */
+async function moveBox(page: Page, blockId: number, dx = 20, dy = 10) {
+  const overlay = page.getByTestId(`n5-block-overlay-${blockId}`);
+  if ((await overlay.getAttribute('aria-pressed')) !== 'true') await page.getByTestId(`n5-block-pin-${blockId}`).click();
+  await expect(overlay).toHaveAttribute('aria-pressed', 'true');
+  await overlay.scrollIntoViewIfNeeded();
+  const before = (await overlay.boundingBox())!;
+  await page.mouse.move(before.x + before.width * 0.4, before.y + before.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width * 0.4 + dx, before.y + before.height * 0.6 + dy, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await overlay.boundingBox())!.x - before.x)).not.toBe(0);
+}
+
+async function waitConfirmReady(page: Page) {
+  await expect(page.getByTestId('n5-confirm-button')).toBeEnabled({ timeout: 40_000 });
+}
+
 /** [저장하러 가기] 한 번 — 확인창이 열리면 [확인하고 저장](같은 클릭 흐름의 확인 단계) */
 async function confirmOnce(page: Page) {
   await page.getByTestId('n5-confirm-button').click();
   const dialog = page.getByTestId('n5-review-dialog');
   await expect.poll(async () => (await count(page, 'POST confirm')) > 0 || (await dialog.isVisible()), { timeout: 40_000 }).toBe(true);
-  if (await dialog.isVisible()) await dialog.getByRole('button', { name: '확인하고 저장' }).click();
+  if (await dialog.isVisible()) await dialog.getByRole('button', { name: '저장하러 가기' }).click();
   await expect.poll(() => count(page, 'POST confirm'), { timeout: 40_000 }).toBe(1);
 }
 
@@ -132,8 +161,9 @@ test('1·6·7 — 정상 저장 1건: A=B → [저장하러 가기] 한 번으�
 
 test('2 — A≠B: confirm 하지 않고 다시 조회 → 다음 조회에서 A=B 가 되면 진행', async ({ page }) => {
   await open(page);
+  // [저장하러 가기]가 직접 저장하는 배치 초안 — 확정 저장의 PATCH 뒤 장벽이 /blocks · /preview 지문을 다시 받는다
   await instrument(page, { kind: 'mismatch', count: 3 });
-  await editDraft(page, A, 'Mismatch A');
+  await moveBox(page, A);
   await page.getByTestId('n5-confirm-button').click();
   await expect.poll(async () => (await rec(page)).log.filter((entry) => entry === 'BLOCKS mismatch').length, { timeout: 30_000 }).toBe(3);
   await expect.poll(() => count(page, 'POST confirm'), { timeout: 40_000 }).toBe(1);
@@ -148,7 +178,7 @@ test('2 — A≠B: confirm 하지 않고 다시 조회 → 다음 조회에서 A
 test('3 — A=null: 비교할 수 없으면 완료로 보지 않는다(confirm 0) · 값이 돌아오면 진행', async ({ page }) => {
   await open(page);
   await instrument(page, { kind: 'null', count: 4 });
-  await editDraft(page, A, 'Null A');
+  await moveBox(page, A);
   await page.getByTestId('n5-confirm-button').click();
   await expect.poll(async () => (await rec(page)).log.filter((entry) => entry === 'BLOCKS null').length, { timeout: 30_000 }).toBe(4);
   const { log } = await rec(page);
@@ -162,7 +192,8 @@ test('3 — A=null: 비교할 수 없으면 완료로 보지 않는다(confirm 0
 test('4 — 일부 번역문 비우기: renderInput 에서 빠지고 A=B 후 N6', async ({ page }) => {
   await open(page);
   await instrument(page);
-  await editDraft(page, A, '');
+  await saveInput(page, A, '');
+  await waitConfirmReady(page);
   await confirmOnce(page);
   const { lastPreview } = await rec(page);
   expect(lastPreview.render!.isCurrent).toBe(true);
@@ -174,7 +205,8 @@ test('4 — 일부 번역문 비우기: renderInput 에서 빠지고 A=B 후 N6'
 test('5 — 섹션 전체 번역문 비우기: renderInput.blocks=[] · A=B 후 N6', async ({ page }) => {
   await open(page);
   await instrument(page);
-  for (const id of [A, B, C]) await editDraft(page, id, '');
+  for (const id of [A, B, C]) await saveInput(page, id, '');
+  await waitConfirmReady(page);
   await confirmOnce(page);
   const { lastPreview } = await rec(page);
   expect(lastPreview.render!.isCurrent).toBe(true);

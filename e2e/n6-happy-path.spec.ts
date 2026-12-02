@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 import { reachN6 } from './helpers/reach-n6';
+import { useLegacyN6Download } from './helpers/n6-legacy-download';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 // ─────────────────────────────────────────────────────────────────
@@ -13,6 +14,13 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 // (lib/msw/handlers.ts), 이 테스트는 수동 POST /render 호출 없이도 render가
 // done까지 진행되는 것을 확인한다.
 // ─────────────────────────────────────────────────────────────────
+
+
+// 첫 다운로드 서버 지원 상수를 켠 뒤(2026-11-30 공동 검증용)에도 이 spec 은 기존 GET 다운로드 흐름(상수를 되돌릴 때의 동작)을 검증한다.
+// 첫 다운로드(POST 완료 기록) 흐름은 e2e/n6-first-download.spec.ts 가 본다
+test.beforeEach(async ({ page }) => {
+  await useLegacyN6Download(page);
+});
 
 test('render → deliverables → validation → export → download → save 전체 흐름이 새로고침 없이 이어진다', async ({
   page,
@@ -40,7 +48,7 @@ test('render → deliverables → validation → export → download → save �
   expect(requests.some((r) => r.method === 'GET' && r.path === `/jobs/${MOCK_JOB_ID}/tasks`)).toBe(true);
 
   // ── StepNav + 헤더가 Figma대로 붙어 있다 ─────────────────────────
-  await expect(page.getByRole('heading', { name: '저장 및 내보내기' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '결과물 저장' })).toBeVisible();
   // 12월(PRD F-JOB-07)에는 ✕ 가 없다 — 나가기는 상단 메뉴·뒤로 가기다
   await expect(page.getByTestId('s0-exit')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: '작업 진행 단계' })).toBeVisible();
@@ -139,8 +147,8 @@ test('render → deliverables → validation → export → download → save �
   await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   await expect(page.getByText('번역이 완료되었습니다.')).toBeVisible();
 
-  // ── save 실행 → 서버 저장 성공 뒤 보관함(M1 '/')으로 이동 ─────────
+  // ── save 실행 → 서버 저장 성공 뒤 그 작업 브랜드의 보관함(M1 /archive?brandId=101)으로 이동 ─────────
   await page.getByTestId('n6-save-button').click();
-  await expect(page).toHaveURL(/\/$/, { timeout: 10_000 });
+  await expect(page).toHaveURL(/\/archive\?brandId=101$/, { timeout: 10_000 });
   expect(requests.some((r) => r.method === 'POST' && r.path === `/jobs/${MOCK_JOB_ID}/save`)).toBe(true);
 });

@@ -3,9 +3,10 @@ import { type Page, expect, test } from '@playwright/test';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 // ─────────────────────────────────────────────────────────────────
-// N2·N4 전체 실패 화면 (Figma 793:4890 · 795:4820) — Chromium. 위치는 최신 shell(헤더 72 · 패널 y96)인 793:4890 기준이다 —
+// N2·N4 전체 실패 화면 (Figma 793:4890 · 795:4820) — Chromium. 위치는 최신 shell(헤더 72 · 패널 y72 — 2026-11-30 디자인 결정)인 793:4890 기준이다 —
 // 795:4820 은 예전 헤더 92 · 패널 y116 이라 위치값은 쓰지 않고, N4 도 같은 위치를 확인한다.
-// 폴링 응답의 currentStep·jobStatus·items 만 고정한다. [다시 시도]·[중단]은 abort/resume API 전까지 동작이 없다.
+// 폴링 응답의 currentStep·jobStatus·items 만 고정한다. [다시 시도]는 재시도 계약 연동 전까지 동작이 없다.
+// [중단](POST /abort → N3·N1 복귀)의 요청·복귀·오류 처리는 e2e/processing-abort.spec.ts 가 맡는다.
 // ─────────────────────────────────────────────────────────────────
 
 test.skip(({ browserName }) => browserName !== 'chromium', '처리 오류 화면 검증은 Chromium 기준이다');
@@ -99,22 +100,24 @@ for (const c of CASES) {
     // 1920 위치
     const box = async (loc: ReturnType<Page['locator']>) => (await loc.boundingBox())!;
     const panelBox = await box(errorPanel(page).locator('xpath=..'));
-    expect([panelBox.x, panelBox.y, panelBox.width, panelBox.height]).toEqual([120, 96, 1740, 924]);
+    // 2026-11-30 디자인 결정(헤더 아래 24 여백 제거) — Figma 793:4890 패널 120/72/1740×948(이전 y96·924)
+    expect([panelBox.x, panelBox.y, panelBox.width, panelBox.height]).toEqual([120, 72, 1740, 948]);
     const near = (actual: number, expected: number, label: string) => expect(Math.abs(actual - expected), `${label}: ${actual} ≈ ${expected}`).toBeLessThanOrEqual(1);
     const nearBox = (b: { x: number; y: number; width: number; height: number }, e: readonly number[], label: string) =>
       [b.x, b.y, b.width, b.height].forEach((v, i) => near(v, e[i], `${label}[${i}]`));
-    // Figma 793:4890 — 비주얼 188/264/1044/589 · 구분선 1314/156/1/764 · 오른쪽 열 1395/264/405/589
+    // Figma 793:4890(2026-11-30 패널 y72) — 비주얼 188/252/1044/589 · 구분선 1314/132/1/764 · 오른쪽 열 1395/252/405/589(이전 y264 · 구분선 156)
+    const TOP = 252;
     const image = await box(errorPanel(page).locator('img').first());
-    nearBox(image, [188, 264, 1044, 589], 'image');
-    nearBox(await box(page.getByTestId('processing-error-divider')), [1314, 156, 1, 764], 'divider');
+    nearBox(image, [188, TOP, 1044, 589], 'image');
+    nearBox(await box(page.getByTestId('processing-error-divider')), [1314, 132, 1, 764], 'divider');
     const title = await box(errorPanel(page).getByText('ERROR!'));
-    near(title.y, 264, 'ERROR! y');
+    near(title.y, TOP, 'ERROR! y');
     // 오른쪽 열 안 — ERROR! 64 · 4 · 진행율 · 24 · 막대(y+106) / 상태 블록(y+432, 68) · 52 · 버튼(y+552)
-    near((await box(errorPanel(page).getByRole('progressbar'))).y, 264 + 106, 'bar y');
-    nearBox(await box(errorPanel(page).getByRole('alert')), [1395, 264 + 432, 405, 68], 'status block');
+    near((await box(errorPanel(page).getByRole('progressbar'))).y, TOP + 106, 'bar y');
+    nearBox(await box(errorPanel(page).getByRole('alert')), [1395, TOP + 432, 405, 68], 'status block');
     const retryBox = await box(retry(page));
     const abortBox = await box(abort(page));
-    near(retryBox.y, 264 + 552, 'buttons y');
+    near(retryBox.y, TOP + 552, 'buttons y');
     expect(Math.abs(retryBox.x - 1395)).toBeLessThanOrEqual(1);
     expect(Math.abs(abortBox.x + abortBox.width - 1800)).toBeLessThanOrEqual(1);
     expect(abortBox.x - (retryBox.x + retryBox.width)).toBe(20);
@@ -125,7 +128,7 @@ for (const c of CASES) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   });
 
-  test(`${c.step} [다시 시도]·[중단]은 요청과 이동 없이 화면을 그대로 둔다`, async ({ page }) => {
+  test(`${c.step} [다시 시도]는 요청과 이동 없이 화면을 그대로 두고, [중단]은 누를 수 있다`, async ({ page }) => {
     await openWith(page, { currentStep: c.step, jobStatus: 'failed' });
     await expect(errorPanel(page)).toBeVisible();
     const url = page.url();
@@ -133,18 +136,23 @@ for (const c of CASES) {
     page.on('request', (r) => {
       if (r.method() !== 'GET') writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
     });
-    for (const button of [retry(page), abort(page)]) {
-      await expect(button).toHaveAttribute('aria-disabled', 'true');
-      // Playwright 는 aria-disabled 도 비활성으로 보므로 네이티브 속성을 직접 본다
-      expect(await button.evaluate((el: HTMLButtonElement) => el.disabled)).toBe(false);
-      await button.click({ force: true });
-    }
+    await expect(retry(page)).toHaveAttribute('aria-disabled', 'true');
+    // Playwright 는 aria-disabled 도 비활성으로 보므로 네이티브 속성을 직접 본다
+    expect(await retry(page).evaluate((el: HTMLButtonElement) => el.disabled)).toBe(false);
+    await retry(page).click({ force: true });
     await page.waitForTimeout(300);
     expect(writes).toEqual([]);
     expect(page.url()).toBe(url);
     await expect(errorPanel(page)).toBeVisible();
     await expect(page.getByTestId('s0-exit-dialog')).toHaveCount(0);
-    // 포커스는 받을 수 있다
+    // [중단]은 abort 계약에 연결돼 활성이다(누르지 않는다 — 요청·복귀는 processing-abort.spec.ts). 위치·크기는 위 Figma 검증 그대로
+    await expect(abort(page)).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(abort(page)).not.toHaveAttribute('aria-busy', 'true');
+    expect(await abort(page).evaluate((el: HTMLButtonElement) => el.disabled)).toBe(false);
+    await expect(abort(page)).toHaveText('중단');
+    // 두 버튼 모두 포커스를 받을 수 있다
+    await retry(page).focus();
+    await expect(retry(page)).toBeFocused();
     await abort(page).focus();
     await expect(abort(page)).toBeFocused();
   });
@@ -161,7 +169,7 @@ for (const c of CASES) {
     const dialog = page.getByTestId('s0-exit-dialog');
     await expect(dialog).toHaveAccessibleName('작업을 취소할까요?');
     await dialog.getByRole('button', { name: '작업 취소' }).click();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/home$/);
     expect(deletes).toEqual([`/jobs/${MOCK_JOB_ID}`]);
   });
 

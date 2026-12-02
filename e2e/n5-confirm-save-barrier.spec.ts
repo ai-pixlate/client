@@ -12,6 +12,9 @@ import { reachN5 } from './helpers/reach-n5';
 //
 // 요청 시작·응답 도착 순서는 MSW 가 응답하기 전에 window.fetch 를 감싸 기록한다(page.route 는 Service Worker 응답을 가로채지 못한다).
 // Mock 이다 — 실서버 lock 순서를 검증하지 않는다.
+//
+// PRD F-CFM-09(f078916 · PM 2026-12-01 확정): [저장하러 가기]는 [확인]하지 않은 번역문 초안을 저장하지 않는다(확인창 「저장되지 않은 번역문」).
+// [저장하러 가기]가 저장하는 것은 배치(layoutAdjust) 초안뿐이라, 장벽(순서 · 지연 · 실패 · 충돌)은 배치 초안(moveBox)으로 재현한다.
 // ─────────────────────────────────────────────────────────────────
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium 기준이다');
@@ -21,7 +24,7 @@ const B = 9102;
 const C = 9103;
 
 type Opts = { holdBlock: number | null; failBlock: number | null };
-type Barrier = { log: string[]; opts: Opts; release: (() => void) | null };
+type Barrier = { log: string[]; keys: string[]; bodies: string[]; opts: Opts; release: (() => void) | null };
 
 /** fetch 를 감싸 「PATCH start/ok/fail」「POST confirm」「GET blocks」를 순서대로 남긴다. holdBlock 의 PATCH 응답은 release 전까지 붙잡는다 */
 async function instrument(page: Page, opts: Opts) {
@@ -31,7 +34,7 @@ async function instrument(page: Page, opts: Opts) {
       w.__barrier.opts = opts;
       return;
     }
-    w.__barrier = { log: [], opts, release: null };
+    w.__barrier = { log: [], keys: [], bodies: [], opts, release: null };
     const original = window.fetch.bind(window);
     window.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -42,9 +45,12 @@ async function instrument(page: Page, opts: Opts) {
       if (method === 'PATCH' && block) {
         const id = Number(block[1]);
         state.log.push(`PATCH start ${id}`);
+        state.keys.push(`${id}:${new Headers(init?.headers).get('Idempotency-Key')}`);
+        state.bodies.push(String(init?.body ?? ''));
         if (state.opts.failBlock === id) {
+          // 일반 500 — 저장 공통 계약상 결과 불명(같은 키·같은 본문 재확인 → 재확인도 실패하면 저장 실패 · PM 2026-12-01)
           state.log.push(`PATCH fail ${id}`);
-          return new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'mock 실패', retryable: true, traceId: 't' } }), {
+          return new Response(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'mock 실패', retryable: true, traceId: 't' } }), {
             status: 500,
             headers: { 'Content-Type': 'application/json' },
           });
@@ -70,13 +76,42 @@ async function editDraft(page: Page, blockId: number, text: string) {
   await editor.fill(text);
 }
 
+const overlayBox = async (page: Page, blockId: number) => (await page.getByTestId(`n5-block-overlay-${blockId}`).boundingBox())!;
+
+/** 배치 초안 — 박스를 옮긴다(local 초안 · PATCH 없음). [저장하러 가기]가 이 초안을 저장한다. 옮기기 전 위치를 돌려준다 */
+async function moveBox(page: Page, blockId: number, dx = 20, dy = 10) {
+  const overlay = page.getByTestId(`n5-block-overlay-${blockId}`);
+  // 선택된 block 의 번호는 pointer-events-none 이다 — 선택돼 있지 않을 때만 번호로 고른다
+  if ((await overlay.getAttribute('aria-pressed')) !== 'true') await page.getByTestId(`n5-block-pin-${blockId}`).click();
+  await expect(overlay).toHaveAttribute('aria-pressed', 'true');
+  await overlay.scrollIntoViewIfNeeded();
+  const before = await overlayBox(page, blockId);
+  await page.mouse.move(before.x + before.width * 0.4, before.y + before.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width * 0.4 + dx, before.y + before.height * 0.6 + dy, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await overlayBox(page, blockId)).x - before.x)).not.toBe(0);
+  return before;
+}
+
+const patchEntries = async (page: Page) => (await log(page)).filter((entry) => entry.startsWith('PATCH'));
+const barrierState = (page: Page) => page.evaluate(() => (window as unknown as { __barrier: Barrier }).__barrier);
+const serverBlock = (page: Page, blockId: number) =>
+  page.evaluate(
+    async ([jobId, blockId]) => {
+      const blocks = (await (await fetch(`/jobs/${jobId}/blocks`)).json()) as { id: number; revision: number; trans1: string; layoutAdjust: { box?: unknown } | null }[];
+      return blocks.find((block) => block.id === blockId)!;
+    },
+    [MOCK_JOB_ID, blockId] as const,
+  );
+
 test.beforeEach(async ({ page }) => {
   await reachN5(page, { mockScenario: 'n5-clean' });
 });
 
-test('Case 1 — 한 block 수정: PATCH start → PATCH 성공 → GET blocks → confirm', async ({ page }) => {
+test('Case 1 — 한 block 배치 저장: PATCH start → PATCH 성공 → GET blocks → confirm', async ({ page }) => {
   await instrument(page, { holdBlock: null, failBlock: null });
-  await editDraft(page, A, 'Barrier one');
+  await moveBox(page, A);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
@@ -85,20 +120,23 @@ test('Case 1 — 한 block 수정: PATCH start → PATCH 성공 → GET blocks �
   expect(entries.indexOf(`PATCH start ${A}`)).toBeLessThan(entries.indexOf(`PATCH ok ${A}`));
   expect(entries.indexOf(`PATCH ok ${A}`)).toBeLessThan(confirmAt);
   expect(entries.lastIndexOf('GET blocks', confirmAt)).toBeGreaterThan(entries.indexOf(`PATCH ok ${A}`));
+  // 배치만 보낸다 — trans1 은 서버에 저장된 문장 그대로
+  const { bodies } = await barrierState(page);
+  expect(bodies).toHaveLength(1);
+  expect(JSON.parse(bodies[0]).layoutAdjust?.box).toBeTruthy();
 });
 
-test('Case 2 — 세 block 수정: 세 PATCH 모두 성공 응답 뒤 confirm 1회', async ({ page }) => {
+test('Case 2 — 세 block 배치 저장: 하나씩 순서대로, 세 PATCH 모두 성공 응답 뒤 confirm 1회', async ({ page }) => {
   await instrument(page, { holdBlock: null, failBlock: null });
-  await editDraft(page, A, 'Barrier A');
-  await editDraft(page, B, 'Barrier B');
-  await editDraft(page, C, 'Barrier C');
+  await moveBox(page, A);
+  await moveBox(page, B);
+  await moveBox(page, C);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
   const entries = await log(page);
-  const patchEntries = entries.filter((entry) => entry.startsWith('PATCH'));
-  // 하나씩 저장한다 — 앞 PATCH 의 성공 응답을 받은 뒤 다음 PATCH 를 시작한다
-  expect(patchEntries).toEqual([`PATCH start ${A}`, `PATCH ok ${A}`, `PATCH start ${B}`, `PATCH ok ${B}`, `PATCH start ${C}`, `PATCH ok ${C}`]);
+  // 하나씩 저장한다 — 앞 PATCH 의 성공 응답을 받은 뒤 다음 PATCH 를 시작한다(중복 요청 없음)
+  expect(await patchEntries(page)).toEqual([`PATCH start ${A}`, `PATCH ok ${A}`, `PATCH start ${B}`, `PATCH ok ${B}`, `PATCH start ${C}`, `PATCH ok ${C}`]);
   const confirmAt = entries.indexOf('POST confirm');
   for (const id of [A, B, C]) expect(entries.indexOf(`PATCH ok ${id}`)).toBeLessThan(confirmAt);
   expect(entries.lastIndexOf('GET blocks', confirmAt)).toBeGreaterThan(entries.indexOf(`PATCH ok ${C}`));
@@ -106,11 +144,11 @@ test('Case 2 — 세 block 수정: 세 PATCH 모두 성공 응답 뒤 confirm 1�
   expect(await confirms(page)).toBe(1);
 });
 
-test('Case 3 — 마지막 PATCH 지연: C 응답 전에는 confirm 0회(강제 클릭 포함) · C 성공 뒤에만 confirm', async ({ page }) => {
+test('Case 3 — 마지막 배치 PATCH 지연: C 응답 전에는 confirm 0회(강제 클릭 포함) · C 성공 뒤에만 confirm', async ({ page }) => {
   await instrument(page, { holdBlock: C, failBlock: null });
-  await editDraft(page, A, 'Delay A');
-  await editDraft(page, B, 'Delay B');
-  await editDraft(page, C, 'Delay C');
+  await moveBox(page, A);
+  await moveBox(page, B);
+  await moveBox(page, C);
   const button = page.getByTestId('n5-confirm-button');
   await button.click();
 
@@ -122,6 +160,7 @@ test('Case 3 — 마지막 PATCH 지연: C 응답 전에는 confirm 0회(강제 
   await button.evaluate((el) => (el as HTMLButtonElement).click());
   await page.waitForTimeout(2_000);
   expect(await confirms(page)).toBe(0);
+  expect((await patchEntries(page)).filter((entry) => entry === `PATCH start ${C}`)).toHaveLength(1); // 강제 클릭이 저장을 다시 시작하지 않는다
 
   await page.evaluate(() => (window as unknown as { __barrier: Barrier }).__barrier.release?.());
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
@@ -131,28 +170,34 @@ test('Case 3 — 마지막 PATCH 지연: C 응답 전에는 confirm 0회(강제 
   expect(await confirms(page)).toBe(1);
 });
 
-test('Case 4 — A 성공 · B 500 → confirm 0회 · N5 유지 · B 초안 유지 · B 선택', async ({ page }) => {
+test('Case 4 — A 성공 · B 500(결과 불명) → 같은 키 재확인도 실패 → confirm 0회 · N5 유지 · B 배치는 서버 값 · C 초안 유지 · B 선택', async ({ page }) => {
   await instrument(page, { holdBlock: null, failBlock: B });
-  await editDraft(page, A, 'Saved A');
-  await editDraft(page, B, 'Failing B');
-  await editDraft(page, C, 'Untouched C');
+  await moveBox(page, A);
+  const bServer = await moveBox(page, B);
+  await moveBox(page, C);
+  const cMoved = await overlayBox(page, C);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect(page.getByTestId('n5-confirm-error')).toContainText('저장하지 못한 수정');
   await page.waitForTimeout(1_000);
-  const entries = await log(page);
-  expect(entries.filter((entry) => entry.startsWith('PATCH'))).toEqual([`PATCH start ${A}`, `PATCH ok ${A}`, `PATCH start ${B}`, `PATCH fail ${B}`]);
+  // B 는 같은 기록으로 한 번 더 확인한다(새 키 아님). 실패한 뒤 C 는 저장하지 않는다
+  expect(await patchEntries(page)).toEqual([`PATCH start ${A}`, `PATCH ok ${A}`, `PATCH start ${B}`, `PATCH fail ${B}`, `PATCH start ${B}`, `PATCH fail ${B}`]);
+  const { keys, bodies } = await barrierState(page);
+  expect(keys[1]).toBe(keys[2]);
+  expect(bodies[1]).toBe(bodies[2]);
   expect(await confirms(page)).toBe(0);
   await expect(page.getByTestId('n5-panel')).toBeVisible();
-  await expect(page.getByTestId(`n5-block-editor-${B}`)).toHaveValue('Failing B');
-  await expect(page.getByTestId(`n5-block-editor-${C}`)).toHaveValue('Untouched C');
+  // 재확인 실패 — B 배치는 마지막 확인값(서버 값)으로 돌아간다(PM 2026-12-01). 저장하지 않은 C 초안은 그대로다
+  await expect.poll(async () => Math.round((await overlayBox(page, B)).x - bServer.x)).toBe(0);
+  await expect.poll(async () => Math.round((await overlayBox(page, C)).x - cMoved.x)).toBe(0);
   await expect(page.getByTestId(`n5-block-row-${B}`)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('n5-confirm-button')).toBeEnabled();
 });
 
-test('Case 5 — PATCH 409 REVISION_CONFLICT → confirm 0회 · N5 유지 · 충돌 표시 유지', async ({ page }) => {
+test('Case 5 — 배치 PATCH 409 REVISION_CONFLICT → confirm 0회 · N5 유지 · 충돌 표시 · 옮긴 박스 유지', async ({ page }) => {
   await instrument(page, { holdBlock: null, failBlock: null });
-  await editDraft(page, B, 'My conflicting draft');
+  await moveBox(page, B);
+  const moved = await overlayBox(page, B);
   // 다른 클라이언트가 먼저 같은 block 을 저장해 서버 revision 을 올린다(화면 캐시를 거치지 않는 직접 요청)
   const setupStatus = await page.evaluate(
     async ([jobId, blockId]) => {
@@ -179,8 +224,42 @@ test('Case 5 — PATCH 409 REVISION_CONFLICT → confirm 0회 · N5 유지 · �
   expect(entries.filter((entry) => entry.startsWith('PATCH'))).toEqual([`PATCH start ${B}`, `PATCH fail(409) ${B}`]);
   expect(await confirms(page)).toBe(0);
   await expect(page.getByTestId('n5-panel')).toBeVisible();
-  await expect(page.getByTestId(`n5-block-editor-${B}`)).toHaveValue('My conflicting draft');
+  // 409 는 분명한 거절이다 — 옮긴 박스(local 초안)를 지키고 서버값으로 덮지 않는다
+  const kept = await overlayBox(page, B);
+  expect(Math.abs(kept.x - moved.x)).toBeLessThan(1);
+  expect(Math.abs(kept.y - moved.y)).toBeLessThan(1);
   await expect(page.getByTestId(`n5-block-conflict-${B}`)).toBeVisible();
+});
+
+test('Case 7 — F-CFM-09: 배치 초안 + 미확인 번역 초안 → 배치만 저장(trans1 = 서버 문장) → 확인창 · 돌아가면 초안 유지 · 진행하면 서버 문장으로 confirm 1회', async ({ page }) => {
+  await instrument(page, { holdBlock: null, failBlock: null });
+  const savedB = (await serverBlock(page, B)).trans1;
+  await moveBox(page, A);
+  await editDraft(page, B, 'Unconfirmed B');
+  await page.getByTestId('n5-confirm-button').click();
+
+  // 배치 초안만 PATCH — 번역 초안은 자동 저장하지 않는다
+  const dialog = page.getByTestId('n5-review-dialog');
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByTestId('n5-review-group-unsaved-translation')).toBeVisible();
+  expect(await patchEntries(page)).toEqual([`PATCH start ${A}`, `PATCH ok ${A}`]);
+  expect(JSON.parse((await barrierState(page)).bodies[0]).trans1).not.toBe('Unconfirmed B');
+  expect(await confirms(page)).toBe(0);
+
+  // 돌아가서 확인하기 — 창만 닫히고 초안은 그대로, 확정 0
+  await page.getByTestId('n5-review-cancel').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId(`n5-block-editor-${B}`)).toHaveValue('Unconfirmed B');
+  expect(await confirms(page)).toBe(0);
+
+  // 다시 [저장하러 가기] → 저장할 배치가 없어 PATCH 없이 확인창 → 진행하면 서버 문장으로 확정 1회(A 를 다시 저장하지 않는다)
+  await page.getByTestId('n5-confirm-button').click();
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await dialog.getByRole('button', { name: '저장하러 가기' }).click();
+  await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
+  expect(await patchEntries(page)).toEqual([`PATCH start ${A}`, `PATCH ok ${A}`]);
+  expect((await serverBlock(page, B)).trans1).toBe(savedB);
+  expect((await serverBlock(page, A)).layoutAdjust?.box).toBeTruthy();
 });
 
 test('Case 6 — 저장할 변경 없음 → PATCH 0회 · confirm 1회', async ({ page }) => {

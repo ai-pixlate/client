@@ -16,19 +16,20 @@ type Step = (typeof STEPS)[number];
 
 /** N4 Figma(1821:48003)의 「이미지 분석」은 복사 잔여로 보고 서비스 단계명 「번역 중」을 쓴다 */
 const TITLES: Record<Step, string> = {
-  N1: '정보 입력',
+  N1: '이미지 정보 입력',
   N2: '이미지 분석',
   N3: '섹션 확인',
-  N4: '번역 중',
-  N5: '번역 중',
-  N6: '저장 및 내보내기',
+  N4: '번역 진행 중',
+  N5: '번역 결과 검수',
+  N6: '결과물 저장',
 };
 
 /** 헤더 추가 전(dd1707f) 실측 본문 위치 — 이번 변경으로 움직이면 안 된다 */
 const BODY: Partial<Record<Step, { testId: string; box: [number, number, number, number] }[]>> = {
+  // N1·N2·N4·N6 은 2026-11-30 디자인 결정(헤더 아래 24 여백 제거) — 최신 Figma 525:3023 · 1821:46419 · 1821:48003 · 643:5523 값(헤더 바로 아래 y72)
   N1: [
-    { testId: 'n1-image-dropzone', box: [140, 147, 1184, 873] },
-    { testId: 'n1-input-panel', box: [1344, 96, 516, 795] },
+    { testId: 'n1-image-dropzone', box: [140, 123, 1184, 897] },
+    { testId: 'n1-input-panel', box: [1344, 72, 516, 795] },
   ],
   // N3 는 헤더 도입 뒤 Figma 1759:11529 가 다시 그려져(목록이 헤더 바로 아래 y72) 새 실측으로 맞췄다 — e2e/n3-responsive.spec.ts
   N3: [
@@ -36,12 +37,16 @@ const BODY: Partial<Record<Step, { testId: string; box: [number, number, number,
     { testId: 'n3-section-list', box: [1112, 72, 688, 891] },
   ],
   N5: [
-    { testId: 'n5-viewport', box: [120, 0, 1255, 1080] },
+    // N5 Figma(544:3168) — 회색 작업 영역은 헤더(72) 아래에서 시작한다(헤더와 검사 기준 칩이 겹치지 않는다)
+    { testId: 'n5-viewport', box: [120, 72, 1255, 1008] },
     { testId: 'n5-panel', box: [1427, 0, 433, 1080] },
   ],
+  // N6 도 헤더 도입 뒤 Figma 643:5523 이 다시 그려졌다(2026-11-30 metadata 재확인): Final Preview 643:5526 = 120/72/1215×948,
+  // 우측 패널 Frame 992(1815:35554) = 1404/72/456×948(2026-11-30 — 이전 1404/96/456×924). 예전 값 [140,86,1195,962]·[1404,86,456,962] 은 dd1707f 헤더 추가 전 실측이라
+  // 최신 Figma·소스(n6-result-view.tsx 「최신 Figma(643:5523): 뷰어 x120 y72 …」)와 맞지 않았다
   N6: [
-    { testId: 'n6-final-preview', box: [140, 86, 1195, 962] },
-    { testId: 'n6-export-panel', box: [1404, 86, 456, 962] },
+    { testId: 'n6-final-preview', box: [120, 72, 1215, 948] },
+    { testId: 'n6-export-panel', box: [1404, 72, 456, 948] },
   ],
 };
 
@@ -136,6 +141,9 @@ test.describe('1920×1080 — header 1809:42006 작업용', () => {
       near(1920 - (actions.x + actions.width), 124, 'right margin');
       nearBox(await box(page, 'job-header-brand'), [1539, 24, 72, 24], 'brand');
       await expect(page.getByTestId('job-header-brand')).toHaveText('브랜드 관리');
+      // 이동 경로(PM 11-30) — 로고 /home · 브랜드 관리 /brand/select(N1~N6 같음)
+      await expect(page.getByTestId('job-header-home')).toHaveAttribute('href', '/home');
+      await expect(page.getByTestId('job-header-brand')).toHaveAttribute('href', '/brand/select');
       nearBox(await box(page, 'job-header-account'), [1623, 24, 80, 24], 'account');
       await expect(page.getByTestId('job-header-account')).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByTestId('job-header-account-menu')).toBeHidden();
@@ -152,11 +160,11 @@ test.describe('1920×1080 — header 1809:42006 작업용', () => {
         nearBox(actual, expected, testId);
       }
       if (step === 'N2' || step === 'N4') {
-        // 처리 화면 단계 목록 — Figma 1821:46419 · 1821:48003 로그(「Frame 300」) y + 122(N2 273 · N4 243.5). 로그는 패널 세로 가운데다
+        // 처리 화면 단계 목록 — Figma 1821:46419 · 1821:48003 로그(「Frame 300」) y + 122(N2 261 · N4 231.5 — 2026-11-30 패널 y72 기준). 로그는 패널 세로 가운데다
         const list = await box(page, 'processing-step-list');
         console.log(`[${step}] processing-step-list`, JSON.stringify(list));
         near(list.x, 1397, 'step list x');
-        near(list.y, step === 'N2' ? 273 + 122 : 243.5 + 122, 'step list y');
+        near(list.y, step === 'N2' ? 261 + 122 : 231.5 + 122, 'step list y');
       }
 
       for (const text of REMOVED_DESCRIPTIONS) await expect(page.getByText(text)).toHaveCount(0);
@@ -165,18 +173,18 @@ test.describe('1920×1080 — header 1809:42006 작업용', () => {
     });
   }
 
-  test('N1 — 최신 Figma 525:3023 국가·언어 행 y96 · 업로드 y147 · 우측 패널 y96, 예전 제목·설명 없음', async ({ page }) => {
+  test('N1 — 최신 Figma 525:3023 국가·언어 행 y72 · 업로드 y123 · 우측 패널 y72, 예전 제목·설명 없음', async ({ page }) => {
     await openStep(page, 'N1');
     const row = await box(page, 'n1-target-row');
     console.log('[N1] target row', JSON.stringify(row));
     near(row.x, 141, 'row x');
-    near(row.y, 96, 'row y');
+    near(row.y, 72, 'row y');
     near(row.width, 810, 'row w');
     near(row.height, 39, 'row h');
-    nearBox(await box(page, 'n1-image-dropzone'), [140, 147, 1184, 873], 'uploader');
+    nearBox(await box(page, 'n1-image-dropzone'), [140, 123, 1184, 897], 'uploader');
     const panel = await box(page, 'n1-input-panel');
     near(panel.x, 1344, 'panel x');
-    near(panel.y, 96, 'panel y');
+    near(panel.y, 72, 'panel y');
     near(panel.width, 516, 'panel w');
     await expect(page.getByText('이미지 입력', { exact: true })).toHaveCount(0);
     await expect(page.getByText('번역할 원본 이미지를 등록하고 작업 조건을 설정합니다.')).toHaveCount(0);
@@ -187,19 +195,19 @@ test.describe('헤더 동작', () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
   // 상단 메뉴는 작업 나가기다(PRD F-JOB-07) — 같은 확인을 거친 뒤 누른 곳으로 간다. 확인 흐름 전체는 job-exit.spec.ts 가 맡는다.
-  // 로고의 PRD 목적지는 H0 홈이지만 H0 화면이 없어 보관함(/)이다
-  test('로고 → 작업 취소 확인 → / (보관함)', async ({ page }) => {
+  // 로고의 목적지는 H0 홈(/home)이다(이동 정책 lib/routes.ts)
+  test('로고 → 작업 취소 확인 → /home (H0)', async ({ page }) => {
     await openStep(page, 'N3');
     await page.getByTestId('job-header-home').click();
     await page.getByTestId('s0-exit-dialog').getByRole('button', { name: '작업 취소' }).click();
-    await page.waitForURL((url) => url.pathname === '/');
+    await page.waitForURL((url) => url.pathname === '/home');
   });
 
-  test('브랜드관리 → 미저장 확인 → /brand', async ({ page }) => {
+  test('브랜드관리 → 미저장 확인 → /brand/select', async ({ page }) => {
     await openStep(page, 'N1');
     await page.getByTestId('job-header-brand').click();
     await page.getByTestId('s0-exit-dialog').getByRole('button', { name: '나가기' }).click();
-    await page.waitForURL((url) => url.pathname === '/brand');
+    await page.waitForURL((url) => url.pathname === '/brand/select');
   });
 
   test('로그아웃 — 작업 취소 확인 뒤 기존 logout() 흐름(POST /auth/logout 1회 → G1)을 그대로 쓴다', async ({ page }) => {
@@ -238,17 +246,18 @@ const MOCK_EMAIL = 'kakao-seller@pixlate.mock';
 
 /**
  * 계정은 이 탭의 메모리 세션에만 있다. G1 소셜 로그인 → H0 → [전체 보관함 보기] → M1 → [추가] 로 앱 안에서 N1 까지 간다(새로 불러오면 메모리가 비고,
- * Mock 의 작업 API 는 401 을 주지 않아 refresh·/auth/me 가 일어나지 않는다 — 그때는 「계정 정보 없음」이다)
+ * Mock 의 작업 API 는 401 을 주지 않아 refresh·/auth/me 가 일어나지 않는다 — 그때는 세 행 모두 「…정보 없음」이다)
  */
 async function loginToN1(page: Page, provider: 'kakao' | 'google' = 'kakao') {
   await page.goto('/login');
   await page.getByTestId(`g1-social-${provider}`).click();
   await page.waitForURL((url) => url.pathname === '/home');
-  await page.getByTestId('home-all-library').click();
-  await page.waitForURL((url) => url.pathname === '/');
+  // H0 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=) — 화면 이동(soft navigation)
+  await page.locator('[data-testid^="brand-card-link-"]').first().click();
+  await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await page.getByTestId('library-add-card-link').click();
   await page.waitForURL((url) => url.pathname === '/jobs/new');
-  await expect(page.getByTestId('job-header-title')).toHaveText('정보 입력');
+  await expect(page.getByTestId('job-header-title')).toHaveText('이미지 정보 입력');
 }
 
 /** GET 이 아닌 요청(페이지 이동 제외)을 기록한다 — 메뉴를 열고 닫는 것만으로는 아무 요청도 없어야 한다 */
@@ -288,7 +297,18 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     await expectOpen(page);
     expect(await labelColor()).toBe('rgb(23, 23, 23)');
     nearBox(await box(page, 'job-header-account'), [1623, 24, 80, 24], 'account');
-    nearBox(await box(page, 'job-header-account-menu'), [1613, 56, 102, 38], 'menu');
+    // 1890:58502 — 기본 102×114 · 행 38 × 3(이름 · 이메일 · 로그인 방식) · 행 사이 #EAEAEA (2026-11-30 3행 디자인 정합).
+    // 폭은 기존대로 글 길이를 따르되 최소 102 · 최대 240(넘으면 말줄임) — 「로그인 방식 정보 없음」은 Figma 예시보다 길어 102 를 조금 넘는다
+    const menuBox = await box(page, 'job-header-account-menu');
+    nearBox(menuBox, [1613, 56, menuBox.width, 114], 'menu');
+    expect(menuBox.width).toBeGreaterThanOrEqual(102);
+    expect(menuBox.width).toBeLessThanOrEqual(240);
+    for (const key of ['name', 'email', 'provider']) expect(Math.round((await box(page, `job-header-account-${key}`)).height)).toBe(38);
+    await expect(accountMenu(page).locator('p')).toHaveText(['이름 정보 없음', '이메일 정보 없음', '로그인 방식 정보 없음']);
+    const rowLines = await accountMenu(page).locator('p').evaluateAll((els) => els.map((el) => getComputedStyle(el).borderBottomWidth + ' ' + getComputedStyle(el).borderBottomColor));
+    expect(rowLines).toEqual(['1px rgb(234, 234, 234)', '1px rgb(234, 234, 234)', '0px rgb(112, 112, 112)']);
+    const nameStyle = await page.getByTestId('job-header-account-name').evaluate((el) => ({ weight: getComputedStyle(el).fontWeight, spacing: getComputedStyle(el).letterSpacing }));
+    expect(nameStyle).toEqual({ weight: '400', spacing: '-0.2px' });
     const style = await accountMenu(page).evaluate((el) => {
       const s = getComputedStyle(el);
       const text = getComputedStyle(el.querySelector('[data-testid="job-header-account-email"]')!);
@@ -347,8 +367,14 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     await loginToN1(page);
     await account(page).click();
     await expect(page.getByTestId('job-header-account-email')).toHaveText(MOCK_EMAIL);
+    // 이름·로그인 방식은 인증 계약에 필드가 없어 Figma 예시(dabduck · 카카오 로그인)로 채우지 않는다
+    await expect(page.getByTestId('job-header-account-name')).toHaveText('이름 정보 없음');
+    await expect(page.getByTestId('job-header-account-provider')).toHaveText('로그인 방식 정보 없음');
+    await expect(accountMenu(page)).not.toContainText('dabduck');
+    await expect(accountMenu(page)).not.toContainText('카카오 로그인');
     for (const sample of ['dabduck', 'dabduck@email.com', '카카오 로그인']) await expect(accountMenu(page)).not.toContainText(sample);
-    await expect(accountMenu(page).locator('p')).toHaveCount(1);
+    // 3행(이름 · 이메일 · 로그인 방식 — 2026-11-30 Figma 1890:58502 정합). 이전에는 이메일 한 행이었다
+    await expect(accountMenu(page).locator('p')).toHaveCount(3);
   });
 
   test('세션 계정의 email 이 null 이면 오류 없이 중립 문구', async ({ page }) => {
@@ -382,7 +408,9 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     await openStep(page, 'N3');
     const before = authCalls.length;
     await account(page).click();
-    await expect(page.getByTestId('job-header-account-email')).toHaveText('계정 정보 없음');
+    await expect(page.getByTestId('job-header-account-email')).toHaveText('이메일 정보 없음');
+    await expect(page.getByTestId('job-header-account-name')).toHaveText('이름 정보 없음');
+    await expect(page.getByTestId('job-header-account-provider')).toHaveText('로그인 방식 정보 없음');
     await page.waitForTimeout(300);
     expect(authCalls.length).toBe(before);
   });
@@ -415,7 +443,7 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
   });
 
   test('메뉴가 열린 채 로고 · 브라우저 뒤로 가기 — 메뉴는 닫히고 기존 작업 취소 확인이 뜬다', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/archive?brandId=101');
     await openStep(page, 'N3');
     await account(page).click();
     await page.getByTestId('job-header-home').click();
@@ -446,14 +474,14 @@ test.describe('[내 계정] 드롭다운 — 1876:40072 · 1890:58502', () => {
     // 다시 작업 화면을 열어도 이전 계정 이메일은 없다. 새 계정은 다음 401→refresh→/auth/me 가 정한다(Mock 작업 API 는 401 이 없어 미확인)
     // 이 탭은 이전 계정 화면을 버리고 새 계정 H0 로 간다 — H0 가 새 계정 세션을 확인한다
     await a.waitForURL((url) => url.pathname === '/home');
-    await a.getByTestId('home-all-library').click();
-    await a.waitForURL((url) => url.pathname === '/');
+    await a.locator('[data-testid^="brand-card-link-"]').first().click();
+    await a.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
     await a.getByTestId('library-add-card-link').click();
     await a.waitForURL((url) => url.pathname === '/jobs/new');
     await a.getByTestId('job-header-account').click();
     await expect(a.getByTestId('job-header-account-menu')).toBeVisible();
     await expect(a.getByTestId('job-header-account-menu')).not.toContainText(MOCK_EMAIL);
-    await expect(a.getByTestId('job-header-account-email')).toHaveText(/^(google-seller@pixlate\.mock|계정 정보 없음)$/);
+    await expect(a.getByTestId('job-header-account-email')).toHaveText(/^(google-seller@pixlate\.mock|이메일 정보 없음)$/);
   });
 });
 
@@ -485,8 +513,10 @@ for (const [width, height] of VIEWPORTS) {
         expect(menu.y).toBeGreaterThanOrEqual(0);
         expect(menu.x + menu.width).toBeLessThanOrEqual(width);
         expect(menu.y + menu.height).toBeLessThanOrEqual(height);
-        near(menu.width, 102, 'menu w');
-        near(menu.height, 38, 'menu h');
+        // 3행 메뉴(2026-11-30) — 높이 114 · 폭 최소 102(글 길이를 따르고 최대 240)
+        expect(menu.width).toBeGreaterThanOrEqual(102);
+        expect(menu.width).toBeLessThanOrEqual(240);
+        near(menu.height, 114, 'menu h');
         // 메뉴 가운데가 다른 요소에 가려지지 않는다
         const onTop = await page.evaluate(() => {
           const el = document.querySelector('[data-testid="job-header-account-menu"]')!;

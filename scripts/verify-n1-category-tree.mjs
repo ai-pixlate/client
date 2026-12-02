@@ -11,7 +11,16 @@
 import { buildCategoryTree, filterCategoryTree, findCategoryPath, firstBranchPath, formatCategoryPath, isCategoryLeaf } from '../app/jobs/new/_lib/category-tree.ts';
 import { isImeComposingKeyEvent } from '../app/jobs/new/_lib/ime.ts';
 import { N1_SIZE_CHANGE_BLOCK_LINES, getN1MissingFields, getN1SubmitBlockMessages, isN1Ready, resolveN1BrandId } from '../app/jobs/new/_lib/n1-readiness.ts';
-import { INITIAL_SIZE_SELECTION, sanitizeSizeInput, sizeSelectionReducer } from '../app/jobs/new/_lib/size-selection.ts';
+import { INITIAL_SIZE_SELECTION, SITE_SPEC_OPTIONS, isSiteSpecEnabled, sanitizeSizeInput, sizeSelectionReducer } from '../app/jobs/new/_lib/size-selection.ts';
+import {
+  SALES_SITE_CONFIRM_SKIP_KEY,
+  buildSalesSitePatchFields,
+  isSalesSiteSaved,
+  needsSalesSiteConfirm,
+  parseSalesSite,
+  readSalesSiteConfirmSkipped,
+  writeSalesSiteConfirmSkipped,
+} from '../app/jobs/new/_lib/sales-site.ts';
 
 let pass = 0;
 let fail = 0;
@@ -151,19 +160,40 @@ check('필터가 원본 트리를 바꾸지 않는다', searchTree[0].children[0
 check('첫 가지를 leaf 위까지만 펼친다', firstBranchPath(eyeTree).map((n) => n.name).join() === '스킨케어,크림');
 check('루트 leaf뿐이면 펼칠 경로가 없다', firstBranchPath(filterCategoryTree(searchTree, '네일')).length === 0);
 
-console.log('\nsizeSelectionReducer');
+console.log('\nsizeSelectionReducer — PRD v3.6.4 F-CH-02');
 const changed = sizeSelectionReducer(INITIAL_SIZE_SELECTION, { type: 'selectTab', tab: 'change' });
 check('기본은 원본 유지', INITIAL_SIZE_SELECTION.tab === 'original');
-check('기본 사이즈 변경 방식은 판매처 맞춤', changed.tab === 'change' && changed.mode === 'site');
-const custom = sizeSelectionReducer(changed, { type: 'selectMode', mode: 'custom' });
-check('방식을 바꿔도 탭을 되돌리지 않는다', custom.tab === 'change' && custom.mode === 'custom');
-const sized = sizeSelectionReducer(custom, { type: 'setCustomWidth', value: '12a0px' });
+check('사이즈 변경에 들어가면 판매처 맞춤', changed.tab === 'change' && changed.mode === 'site');
+check('커스텀은 고를 수 없다(상태 그대로)', sizeSelectionReducer(changed, { type: 'selectMode', mode: 'custom' }) === changed);
+check('고를 수 있는 규격은 Basic A+(아마존 A+)뿐', SITE_SPEC_OPTIONS.filter((o) => o.enabled).map((o) => o.value).join() === 'basic-a-plus' && isSiteSpecEnabled(INITIAL_SIZE_SELECTION.siteSpec));
+check('템플릿 없는 규격(Premium A+ · Basic)은 골라지지 않는다', ['premium-a-plus', 'basic'].every((v) => sizeSelectionReducer(changed, { type: 'selectSiteSpec', siteSpec: v }) === changed));
+const sized = sizeSelectionReducer(changed, { type: 'setCustomWidth', value: '12a0px' });
 check('W는 숫자만 남긴다', sized.customWidth === '120');
 check('H는 그대로 둔다', sized.customHeight === '80');
 check('입력은 5자리로 자른다', sanitizeSizeInput('1234567') === '12345');
-const specced = sizeSelectionReducer(sized, { type: 'selectSiteSpec', siteSpec: 'basic' });
-const back = sizeSelectionReducer(specced, { type: 'selectTab', tab: 'original' });
-check('원본 유지로 옮겨도 고른 값은 보존한다', back.tab === 'original' && back.siteSpec === 'basic' && back.customWidth === '120');
+const back = sizeSelectionReducer(sized, { type: 'selectTab', tab: 'original' });
+check('원본 유지로 옮겨도 고른 값은 보존한다', back.tab === 'original' && back.siteSpec === 'basic-a-plus' && back.customWidth === '120');
+check('원본 유지 → 다시 사이즈 변경이면 판매처 맞춤', sizeSelectionReducer(back, { type: 'selectTab', tab: 'change' }).mode === 'site');
+
+console.log('\n판매 사이트 — PRD v3.6.4 F-CH-12');
+check('목록 밖 값·빈 값은 미선택', parseSalesSite('') === null && parseSalesSite('coupang') === null && parseSalesSite('amazon') === 'amazon');
+const synced = sizeSelectionReducer(INITIAL_SIZE_SELECTION, { type: 'applySalesSite', salesSite: 'amazon' });
+check('판매 사이트를 고르면 사이트 칸이 그 사이트', synced.site === 'amazon');
+check('판매 사이트를 골라도 규격 탭은 그대로(원본 유지)', synced.tab === 'original');
+check('미선택으로 되돌려도 사이트 칸은 그대로', sizeSelectionReducer(synced, { type: 'applySalesSite', salesSite: null }) === synced);
+check('규격을 골라도 판매 사이트를 정하는 액션은 없다(사이트 칸만 바뀜)', sizeSelectionReducer(changed, { type: 'selectSite', site: 'amazon' }).site === 'amazon');
+check('저장 계약 전에는 PATCH에 판매 사이트 필드를 싣지 않는다', Object.keys(buildSalesSitePatchFields('amazon')).length === 0 && !isSalesSiteSaved());
+check('미선택 + 기억 없음이면 확인 모달', needsSalesSiteConfirm(null, false));
+check('미선택 + 다음부터 보지 않기면 모달 없음', !needsSalesSiteConfirm(null, true));
+check('판매 사이트를 골랐으면 모달 없음', !needsSalesSiteConfirm('amazon', false));
+const memory = new Map();
+const storage = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v) };
+check('처음에는 기억 없음', !readSalesSiteConfirmSkipped(storage));
+writeSalesSiteConfirmSkipped(storage);
+check('기억은 계정 정보 없이 키 하나만 둔다', readSalesSiteConfirmSkipped(storage) && [...memory.keys()].join() === SALES_SITE_CONFIRM_SKIP_KEY);
+const blocked = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } };
+writeSalesSiteConfirmSkipped(blocked);
+check('저장소를 쓸 수 없으면 기억 없음으로 본다(모달이 다시 뜬다)', !readSalesSiteConfirmSkipped(blocked) && !readSalesSiteConfirmSkipped(null));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

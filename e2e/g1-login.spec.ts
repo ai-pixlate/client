@@ -1,5 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 
+import { LEGAL_PRIVACY_URL, LEGAL_TERMS_URL } from '@/lib/legal-links';
+
 // ─────────────────────────────────────────────────────────────────
 // G1 로그인 (Figma 835:6511) — 카카오·Google 소셜 로그인 전용 화면, Chromium.
 // 화면·고지·키보드와 "화면을 열기만 해서는 인증 요청 0건"을 확인한다. 소셜 버튼을 누른 뒤의 Mock 흐름은 g1-social-auth.spec.ts 가 맡는다.
@@ -78,7 +80,7 @@ test('이메일 계열 UI 와 자동 로그인은 화면에 없다', async ({ pa
   await expect(page.locator('body')).not.toContainText('준비 중');
 });
 
-test('동의 고지는 체크박스 없는 텍스트이며 약관 표기는 링크가 아니다', async ({ page }) => {
+test('동의 고지는 체크박스 없는 텍스트이며 약관 표기는 문서 링크(새 탭)다 — PRD F-ACC-09', async ({ page }) => {
   await open(page);
   const consent = page.getByTestId('g1-consent');
   await expect(consent).toHaveCSS('font-size', '14px');
@@ -89,10 +91,21 @@ test('동의 고지는 체크박스 없는 텍스트이며 약관 표기는 링�
     const el = consent.getByText(term, { exact: true });
     await expect(el).toHaveCSS('text-decoration-line', 'underline');
     await expect(el).toHaveCSS('font-weight', '500');
+    // 링크가 되어도 글자색은 고지 문구 그대로다
+    await expect(el).toHaveCSS('color', 'rgb(112, 112, 112)');
   }
-  // 문서 페이지가 아직 없어 가짜 링크를 만들지 않는다
-  await expect(page.locator('a')).toHaveCount(0);
-  await expect(page.getByRole('link')).toHaveCount(0);
+  // 화면의 링크는 약관 문서 두 개뿐이다 — 공통 상수(lib/legal-links.ts) 주소 · 새 탭 · opener·referrer 차단(Notion 에 요청하지 않는다)
+  await expect(page.getByRole('link')).toHaveCount(2);
+  for (const [testId, name, url] of [
+    ['g1-consent-terms', '이용약관', LEGAL_TERMS_URL],
+    ['g1-consent-privacy', '개인정보 처리방침', LEGAL_PRIVACY_URL],
+  ] as const) {
+    const link = page.getByTestId(testId);
+    await expect(link).toHaveText(name);
+    await expect(link).toHaveAttribute('href', url);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
   // Figma 처럼 두 줄로 표시된다
   expect((await box(page, 'g1-consent')).height).toBe(44);
 });

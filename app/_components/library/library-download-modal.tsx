@@ -31,8 +31,11 @@ const OUTPUTS = [
 
 type OutputKey = (typeof OUTPUTS)[number]['key'];
 
-/** N6(n6-result-view ArtifactRow)와 같은 정책 — PSD는 선택·다운로드할 수 없다. */
-const DISABLED_OUTPUTS: ReadonlySet<OutputKey> = new Set(['psd']);
+/**
+ * N6(n6-result-view COMING_SOON_TYPES)와 같은 정책 — PSD 는 비활성. HTML 은 서버 내보내기가 지원할 때만 활성인데, 지금 계약(OpenAPI
+ * export 1.0.0)은 html 을 만들지 않고 400 으로 거절하므로 PSD 와 같이 비활성이다(PM 12-01). 지원이 확인되면 여기서 뺀다.
+ */
+const DISABLED_OUTPUTS: ReadonlySet<OutputKey> = new Set(['psd', 'html']);
 
 /** Figma 1056:9744 화면의 초기 체크 모습(images/·HTML). 서버 export 기본값이 아니다. */
 const FIGMA_INITIAL_OUTPUTS: OutputKey[] = ['images', 'html'];

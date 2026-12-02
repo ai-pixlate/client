@@ -7,7 +7,7 @@ import { pickRegulatoryClass, regulatoryClassTrigger } from './helpers/n1-regula
 // ─────────────────────────────────────────────────────────────────
 // N1 — PRD v3.5.10 · Figma 525:3023 정합
 // 카테고리 트리 창(GET /master/categories · leaf만 [확인] · categoryId 숫자 전송 · 검색 12월), OTC 종류(OTC 의약품·복합만 · 단일 선택 ·
-// 국가 변경 시 다시 고름 · 저장 계약 없음), 책임 동의(F-ACC-04), 인증 마크 업로드(12월 · 비활성),
+// 국가 변경 시 다시 고름 · 저장 계약 없음), 책임 동의(F-ACC-04), 인증 마크 업로드 없음(F-SRC-08 이후),
 // mock 모드의 로그인 미호출을 확인한다.
 // ─────────────────────────────────────────────────────────────────
 
@@ -502,38 +502,26 @@ test.describe('책임 동의 (F-ACC-04)', () => {
   });
 });
 
-test.describe('인증 마크 업로드 (F-SRC-08 · 12월)', () => {
-  test('보이지만 비활성이고, hover·focus에 두 줄 툴팁을 띄우며 업로드는 열리지 않는다', async ({ page }) => {
-    const button = page.getByTestId('n1-certification-upload');
-    const tooltip = page.getByRole('tooltip');
-    await expect(button).toBeVisible();
-    await expect(button).toHaveAttribute('aria-disabled', 'true');
-    await expect(tooltip).toBeHidden();
-
-    await button.hover();
-    await expect(tooltip).toBeVisible();
-    await expect(tooltip.locator('p')).toHaveText([
-      '- 사이즈 변경을 고르면 인증 마크를 올릴 수 있어요.',
-      '- 인증 및 시험 정보의 적용 가능 여부는 사용자가 최종 확인해야 합니다.',
-    ]);
-
-    await page.mouse.move(0, 0);
-    await expect(tooltip).toBeHidden();
-    await button.focus();
-    await expect(tooltip).toBeVisible();
-
-    await button.click({ force: true });
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.locator('input[type="file"]')).toHaveCount(1); // 원본 업로드 input 하나뿐
-  });
+// 인증 마크 업로드(PRD v3.6.4 F-SRC-08)는 「이후」 기능 — 이번 릴리스 N1 에는 버튼·툴팁·업로드 진입이 없다(2026-11-30 로컬 검수 결정).
+test('인증 마크 업로드 — 이번 릴리스에는 버튼·툴팁·업로드 진입이 없고, [다음]만 오른쪽에 남는다', async ({ page }) => {
+  await expect(page.getByTestId('n1-certification-upload')).toHaveCount(0);
+  await expect(page.getByText('인증 마크 업로드')).toHaveCount(0);
+  await expect(page.getByText('사이즈 변경을 고르면 인증 마크를 올릴 수 있어요.')).toHaveCount(0);
+  await expect(page.locator('#n1-certification-tooltip')).toHaveCount(0);
+  await expect(page.locator('input[type="file"]')).toHaveCount(1); // 원본 업로드 input 하나뿐
+  // 빈 자리 없이 [다음]이 버튼 줄의 유일한 버튼이고 오른쪽 끝에 붙는다
+  const row = nextButton(page).locator('xpath=ancestor::div[contains(@class,"justify-end")][1]');
+  await expect(row.getByRole('button')).toHaveCount(1);
+  const rowBox = (await row.boundingBox())!;
+  const nextBox = (await nextButton(page).boundingBox())!;
+  expect(Math.round(rowBox.x + rowBox.width)).toBe(Math.round(nextBox.x + nextBox.width));
 });
 
-test('1920×1080에서 동의 체크·인증 마크·다음이 한 화면에 보인다', async ({ page }) => {
+test('1920×1080에서 동의 체크·다음이 한 화면에 보인다', async ({ page }) => {
   await page.getByRole('combobox').nth(0).selectOption('US');
   await pickRegulatoryClass(page, '화장품+OTC 복합');
   for (const locator of [
     page.getByTestId('n1-consent'),
-    page.getByTestId('n1-certification-upload'),
     nextButton(page),
     page.getByTestId('n1-category-field'),
   ]) {
@@ -541,10 +529,9 @@ test('1920×1080에서 동의 체크·인증 마크·다음이 한 화면에 보
   }
   const consent = (await page.getByTestId('n1-consent').boundingBox())!;
   const next = (await nextButton(page).boundingBox())!;
-  const cert = (await page.getByTestId('n1-certification-upload').boundingBox())!;
   test.info().annotations.push({
     type: 'measure',
-    description: `consent x=${consent.x} y=${consent.y} w=${consent.width} h=${consent.height} · cert x=${cert.x} y=${cert.y} w=${cert.width} · next x=${next.x} y=${next.y} w=${next.width} h=${next.height}`,
+    description: `consent x=${consent.x} y=${consent.y} w=${consent.width} h=${consent.height} · next x=${next.x} y=${next.y} w=${next.width} h=${next.height}`,
   });
   // Figma 525:3023 — 우측 패널 x1344·폭 516, 카테고리 입력 323 + 버튼 108 한 줄, 규제 분류 474×39
   const panel = (await page.getByTestId('n1-category-field').locator('xpath=ancestor::div[contains(@class,"w-[516px]")]').boundingBox())!;
@@ -566,8 +553,6 @@ test('1920×1080에서 동의 체크·인증 마크·다음이 한 화면에 보
   // 동의 문구는 잘리지 않는다(두 줄 모두 상자 안)
   expect(await page.getByTestId('n1-consent').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('n1-1920x1080-combination.png') });
-  await page.getByTestId('n1-certification-upload').hover();
-  await page.screenshot({ path: test.info().outputPath('n1-1920x1080-tooltip.png') });
 });
 
 test('작은 viewport(1440×800)에서도 패널은 스크롤되고 동의·다음은 보인다', async ({ page }) => {

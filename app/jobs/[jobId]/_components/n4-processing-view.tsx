@@ -1,5 +1,11 @@
+import { useMemo } from 'react';
+
 import type { ApiJobTaskStatus } from '@/lib/api/job-schema';
 import { n4DisplayedProgressKey } from '@/lib/processing/displayed-progress-storage';
+import { describeJobRetryBlocking, parseJobRetry, type JobRetryBlockingItem } from '@/lib/processing/job-retry';
+import { isN4JobResumeEnabled } from '@/lib/processing/release-scope';
+import { useSectionsQuery } from '@/lib/queries/pixlate';
+import type { ProcessingErrorAbort, ProcessingErrorState } from './processing/processing-error-content';
 import { ProcessingStageLayout, keepSingleActive, type ProcessingStageGroup, type ProcessingStepState } from './processing/processing-stage-layout';
 import { hasProcessingFailure, useDisplayedProgress } from './processing/use-displayed-progress';
 
@@ -34,7 +40,6 @@ import { hasProcessingFailure, useDisplayedProgress } from './processing/use-dis
 // ─────────────────────────────────────────────────────────────────
 
 const N4_AUTO_ADVANCE_NOTICE = '완료되면 검수 화면으로 자동 이동합니다.';
-const N4_PAUSE_BUTTON_TITLE = '번역 중단 기능은 아직 제공되지 않습니다.';
 
 // Figma 1821:48015 「N2 / Step List」(N4) — 묶음 4개, 라벨은 Figma 그대로다.
 const STAGE_GROUP_META: Omit<ProcessingStageGroup, 'state'>[] = [
@@ -169,14 +174,68 @@ function buildStageGroups(states: GroupStates): ProcessingStageGroup[] {
 // 전체 실패 안내(Figma 795:4820). 서버 응답에 사용자용 문구가 없어(errorCode 뿐) 실패 단계를 추측하지 않고 이 문구를 쓴다
 const N4_ERROR = { sectionLabel: 'TRANSLATION STATUS', title: '번역을 완료하지 못했습니다', description: '번역 처리 중 오류가 발생했습니다.' };
 
+/** 서버가 막았다고 했지만 사유를 읽을 수 없을 때(모르는 값) — 사유를 지어내지 않고 이 한 줄만 둔다 */
+const N4_RETRY_BLOCKED_UNKNOWN = '지금은 다시 시도할 수 없습니다.';
+
+/** page.tsx 의 useJobResume 을 N4 오류 화면으로 넘기는 값 */
+export interface N4ResumeControl {
+  onResume: () => void;
+  resumePending: boolean;
+  resumeNotice: string | null;
+  /** 마지막 409 RETRY_NOT_ALLOWED 의 차단 항목 — 재조회한 JOB-05 에 jobRetry 가 없을 때만 쓴다 */
+  rejectedBlocking: JobRetryBlockingItem[] | null;
+}
+
+/**
+ * N4 전체 실패의 [다시 시도] · 차단 사유(JOB-05 jobRetry · JOB-08). 꺼진 경우(실제 API 모드 — lib/processing/release-scope.ts)는
+ * 기존 정책대로 onRetry 를 넘기지 않는다(누를 수 없음 · 사유 없음).
+ * - jobRetry.available=true → 누를 수 있다 / false → 누를 수 없고 차단 사유를 보인다 / 없음 → 가능 여부를 정하지 않는다(누를 수 없음).
+ *   items[].retryable 은 보지 않는다.
+ * - 중단 요청 중에는 누를 수 없다(반대로 재시도 요청 중에는 [중단]을 누를 수 없다 — 아래 abort 처리).
+ */
+function useN4RetryState(jobId: string, status: ApiJobTaskStatus, isFailed: boolean, resume: N4ResumeControl | undefined, abortPending: boolean) {
+  const enabled = isFailed && resume != null && isN4JobResumeEnabled();
+  const jobRetry = enabled ? parseJobRetry(status) : ({ kind: 'absent' } as const);
+  // jobRetry 가 막았으면 그 사유, jobRetry 가 없으면 직전 409 의 사유(서버가 준 값만)
+  const blocking = !enabled ? undefined : jobRetry.kind === 'blocked' ? jobRetry.blocking : jobRetry.kind === 'absent' ? resume?.rejectedBlocking : undefined;
+  const hasSectionBlocking = Array.isArray(blocking) && blocking.some((item) => item.sectionId != null);
+  // 섹션 번호는 작업의 섹션 순서(SEC-01 sectionOrder)로 보인다 — 섹션 차단이 있을 때만 받는다
+  const sectionsQuery = useSectionsQuery(jobId, { enabled: hasSectionBlocking });
+  const sectionOrderById = useMemo(() => {
+    if (!sectionsQuery.data) return null;
+    const map = new Map<number, number>();
+    for (const section of [...(sectionsQuery.data.include ?? []), ...(sectionsQuery.data.exclude ?? [])]) {
+      if (section.id != null && section.sectionOrder != null) map.set(section.id, section.sectionOrder);
+    }
+    return map;
+  }, [sectionsQuery.data]);
+
+  if (!enabled || !resume) return { onRetry: undefined, retryPending: false, retryNotice: null, retryBlockedLines: undefined };
+  let retryBlockedLines: string[] | undefined;
+  if (blocking === null) retryBlockedLines = jobRetry.kind === 'blocked' ? [N4_RETRY_BLOCKED_UNKNOWN] : undefined;
+  else if (blocking) retryBlockedLines = blocking.length > 0 ? describeJobRetryBlocking(blocking, sectionOrderById) : jobRetry.kind === 'blocked' ? [N4_RETRY_BLOCKED_UNKNOWN] : undefined;
+  return {
+    onRetry: jobRetry.kind === 'available' && !abortPending ? resume.onResume : undefined,
+    retryPending: resume.resumePending,
+    retryNotice: resume.resumeNotice,
+    retryBlockedLines,
+  } satisfies Pick<ProcessingErrorState, 'onRetry' | 'retryPending' | 'retryNotice' | 'retryBlockedLines'>;
+}
+
 export function N4ProcessingView({
   jobId,
   status,
   isCompleted = false,
   isFailed = false,
+  abort,
+  resume,
 }: {
   jobId: string;
   status: ApiJobTaskStatus;
+  /** N4 전체 실패 [다시 시도](JOB-08) — page.tsx 의 useJobResume 이 넘긴다 */
+  resume?: N4ResumeControl;
+  /** [중단](API-JOB-07) — page.tsx 의 useJobAbort 가 넘긴다. 처리 중 버튼(Figma 일시 정지 자리)과 전체 실패 화면 [중단]이 같은 값을 쓴다 */
+  abort?: ProcessingErrorAbort;
   /** N4 전체 실패(currentStep=N4 && jobStatus=failed) — page.tsx 가 그 조건으로만 넘긴다. 일부 항목 실패만으로는 true 가 아니다 */
   isFailed?: boolean;
   /**
@@ -195,6 +254,9 @@ export function N4ProcessingView({
     isCompleted,
   });
   const steps = buildStageGroups(isCompleted ? ALL_DONE : rows);
+  const retry = useN4RetryState(jobId, status, isFailed, resume, abort?.abortPending ?? false);
+  // 재시도 요청 중에는 [중단]을 누를 수 없다 — 같은 작업에 재시도와 중단이 겹쳐 나가지 않게
+  const errorAbort: ProcessingErrorAbort | undefined = abort && retry.retryPending ? { ...abort, onAbort: undefined } : abort;
 
   return (
     <ProcessingStageLayout
@@ -215,11 +277,12 @@ export function N4ProcessingView({
       steps={steps}
       progressPercent={displayedProgress}
       progressHint={isCompleted ? N4_COMPLETION_COPY.progressHint : N4_AUTO_ADVANCE_NOTICE}
-      pauseButtonTitle={N4_PAUSE_BUTTON_TITLE}
+      // 처리 중 [중단] — 완료 표시(isCompleted) 동안은 이미 다음 단계라 누를 수 없다
+      abort={isCompleted ? undefined : abort}
       // 부분 실패 항목(unitType·unitId·errorCode)은 내부 진단 정보라 N4 화면에 내지 않는다 — 블록·섹션 오류는 N5 에서 확인한다.
       // 진행 멈춤(hasProcessingFailure)·전체 실패(jobStatus=failed) 판정은 그대로다
       failedItems={[]}
-      error={isFailed ? N4_ERROR : undefined}
+      error={isFailed ? { ...N4_ERROR, ...errorAbort, ...retry } : undefined}
     />
   );
 }

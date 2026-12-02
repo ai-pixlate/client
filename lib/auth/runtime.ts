@@ -1,6 +1,7 @@
 import { getAuthMe, postAuthRefresh } from '../api/auth.ts';
 import { clearCallbackState, isSessionRestoreSuppressed, readCallbackState } from './callback-state.ts';
 import { AUTH_CALLBACK_PATH_PREFIX, AUTH_HOME_PATH, AUTH_LOGIN_PATH } from './constants.ts';
+import { LANDING_PATH } from '../routes.ts';
 import { createAuthChannel, type AuthChannel, type AuthTabEvent } from './cross-tab.ts';
 import { isLogoutPending } from './logout-pending.ts';
 import { createSessionRecovery, type RecoveryDeps, type RecoveryOutcome, type SessionRecovery } from './refresh.ts';
@@ -247,8 +248,8 @@ export function handleAuthTabEvent(event: AuthTabEvent): void {
       }
       // 로그아웃 뒤 G1 에 있던 탭은 새 로그인을 따라 H0 로 간다
       if (status === 'signed-out' && path === AUTH_LOGIN_PATH) hooks.navigate(AUTH_HOME_PATH);
-      // 로그아웃 상태로 공개 랜딩(H0 경로)을 보던 탭 — 세대를 올려 「확인 전」으로 되돌린다. 랜딩이 세션을 다시 확인해 새 계정 H0 를 보인다
-      else if (status === 'signed-out' && path === AUTH_HOME_PATH) crossAccountBoundary(null, event.sellerId);
+      // 로그아웃 상태로 공개 랜딩(/)을 보던 탭 — 세대를 올려 「확인 전」으로 되돌린다. 랜딩이 세션을 다시 확인해 새 계정 H0(/home)로 보낸다
+      else if (status === 'signed-out' && path === LANDING_PATH) crossAccountBoundary(null, event.sellerId);
       return;
     }
   }

@@ -1,10 +1,12 @@
+import { isReplayedResponse } from '@/lib/api/idempotent-patch';
 import { ensureBackendSession } from '@/lib/api/session';
 import { reportJobStateConflict } from '@/lib/api/job-state-conflict';
 import { fetchWithSessionRecovery } from '@/lib/auth/authorized-request';
 import { getAuthMode } from '@/lib/auth/capability';
 import { getAccessToken, setAccessToken } from '@/lib/auth/session-store';
 import type { ApiBlockPatch, ApiBlockPatchResponse, ApiConfirmRequest, ApiJob, ApiJobAsyncTaskItem, ApiJobTaskStatus, ApiReviewPreview, ApiTextBlock } from '@/lib/api/n5-schema';
-import type { ApiAcceptedTask, ApiJobPatch, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
+import type { ApiAbortResponse, ApiAcceptedTask, ApiJobPatch, ApiJobResumeAccepted, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
+import { toConfirmResult, type ConfirmResult } from '@/lib/n5/confirm-response';
 import type { ApiSection, ApiSectionList, ApiSectionPatch, ApiSourceImage } from '@/lib/api/n3-schema';
 import type {
   ApiRenderResponse,
@@ -184,6 +186,31 @@ export async function cancelJob(jobId: string): Promise<void> {
   if (!res.ok) throw new ApiRequestError(res.status, await res.json().catch(() => null));
 }
 
+/**
+ * 처리 중단·직전 화면 복귀 (API-JOB-07, POST /jobs/{jobId}/abort). 본문·Idempotency-Key 없음. N2 → draft/N1 · N4 → review/N3,
+ * 진행 중 task 는 cancelled. 그 밖의 상태는 409 INVALID_STATE(작업 상태 재확인 신호도 함께 난다 — job-state-conflict.ts).
+ * 작업 취소(DELETE /jobs/{jobId}, archived + 종속 리소스 정리)와 다르다 — 이 요청은 작업을 남긴 채 이전 단계로 돌린다.
+ * 멱등성이 계약에 없어 자동 재전송하지 않는다. 409·응답 유실의 판단은 호출부가 JOB-05 재조회로 한다(raw body 보존).
+ */
+export async function abortJob(jobId: string): Promise<ApiAbortResponse> {
+  const res = await authorizedFetch(`/jobs/${jobId}/abort`, { method: 'POST' });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiRequestError(res.status, body);
+  return (body ?? {}) as ApiAbortResponse;
+}
+
+/**
+ * N4 오류 작업 단위 재시도 (API-JOB-08, POST /jobs/{jobId}/resume) — BE PR #157(9300950) 합의 계약 · 실서버 배포 미확인.
+ * 본문 없음. 202 { jobId, status, currentStep, retriedTaskIds, fallbackSectionIds }. 409 INVALID_STATE · RETRY_NOT_ALLOWED(details.blocking).
+ * 멱등성이 계약에 없어 자동 재전송하지 않는다. 화면 전환은 호출부가 JOB-05 재조회로 한다(응답 본문은 근거로 쓰지 않는다 — raw body 보존).
+ */
+export async function resumeJob(jobId: string): Promise<ApiJobResumeAccepted> {
+  const res = await authorizedFetch(`/jobs/${jobId}/resume`, { method: 'POST' });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiRequestError(res.status, body);
+  return (body ?? {}) as ApiJobResumeAccepted;
+}
+
 /** 원본 순서 재정렬 (API-SRC-03). order는 sourceImageId 배열이다. */
 export function reorderSourceImages(jobId: string, order: number[]): Promise<ApiSourceImage[]> {
   return apiFetch<ApiSourceImage[]>(`/jobs/${jobId}/source-images/reorder`, {
@@ -226,22 +253,23 @@ export function getSectionDetail(jobId: string, sectionId: number): Promise<ApiS
 }
 
 /**
- * N3(버튼)·N5(휴지통) 공용 PATCH. body는 실제 계약대로 { action }이다 —
+ * N3(버튼)·N5(휴지통) 공용 PATCH. body는 실제 계약대로 { action, revision }이다 —
  * bucket 값을 그대로 보내지 않는다. exclude→include 이동은 action='restore',
  * include→exclude 이동은 action='exclude'. excludedStage는 서버가 현재
  * currentStep 기준으로 기록하므로 FE가 보내지 않는다. 응답은 갱신된 전체
  * Section이다.
+ *
+ * sectionPatch 「저장 공통」 — Idempotency-Key 를 보내면 revision 이 필수다(lib/api/idempotent-patch.ts).
+ * 409(REVISION_CONFLICT details.current · DUPLICATE · INVALID_STATE)를 호출부가 error.code 로 가르도록 raw body 를 보존하는
+ * ApiRequestError 를 던지고, 성공 응답은 재생 헤더(Idempotent-Replayed) 여부와 함께 돌려준다.
  */
-export function updateSectionBucket(
+export async function updateSectionBucket(
   jobId: string,
   sectionId: number,
   payload: ApiSectionPatch,
-): Promise<ApiSection> {
-  return apiFetch<ApiSection>(`/jobs/${jobId}/sections/${sectionId}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  options: IdempotentPatchOptions = {},
+): Promise<IdempotentPatchResponse<ApiSection>> {
+  return sendIdempotentPatch<ApiSection>(`/jobs/${jobId}/sections/${sectionId}`, payload, options);
 }
 
 /**
@@ -297,25 +325,44 @@ export function getN5Preview(jobId: string): Promise<ApiReviewPreview> {
 /**
  * 번역문 수정 (API-CFM-02, v3.4.2). revision 낙관적 잠금 — 불일치 시 409
  * REVISION_CONFLICT(ApiRequestError로 던짐, body에 원본 Error 응답 보존).
- * idempotencyKey(선택) — blockPatch 「저장 공통」의 Idempotency-Key. 사용자 조작마다 새 키이고,
- * 같은 키는 같은 조작의 같은 본문 재전송에만 쓴다(lib/api/idempotency.ts). 없으면 헤더를 싣지 않는다.
+ * idempotencyKey — blockPatch 「저장 공통」의 Idempotency-Key. 사용자 조작마다 새 키이고,
+ * 같은 키는 같은 조작의 같은 본문 재전송에만 쓴다(lib/api/idempotent-patch.ts). 성공 응답은 재생 여부와 함께 돌려준다 —
+ * 재생 응답의 block 은 최초 요청 때 값이라 화면 캐시를 덮지 않는다(lib/queries/pixlate.ts usePatchN5BlockMutation).
  */
 export async function patchN5Block(
   jobId: string,
   blockId: number,
   payload: ApiBlockPatch,
-  options: { idempotencyKey?: string | null } = {},
-): Promise<ApiBlockPatchResponse> {
+  options: IdempotentPatchOptions = {},
+): Promise<IdempotentPatchResponse<ApiBlockPatchResponse>> {
+  return sendIdempotentPatch<ApiBlockPatchResponse>(`/jobs/${jobId}/blocks/${blockId}`, payload, options);
+}
+
+export interface IdempotentPatchOptions {
+  idempotencyKey?: string | null;
+  /** 응답 대기 상한(ms). 넘으면 요청을 끊고 TimeoutError — 서버 커밋 여부를 알 수 없는 결과 불명이다 */
+  timeoutMs?: number;
+}
+
+export interface IdempotentPatchResponse<T> {
+  data: T;
+  /** 응답 헤더 Idempotent-Replayed: true — 같은 키·같은 요청의 최초 응답 재생 */
+  replayed: boolean;
+}
+
+/** 블록·섹션 PATCH 공통 전송. 같은 본문 객체는 같은 JSON 으로 직렬화된다(요청 기록의 본문은 freeze 돼 바뀌지 않는다) */
+async function sendIdempotentPatch<T>(url: string, payload: unknown, options: IdempotentPatchOptions): Promise<IdempotentPatchResponse<T>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-  const res = await authorizedFetch(`/jobs/${jobId}/blocks/${blockId}`, {
+  const res = await authorizedFetch(url, {
     method: 'PATCH',
     headers,
     body: JSON.stringify(payload),
+    signal: options.timeoutMs != null ? AbortSignal.timeout(options.timeoutMs) : undefined,
   });
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new ApiRequestError(res.status, body);
-  return body as ApiBlockPatchResponse;
+  return { data: body as T, replayed: isReplayedResponse(res.headers) };
 }
 
 /**
@@ -354,8 +401,10 @@ export function isJobNotFoundError(error: unknown): boolean {
  * ALL_SECTIONS_EXCLUDED, acknowledgedWarnings가 서버의 현재 미해결 경고
  * 집합과 다르면 409 INVALID_STATE(+현재 경고 목록) — 둘 다 ApiRequestError로
  * 던져 error.code로 분기할 수 있게 한다(patchN5Block과 같은 패턴).
+ * 200 본문은 실제 서버의 세 필드({ jobId, status, currentStep })와 명세의 전체 Job 을 함께 받아 같은 세 값으로 줄인다
+ * (lib/n5/confirm-response.ts). 전체 Job 으로 다루지 않는다.
  */
-export async function confirmN5(jobId: string, payload: ApiConfirmRequest): Promise<ApiJob> {
+export async function confirmN5(jobId: string, payload: ApiConfirmRequest): Promise<ConfirmResult> {
   const res = await authorizedFetch(`/jobs/${jobId}/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -363,7 +412,7 @@ export async function confirmN5(jobId: string, payload: ApiConfirmRequest): Prom
   });
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new ApiRequestError(res.status, body);
-  return body as ApiJob;
+  return toConfirmResult(body);
 }
 
 // ─────────────────────────────────────────────
@@ -407,6 +456,19 @@ export function createExport(jobId: string, payload: ApiExportRequest): Promise<
 /** 생성된 산출물의 presigned 다운로드 정보 조회 (API-FIN-05, 5분 만료) */
 export function getExportDownload(jobId: string, artifactId: number): Promise<ApiDownloadResponse> {
   return apiFetch<ApiDownloadResponse>(`/jobs/${jobId}/exports/${artifactId}/download`);
+}
+
+/**
+ * 첫 다운로드 = 다운로드 링크 + 완료 기록 (API-FIN-05 POST, exportDownloadComplete) — BE PR #160(4b1f18e) 계약 · 미병합 · dev 미확인.
+ * 본문 없음. 저장 대기면 서버가 완료(done/N6 · is_saved · saved_at)를 기록한 뒤 링크를 주고, 이미 완료면 savedAt 을 바꾸지 않고 링크만 준다.
+ * 404(산출물·작업 없음) · 409 INVALID_STATE(취소·완료할 수 없는 상태, 사유 없음)는 raw body 를 보존해 던진다 — 호출부가 GET 으로 대신하지 않는다.
+ * 켜는 조건은 lib/n6/release-scope.ts(isN6FirstDownloadEnabled).
+ */
+export async function completeExportDownload(jobId: string, artifactId: number): Promise<ApiDownloadResponse> {
+  const res = await authorizedFetch(`/jobs/${jobId}/exports/${artifactId}/download`, { method: 'POST' });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiRequestError(res.status, body);
+  return (body ?? {}) as ApiDownloadResponse;
 }
 
 /**

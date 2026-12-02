@@ -43,7 +43,7 @@ async function fillNames(page: Page, nameKo = '새 브랜드', nameEn = 'New Bra
 
 test('A. 신규 계정 — 브랜드 0개 M1 → 등록 화면 → POST /brands 1회 → /jobs/new?brandId={응답 id}', async ({ page }) => {
   const requests = recordBrandRequests(page);
-  await page.goto('/?mockScenario=m2-no-brand');
+  await page.goto('/archive?mockScenario=m2-no-brand');
   const link = page.getByTestId('library-add-card-link');
   await expect(link).toHaveAttribute('href', '/brand?mode=create&next=n1');
   await link.click();
@@ -300,7 +300,7 @@ test('H. 여러 브랜드 — ?brandId 없는 /brand 는 고르지 않고 M0 로
   const requests = recordBrandRequests(page);
   await page.goto('/brand?mockScenario=m2-multi-brand');
   await expect(page).toHaveURL(/\/brand\/select/);
-  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 선택');
+  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 관리');
   await page.goto('/brand?mode=create&next=n1&mockScenario=m2-multi-brand');
   await expect(m2(page)).toHaveAttribute('data-m2-status', 'create');
   expect(calls(requests, 'POST')).toEqual([]);
@@ -396,10 +396,10 @@ test('I. 다른 탭이 먼저 다른 브랜드를 등록 — 그 브랜드로 �
 });
 
 test('전체 보관함 새 작업 — 브랜드 1개면 /jobs/new?brandId={id}, 2개 이상이면 브랜드를 고르지 않고 이유와 함께 잠근다', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/archive');
   await expect(page.getByTestId('library-add-card-link')).toHaveAttribute('href', '/jobs/new?brandId=101');
 
-  await page.goto('/?mockScenario=m2-multi-brand');
+  await page.goto('/archive?mockScenario=m2-multi-brand');
   const button = page.getByTestId('library-add-card-link');
   await expect(button).toBeDisabled();
   await expect(button).not.toHaveAttribute('href', /.*/);
@@ -421,7 +421,7 @@ test('M1 — 브랜드 목록을 받지 못하면 brandId 없이 N1 으로 보�
       return original(input, init);
     };
   });
-  await page.goto('/');
+  await page.goto('/archive');
   await expect(page.getByTestId('library-add-card-error')).toHaveText('브랜드 정보를 불러오지 못해 작업을 시작할 수 없습니다.', { timeout: 15_000 });
   const button = page.getByTestId('library-add-card-link');
   await expect(button).toBeDisabled();

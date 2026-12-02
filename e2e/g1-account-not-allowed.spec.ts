@@ -35,11 +35,11 @@ async function openLogin(page: Page, scenario?: Record<string, unknown>) {
 async function loginWith(page: Page, provider: 'kakao' | 'google') {
   await openLogin(page);
   await page.getByTestId(`g1-social-${provider}`).click();
-  // 로그인 후 H0(v3.6.4) → [전체 보관함 보기]로 전체 보관함(M1 '/') — 아래 시나리오는 보관함의 새 작업에서 시작한다
+  // 로그인 후 H0(v3.6.4) → 브랜드 카드로 그 브랜드의 M1 — 아래 시나리오는 보관함의 새 작업(그 브랜드 N1)에서 시작한다
   await page.waitForURL((url) => url.pathname === '/home');
   await expect(page.getByTestId('auth-notice')).toBeAttached();
-  await page.getByTestId('home-all-library').click();
-  await page.waitForURL((url) => url.pathname === '/');
+  await page.locator('[data-testid^="brand-card-link-"]').first().click();
+  await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await expect(page.getByTestId('library-add-card-link')).toBeVisible({ timeout: 15_000 });
 }
 

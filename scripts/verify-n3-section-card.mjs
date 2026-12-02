@@ -7,7 +7,7 @@
  * 실행:  node --experimental-strip-types scripts/verify-n3-section-card.mjs
  */
 
-import { formatN3SectionTitle, getN3SectionCardState } from '../lib/n3/section-card-state.ts';
+import { formatN3SectionTitle, getN3SectionCardState, getN3SectionViewState } from '../lib/n3/section-card-state.ts';
 
 let pass = 0;
 let fail = 0;
@@ -28,7 +28,9 @@ const cases = [
   ['자동 제외(규제)', { bucket: 'exclude', exclusionReason: 'auto_regulatory' }, 'autoExcluded', null, '그래도 번역하기', 'include'],
   ['자동 제외(채널)', { bucket: 'exclude', exclusionReason: 'auto_channel' }, 'autoExcluded', null, '그래도 번역하기', 'include'],
   ['자동 제외(현지)', { bucket: 'exclude', exclusionReason: 'auto_local' }, 'autoExcluded', null, '그래도 번역하기', 'include'],
-  ['판정 실패 제외', { bucket: 'exclude', exclusionReason: 'auto_local_failed' }, 'autoExcluded', null, '그래도 번역하기', 'include'],
+  ['판정 실패 제외(현지)', { bucket: 'exclude', exclusionReason: 'auto_local_failed' }, 'autoExcluded', '판정 실패', '그래도 번역하기', 'include'],
+  // PRD v3.6.4 F-SEC-06 · 공개 OpenAPI 3.5.10 enum 밖 — 서버가 줄 때 현지와 같은 「판정 실패」로 보인다
+  ['판정 실패 제외(채널 정책)', { bucket: 'exclude', exclusionReason: 'auto_channel_failed' }, 'autoExcluded', '판정 실패', '그래도 번역하기', 'include'],
   ['직접 제외', { bucket: 'exclude', exclusionReason: 'user_manual' }, 'manualExcluded', '직접 제외', '번역하기', 'include'],
   ['제외 + 사유 없음(단정하지 않음)', { bucket: 'exclude', exclusionReason: null }, 'excluded', null, '번역하기', 'include'],
 ];
@@ -42,6 +44,14 @@ for (const [label, section, kind, chip, actionLabel, targetBucket] of cases) {
     JSON.stringify(s),
   );
 }
+
+console.log('\n[1-1] 판정 실패는 「판정 없음」이 아니다 — 현지·채널 정책 모두');
+for (const reason of ['auto_local_failed', 'auto_channel_failed']) {
+  const v = getN3SectionViewState({ bucket: 'exclude', exclusionReason: reason }, false, 0);
+  check(`${reason}: 판정실패 카드 · isJudgeFailed · 판정 없음 아님 · 계약 불일치 아님`, v.variant === 'judgement-failed' && v.isJudgeFailed && !v.isNoVerdict && !v.isContractInconsistent, JSON.stringify(v));
+}
+const channel = getN3SectionViewState({ bucket: 'exclude', exclusionReason: 'auto_channel' }, false, 1);
+check('auto_channel: 기존 자동 제외(제외 판정 카드) 그대로', channel.variant === 'exclusion-verdict' && !channel.isJudgeFailed, JSON.stringify(channel));
 
 console.log('\n[2] 제목 형식');
 check('1 → SECTION 01', formatN3SectionTitle(1) === 'SECTION 01');

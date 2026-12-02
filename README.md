@@ -101,13 +101,29 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npx playwright test e2e/n6-export-download.spec.ts --project=chromium` | N6 [선택 항목 내보내기] 검증 — 폴더 선택(showDirectoryPicker) 없이 `POST /export` → artifactId → `GET /exports/{artifactId}/download` → 브라우저 기본 다운로드, 생성 실패·다운로드 주소 조회 실패 구분과 재시도 — MSW Mock 기준 (Chromium, dev 서버 필요) |
 | `npx playwright test e2e/n6-save-exit.spec.ts --project=chromium` | N6 [보관함에 저장] 검증 — 서버 저장 성공 뒤에만 보관함('/')으로 이동, 저장 실패 시 N6 유지·오류·다시 시도, 초록 「보관함에 저장됨」 없음, ✕ 는 저장 전후 모두 보이고 기존 작업 취소 확인창을 엶 — MSW Mock 기준 (Chromium, dev 서버 필요) |
 | `npm run verify:n5-layout-edit` | N5 배치 영역 편집 순수 계산(이동·크기 조절·[+][-]·가운데선 snap, 섹션 경계) 자동 검증 (브라우저 불필요) |
+| `npm run verify:n5-auto-height` | N5 자동 높이 공통 계산(`lib/n5/auto-height.ts`) — 줄 상자 높이와 ink 구분, `min(textHeightPx, 섹션 높이 − y)`, 하단 넘침 허용 오차 0, 0.5px 화면 안정화와 판정 분리, 저장 높이 보존, 판정 박스 겹침. 원본 규격 내부 렌더(`/internal/typeset-render`)의 `measure.overflow.bottom` 운영 연결(`applyAutoHeightOverflow`)과 A+ 경로 분리도 확인 (브라우저 불필요) |
+| `npm run verify:n5-fit-judgement` | N5 자리 맞춤 판정(`lib/n5/fit-judgement.ts` · 운영 N5 패널 `use-n5-fit-judgement.ts`) — /preview `attempt.status`·`isCurrent` 진행 신호, 넘침(서버)·겹침(자동 높이 판정 박스)·이미지 경계 이탈(실제 ink — 섹션 촬영 영역 잘림 또는 최종 합성 이미지 이탈, BE–AI 계약 §6.6) 섹션 판정, 잴 수 없음(unknown) 구분, 이전 완료 판정 유지·판정 중 로딩·실패 시 이전 결과 유지·늦은 결과 무시 (브라우저 불필요) |
 | `npm run verify:n5-history` | N5 실행 취소·다시 실행 이력 엔진(저장 성공 뒤 commit, 실패 시 불변) 자동 검증 (브라우저 불필요) |
+| `npm run verify:save-idempotency` | 블록·섹션 PATCH 멱등 저장(요청 기록 보존·새 조작 새 키·키 생성 불가 시 미전송·layoutAdjust 형식·재생 헤더·409/5xx/503 분류·no-op 구분)과 응답 유실 복구(같은 키·같은 본문 재전송·결과 불명 동안 잠금 유지·보관 기한·계정 전환·이력 중복 방지) 자동 검증 — 서버는 Mock 멱등 기록 (브라우저 불필요) |
+| `npm run verify:aplus-typeset-input` | A+ 조판 자동 조정(BE 개발용 v1)에 FE 가 줄 측정 입력(`lib/aplus/typeset-input.ts`) — 스타일 8키·사진/장식/1B 글 상자 구역·1A·3A 쌓는 칸 위치·상자 안 세로 가운데 (브라우저 불필요) |
+| `npm run verify:aplus-vcenter` | A+ 4A·7A vcenter 묶음 세로 가운데(`lib/aplus/vcenter.ts` · `typeset-measure.ts`, 개발 경로 전용 — 운영·내부 렌더 비활성) — 묶음 ink 위·아래끝, 가운데 150, 상하 여백 24, 252 초과 too_tall, 인증 마크는 묶음에서 제외(데이터가 있으면 규격 자리에 그대로 — 활성 시 정책 미결), 측정 실패 시 이동값 없음, default·mirror 유지 (가짜 측정기, 브라우저 불필요) |
+| `npm run verify:n6-interim-preview` | N6 최종 렌더 진행·실패 중 `/preview` 미리보기 변환(포함 섹션만·근거 없는 이미지 미사용·이전 미리보기 표시·null 빈 상태) 자동 검증 (브라우저 불필요) |
+| `npm run verify:processing-abort` | N2·N4 [중단](POST `/abort`) 결과 판단(복귀 여부는 재조회 `currentStep` 으로만 · 409·응답 유실·재조회 실패 구분)과 기존 작업 N1 복원 초기값(서버 값만 · 선택지 밖 값 비움) 자동 검증 (브라우저 불필요) |
+| `npm run verify:n6-recovery` | N5 확정 200 응답(세 필드 · 전체 Job 호환 · 모르는 값 null)과 N6 최종 렌더 실패 [중단] → N5 복귀 판단(재조회 `currentStep` 으로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
+| `npm run verify:n6-first-download` | N6 첫 다운로드(완료 기록 POST) 실패 분류·artifactId 재사용·재조회·안내 문구·실제 API 모드 비활성과 취소 사유(cancelReason) 안내 자동 검증 (브라우저 불필요) |
+| `npm run verify:n4-resume` | N4 오류 작업 단위 재시도(POST `/resume` · JOB-05 `jobRetry`) 판단(`jobRetry.available` 만 기준 · 모르는 차단 값 미표시 · 섹션은 순서로 표시 · 결과는 재조회로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-failed-drafts` | N5 번역문 미저장 초안(편집·저장 성공/실패 전이, 실패 칸 집계) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-review-issues` | N5 저장 전 확인 항목 집계(F-CFM-09)·겹침 진단 계산 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-typeset` | N5 HTML/CSS 조판 확정 규칙(역할별 기준 style·원본 폭 배율·사용자 글자 배율·박스 선택·ink overflow 경계와 방향·최종 이미지 경계 이탈 감지·CSS 계약) 순수 함수 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-final-output` | 조판 최종 출력 좌표(include 섹션만 `sectionOrder` 순서로 누적)·최종 이미지 경계 평가·블록 넘침과의 분리·렌더 모델 변환 순수 함수 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/n5-typeset-measurement.spec.ts --project=chromium` | N5 조판 브라우저 측정 엔진(`lib/n5/typeset-measurement.ts`) 검증 — dev 전용 harness `/spike/typeset-measure`에서 실제 줄바꿈·DOM baseline·Canvas ink·Pretendard 로딩을 확인하고 픽셀·clean 문서와 대조 (Chromium, dev 서버·Pretendard CDN 필요) |
 | `npx playwright test e2e/n5-typeset-qa-harness.spec.ts --project=chromium` | 조판 QA 화면(`/spike/typeset-measure`, dev 전용) 검증 — `TypesetBlock` 표시와 측정의 일치, 섹션 제외에 따른 `finalOutputOffset` 변화, 블록 넘침·이미지 이탈, 폰트 미준비·글리프 대체 실패 (Chromium, dev 서버 필요) |
+| `npm run verify:aplus` | A+ 렌더러·디자인·내부 렌더·공개 응답 adapter 순수 검증(`lib/aplus`, 브라우저 불필요) — 규격 사본(aplus-spec@2026-11-24.3)·디자인 JSON(aplus-design@2026-11-30.2) 해시와 생성 파일 바이트 일치, AI 7칸 구성 fixture adapter와 FE 개발용 fixture 분리, 970×300 배치·mirror·규격 거절, 글자 수와 시각 넘침·모듈 경계·겹침, 내부 렌더 입력·판 대조, 공개 조회 응답 Mock(서버 ID·`/blocks` 연결·`appliedFit`·검사 상태·렌더 최신성·판 호환). 자세한 범위는 아래 「A+ 렌더러(개발 단계)」 |
+| `node scripts/generate-aplus-design-files.mjs` | A+ 디자인 JSON(`lib/aplus/design/aplus-design-*.json`)의 원래 텍스트를 `lib/aplus/design/design-files.generated.ts`로 옮긴다 — 디자인 JSON을 바꾸거나 판을 추가한 뒤 실행(생성 파일은 직접 고치지 않는다). `npm run verify:aplus`가 생성 파일과 원본의 바이트·sha256 일치를 확인한다 |
+| `npx playwright test e2e/aplus-render-spike.spec.ts --project=chromium` | A+ 렌더러 개발용 검증 화면(`/spike/aplus-render`, dev 전용 · 사용자 A+ 작업 진입은 비활성) — 실제 GS 모듈 17개·개발용 fixture 렌더, mirror, 화면 배율과 렌더 좌표 분리, 실제 측정 진단(DOM 측정 — 원본 규격의 잉크 측정과 다름), 규격 허용 변형 (Chromium, dev 서버 필요) |
+| `npx playwright test e2e/aplus-review-spike.spec.ts e2e/aplus-review-api-mock.spec.ts --project=chromium` | N5 A+ 모듈 검수 개발 화면(`/spike/aplus-render?view=review&fixture=GS-01`, dev 전용) — 편집용 번호 배지와 템플릿 장식 분리, 텍스트 슬롯 배치 영역 조정(끌기·손잡이·[+][−], 970×300 · 배율 무관), 오류 칩·원문·근거 표시(FE 개발용 데이터 — AI 판정 아님), 로컬 편집·대조용 원본 보기. `fixture=API-MOCK-1~3`은 공개 조회 응답 **Mock**(BE 제안 구조 — 실제 서버 아님)으로 서버 ID 칸·다중 출처 `/blocks` 연결·`appliedFit`·검사 상태·`render.isCurrent`·판 불일치·결과 없음을 본다. **저장·규제 재검사·실제 `/aplus` 요청 미연결 — 로컬 상태만** (Chromium, dev 서버 필요) |
+| `npx playwright test e2e/aplus-dev-screens.spec.ts --project=chromium` | dev 전용 화면 선별 검증 — `/spike/aplus-design`(활성 판·B안 후보 비교, 판마다 iframe), `/spike/aplus-typeset-measure`(A+ 글 칸 측정 — 렌더 DOM 과 위치·높이 대조), `/spike/n5-fit-judgement`(N5 자리 맞춤 판정 표시 시나리오) (Chromium, dev 서버 필요) |
+| `PIXLATE_INTERNAL_RENDER_TOKEN=<임의 값> NEXT_PUBLIC_PIXLATE_FE_REVISION=$(git rev-parse HEAD) npx playwright test e2e/internal-aplus-render.spec.ts --project=chromium` | A+ 내부 렌더 경로(`/internal/aplus-render` · `/internal/aplus-design/{designVersion}.json`) 검증 — 토큰 없음·틀림·ALB 경유 404, 디자인 JSON 바이트·sha256, 지난 판 보존·없는 판 404, 970×300 렌더·글꼴 400·600·700 준비·이미지 decode·크기, 판 불일치·이미지 실패 거절 (Chromium, 같은 토큰으로 띄운 dev 서버 필요) |
 | `npx playwright test e2e/s0-rail.spec.ts --project=chromium` | S0 전역 프로세스 바(N1~N6) 검증 — 위치, 단계 상태, 단계 이동 안내 툴팁, ✕ 나가기·작업 취소 확인창과 실패 처리 (Chromium, dev 서버 필요) |
 | `npx playwright test e2e/processing-error.spec.ts --project=chromium` | N2·N4 전체 실패 화면 검증 — 표시 조건, 부분 실패 구분, 진행률 정지, 미연결 [다시 시도]·[중단], S0 취소 (Chromium, dev 서버 필요) |
 | `npm run verify:library-adapter` | M1 보관함 Adapter(LibraryCard → 카드 ViewModel) 자동 검증 (브라우저 불필요) |
@@ -115,12 +131,14 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:m0-view` | M0 브랜드 선택·H 브랜드 목록 화면 로직(검색·최신순(updatedAt)·대표 로고·워드마크·선택/전체선택) 자동 검증 (브라우저 불필요) |
 | `npm run verify:home-view` | H 홈 사용자 상태별 뷰 판정(랜딩·로그인 후·신규)과 최근 작업 행(GET /library 최신 변경순 4건·「YYYY.MM.DD  HH:mm」) 자동 검증 (브라우저 불필요) |
 | `npm run verify:m2-form` | M2 브랜드 정보 화면 로직(dirty 판정·필수값·변경 항목 열거·로고 파일 형식)과 Brand API Adapter(DTO→ViewModel·바뀐 항목만 PATCH·로고 추가/삭제 계획·저장 뒤 정합·brandId 결정) 자동 검증 (브라우저 불필요) |
+| `npm run verify:m2-errors` | M2 브랜드 이름 검증(빈 값·공백·기호/이모지만 거절)과 서버 오류 해석(새 409 DUPLICATE 필드별 충돌 · 400/422 `details.fields[].loc` · 기존 409 CONFLICT) 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/m2-brand.spec.ts --project=chromium` | M2 브랜드 정보 화면(`/brand`) 화면·항상 편집 상태·dirty·이탈 확인(헤더 이동·로그아웃·뒤로가기) 검증 (MSW Mock, Chromium, dev 서버 필요) |
 | `npx playwright test e2e/m0-brand-select.spec.ts e2e/home.spec.ts e2e/app-header.spec.ts --project=chromium` | M0 브랜드 선택(`/brand/select`)·H 홈(`/home` 랜딩·로그인 후·신규 사용자)·M/H 공통 헤더 Figma 좌표·데이터·대체 표시·반응형 검증 (MSW Mock, Chromium, dev 서버 필요) |
 | `npx playwright test e2e/m2-brand-api.spec.ts --project=chromium` | M2 Brand API 연결(조회·바뀐 항목만 PATCH·로고 POST/DELETE·저장 실패 시 입력 유지·중복 저장 방지·404/없음/여러 브랜드) 검증 — MSW Mock이 실제 계약 모양으로 응답하며 실서버 검증이 아니다 (Chromium, dev 서버 필요) |
 | `npm run verify:msw-flag` | `isApiMockingEnabled()`(MSW on/off SSOT)가 `NEXT_PUBLIC_API_MOCKING` 값 조합에서 `NODE_ENV`와 무관하게 정확히 동작하는지 자동 검증 (브라우저 불필요) |
 | `npm run verify:displayed-progress` | N2·N4 처리 화면 표시 %(관측 단계는 상한만 염·점프·감소 없음·처리 중 100 없음·실패 시 멈춤·완료 응답 뒤 100 표시) 순수 계산 자동 검증 (브라우저 불필요) |
 | `npm run verify:n1-category` | N1 카테고리 트리(GET /master/categories → 트리, 하위 없는 항목만 leaf)와 [다음] 진행 조건 순수 함수 자동 검증 (브라우저 불필요) |
+| `npm run verify:n1-sales-site` | N1 판매 사이트 저장 계약 준비(BE 제안 · OpenAPI 미확정 · 운영 전송 없음) — 목록 조회 실패≠빈 목록·서버 미지원, `salesSite` 속성 없음≠null, 생성 생략·수정 생략(유지)/null(해제), N2 중단 뒤 복원·목록에 없는 값, `details.fields[].loc` 오류 판별 (브라우저 불필요) |
 | `npm run verify:login-form` | G1 로그인 보조 문구 GIF 대비 판별(주황 판별·글자 전환 기준·cover 좌표), 개발용 자동 로그인 제외 경로 순수 함수 자동 검증 (브라우저 불필요) |
 | `npm run verify:auth-session` | 인증 세션 FE 로직 자동 검증 — refresh single-flight·`/auth/me` 계정 확인·`refresh_rotated` 복구 상한·503과 세션 종료 구분·탭 사이 알림(토큰 미포함)·소셜 시작/콜백 중복 방어·로그아웃 전용 처리와 logout pending (브라우저 불필요) |
 | `npm run verify:auth-n5-switch` | N5 섹션 제외/복원 저장 중 계정 전환 검증 — 이전 계정의 늦은 응답·rollback·invalidate 가 새 계정 캐시에 반영되지 않음, 401 뒤 계정이 바뀌면 원 요청을 새 토큰으로 다시 보내지 않음, 같은 계정으로 다시 들어오면 서버 정본을 조회 (실제 QueryClient·인증 실행부, 서버는 fetch 대역, 브라우저 불필요) |
@@ -137,6 +155,24 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run generate:openapi-types` | 최신 OpenAPI 계약(`ai-pixlate.github.io/server/openapi.yaml`)에서 타입 재생성 → `lib/api/generated/openapi.d.ts` (직접 수정 금지, 재실행으로만 갱신) |
 | `npm run make:ruler` | 스파이크용 눈금 테스트 이미지 재생성 |
 | `npm run make:n5-section-fixtures` | N5 실제 계약(v3.4.2, 섹션별 원문/렌더 이미지) mock fixture 이미지 재생성 |
+
+
+## A+ 렌더러(개발 단계)
+
+A+ 모듈(970×300) 렌더러와 N5 A+ 검수 화면은 **개발용 구현**이다. 운영 화면·실제 서버와는 아직 연결하지 않았다.
+
+| 항목 | 현재 값·상태 |
+|---|---|
+| 규격 | `aplus-spec@2026-11-24.3` — server `pipeline/data/aplus/spec.json` 고정 사본(`lib/aplus/spec-source.ts`, sha256 대조). 개발용 v1이며 운영 API 계약이 아니다 |
+| 디자인 | `aplus-design@2026-11-30.2` — `status: release-prototype`(PM 승인 11-30: 이번 릴리스는 시제품 디자인). 렌더러가 쓰던 실제 값을 옮긴 것이며 `undecided` 표시 값(누끼 안쪽 여백·다운로드 여백 등)은 확정값이 아니다. `.1`은 판 보존용으로 남아 있고 파일로는 받을 수 있지만 렌더하지 않는다 |
+| 렌더러 | `aplus-renderer@fe-2026-11-30.1`(`lib/aplus/design-source.ts`). 서버 결과의 `bundleId`는 `fe-<FE 전체 SHA 40자>` |
+| 디자인 JSON 생성 | 운영 이미지에는 `lib/`가 없어 `node scripts/generate-aplus-design-files.mjs`로 원래 텍스트를 생성 파일에 넣는다(재직렬화 없음 — sha256 동일) |
+| 내부 렌더 경로 | `/internal/aplus-render`(`window.__pixlateAplusRender.render(req)`) · `/internal/aplus-design/{designVersion}.json`. typeset 내부 경로와 같은 토큰·ALB 차단 판정을 쓴다. 함수 이름·입력·결과 형식은 **FE 제안**(BE 통합 계약 4-3 제안 필드 기준)이며 BE 확인 전이다. 이미지는 decode·크기만 확인하고 sha256 내용 대조는 하지 않는다(검증 주체 BE 확인 필요) |
+| 공개 조회 응답 | `GET /v1/jobs/{jobId}/aplus` **BE 제안 구조** adapter(`lib/aplus/public-response.ts` · `public-review.ts`). 실제 요청은 보내지 않는다 — 개발 화면은 Mock(`lib/aplus/fixtures/mock/api-mock-*.json`, `_mock` 표시)만 읽는다. 렌더는 `appliedFit`만 쓰고(`aiFit` 대체 없음), 칸 신호는 `check.state=settled`일 때만 최신으로 본다. 판(규격·디자인·렌더러)이 FE와 다르면 그리지 않고 서버 `render.isCurrent`는 그대로 보인다 |
+| 개발 화면 | `/spike/aplus-render`(템플릿 렌더) · `?view=review&fixture=…`(N5 A+ 검수 — GS-01~03 AI fixture · DEV-1~4 FE 개발용 · API-MOCK-1~3 공개 응답 Mock) · `?view=compress`(2차 번역 압축 전후 렌더 비교 — 측정 전용) · `/spike/aplus-design`(디자인 판 비교 — B안 후보는 iframe 안 메모리에만 주입, 개발 전용·비활성) · `/spike/aplus-typeset-measure?fixture=…`(조판 측정). 모두 dev 전용이다 — production 에서는 `proxy.ts` 가 렌더 전에 `/spike` · `/spike/*` 와 성능 검증 harness `/perf` · `/perf/*`(`/perf/long-page`)를 HTTP 404 로 막는다(GET · HEAD · RSC 요청, 쿼리·끝 슬래시 포함). 페이지 안 `notFound()` 는 스트리밍 뒤라 상태 코드를 바꾸지 못해 200 이 나갔었다(Next 문서 loading.md 「Status Codes」, 12-01 확인) |
+| 글꼴 | Pretendard v1.3.9 400·600·700. BE 서버 고정본은 400·600뿐이라 **Bold 700 고정본 추가가 BE에 필요하다** — 그 전에는 서버 렌더러의 요청 허용 목록에 700이 없어 서버에서 글꼴 준비 확인이 실패한다. FE는 700을 600으로 낮추지 않는다 |
+| 개발 측정 한계 | `/spike/aplus-typeset-measure`: 4B 전후 라벨 알약은 안쪽 여백을 뺀 글 자리로 재고 넘침은 고정 슬롯 상자(376×28) 기준(알약 자동 조정 허용 정책 미정) · 4A·7A vcenter 는 개발 경로 전용(`devVariants` — B안 후보 판 비교·측정 화면만, 운영·내부 렌더 경로 비활성, 묶음 높이 252 초과는 too_tall 로 기록) · 서버 고정 글꼴 미확보(개발용 Pretendard로 잼) · AI 조판 측정 호출 계약 · autoAdjust 저장 계약 미확정. 렌더 DOM 좌표 대조만 2/64px(Chromium 1/64px 반올림 2회)를 허용하고, ink 넘침 판정의 허용 오차 0은 그대로다. N5 자동 높이(`lib/n5/auto-height.ts`)는 원본 규격 내부 렌더의 아래 넘침과 N5 겹침 진단에만 쓰고(공통 측정기 · A+ 는 저장/슬롯 상자 네 방향 그대로), 자리 맞춤 판정 표시(`lib/n5/fit-judgement.ts`)는 실제 API·운영 N5 화면에 연결하지 않았다 |
+| 미연결·미확정 | 실제 `/aplus` 조회·슬롯 PATCH·저장, `layoutAdjust`·`fontScale`, 5A color, 오류 모듈 제외·복원, 규제 재검사, N6 산출물 — 모두 미구현(계약 대기). 출시 플래그는 바꾸지 않았다 |
 
 ---
 

@@ -34,7 +34,7 @@ test('Figma 1792:20008 — 1920×1080 헤더 · 필터 · 첫 칸 브랜드 추�
 
   const header = await box(page, 'app-header');
   expect([header.x, header.y, header.width, header.height]).toEqual([0, 0, 1920, 72]);
-  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 선택');
+  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 관리');
   // M0 헤더에는 [브랜드 관리]가 없다(자기 자신)
   await expect(page.getByTestId('app-header-brand')).toHaveCount(0);
   const title = await box(page, 'app-header-title');
@@ -48,11 +48,12 @@ test('Figma 1792:20008 — 1920×1080 헤더 · 필터 · 첫 칸 브랜드 추�
   await expect(page.getByTestId('m0-sort')).toHaveValue('newest');
 
   const grid = await box(page, 'm0-grid');
-  expect([grid.x, grid.y, grid.width]).toEqual([120, 147, 1681]);
+  // Figma 1821:45446 — 폭 1682 · 브랜드 추가 404 + 브랜드 400×3 · 간격 26(1c79079)
+  expect([grid.x, grid.y, grid.width]).toEqual([120, 147, 1682]);
   const add = await box(page, 'brand-add-card');
-  expect([add.x, add.y, add.width, add.height]).toEqual([120, 147, 400, 264]);
+  expect([add.x, add.y, add.width, add.height]).toEqual([120, 147, 404, 264]);
   const first = await box(page, 'brand-card-101');
-  expect([first.x, first.y, first.width, first.height]).toEqual([547, 147, 400, 264]);
+  expect([first.x, first.y, first.width, first.height]).toEqual([550, 147, 400, 264]);
 
   // 카드 내부: padding 16 · 이미지 칸 #F5F5F5 radius 4 · 하단 행 브랜드명 16 · 정보 수정 12 Light
   const slot = await box(page, 'brand-card-slot-101');
@@ -181,10 +182,11 @@ for (const [width, height] of [[1728, 885], [1512, 860], [1440, 900], [1280, 720
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
     const grid = await box(page, 'm0-grid');
     expect(grid.x).toBe(120);
-    expect(grid.width).toBe(width - 239);
+    expect(grid.width).toBe(width - 238);
     const add = await box(page, 'brand-add-card');
     const first = await box(page, 'brand-card-101');
-    expect(add.width).toBe(first.width);
+    // 4열이 같은 비율(404:400)로 줄어든다(1c79079)
+    expect(Math.abs(add.width / first.width - 404 / 400)).toBeLessThan(0.01);
     expect(first.height).toBe(264);
     const ratio = await page.getByTestId('brand-card-logo-101').evaluate((el: HTMLImageElement) => {
       const r = el.getBoundingClientRect();

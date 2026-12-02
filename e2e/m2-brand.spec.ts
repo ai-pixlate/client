@@ -251,7 +251,7 @@ test('변경이 있을 때 헤더 이동은 확인창을 열고, 실제 변경 �
   await page.getByTestId('app-header-brand').click();
   await dialog.getByRole('button', { name: '변경사항 버리고 나가기' }).click();
   await expect(page).toHaveURL(/\/brand\/select$/);
-  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 선택');
+  await expect(page.getByTestId('app-header-title')).toHaveText('브랜드 관리');
 });
 
 test('변경이 없으면 헤더 이동은 바로 된다', async ({ page }) => {
@@ -296,7 +296,7 @@ test('변경이 있을 때 내부 링크 이동도 막고, 버리면 그 링크�
 
 test('변경이 있을 때 브라우저 뒤로가기도 막고, 저장 뒤에는 한 번에 돌아간다', async ({ page }) => {
   allowWrites = true;
-  await page.goto('/');
+  await page.goto('/archive');
   await page.goto('/brand');
   await enterEdit(page);
   await page.getByTestId('m2-name-ko').fill('새 이름');
@@ -318,18 +318,18 @@ test('변경이 있을 때 브라우저 뒤로가기도 막고, 저장 뒤에는
   await page.getByTestId('m2-save').click();
   await expect(status(page)).toHaveAttribute('data-m2-status', 'edit-clean');
   await page.evaluate(() => window.history.back());
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/archive$/);
 });
 
 test('브라우저 뒤로가기에서 변경을 버리면 이전 화면으로 돌아간다', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/archive');
   await page.goto('/brand');
   await enterEdit(page);
   await page.getByTestId('m2-name-ko').fill('새 이름');
   await expect(status(page)).toHaveAttribute('data-m2-status', 'edit-dirty');
   await page.evaluate(() => window.history.back());
   await page.getByRole('button', { name: '변경사항 버리고 나가기' }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/archive$/);
   await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
 });
 

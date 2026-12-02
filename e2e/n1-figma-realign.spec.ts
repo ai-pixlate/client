@@ -279,7 +279,7 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await expect(tabs).toHaveText(['원본 유지', '사이즈 변경']);
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     for (const stale of ['결과물 규격', '원본 사이즈', '사이트 맞춤']) await expect(page.getByText(stale, { exact: true })).toHaveCount(0);
-    await expect(page.getByText('원본 크기와 배치를 유지하고 글자만 번역해요.', { exact: false })).toBeVisible();
+    await expect(page.getByText('올린 이미지의 크기와 배치를 그대로 두고 글자만 번역해요.', { exact: false })).toBeVisible();
 
     const tab = (await tabs.nth(0).boundingBox())!;
     expect(Math.round(tab.height)).toBe(32);
@@ -300,21 +300,11 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await expect(page.getByText('베이직(기본 등록)', { exact: false })).toBeVisible();
     const specs = page.getByRole('radiogroup', { name: '판매처 규격' }).getByRole('radio');
     await expect(specs).toHaveText(['Premium A+(1464 x 600)', 'Basic A+(970 x 300)', 'Basic']);
+    // PRD v3.6.4 F-CH-02 — 템플릿 없는 규격(Premium A+ · Basic)과 커스텀은 보이되 고를 수 없다(e2e/n1-sales-site.spec.ts 1)
     await expect(specs.nth(1)).toHaveAttribute('aria-checked', 'true');
-    await specs.nth(0).click();
-    await expect(specs.nth(0)).toHaveAttribute('aria-checked', 'true');
-    await expect(specs.nth(1)).toHaveAttribute('aria-checked', 'false');
+    await expect(specs.nth(0)).toBeDisabled();
     await expect(page.getByRole('textbox', { name: '가로 크기(px)' })).toHaveCount(0);
-
-    // 커스텀(1093:10290) — W/H만, 판매처 없음
-    await page.getByRole('radio', { name: '커스텀' }).check();
-    await expect(page.getByRole('combobox', { name: '판매처' })).toHaveCount(0);
-    const width = page.getByRole('textbox', { name: '가로 크기(px)' });
-    await expect(width).toHaveValue('80');
-    await expect(page.getByRole('textbox', { name: '세로 크기(px)' })).toHaveValue('80');
-    expect(Math.round((await width.locator('xpath=..').boundingBox())!.height)).toBe(48);
-    await width.fill('12a0');
-    await expect(width).toHaveValue('120');
+    await expect(page.getByRole('radio', { name: '커스텀' })).toBeDisabled();
 
     // Figma에 없는 설명을 평소 레이아웃에 두지 않는다
     await expect(page.getByText('준비 중', { exact: false })).toHaveCount(0);
@@ -324,7 +314,7 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await page.getByRole('tab', { name: '원본 유지' }).click();
     await expect(page.getByRole('radio', { name: '커스텀' })).toHaveCount(0);
     await page.getByRole('tab', { name: '사이즈 변경' }).click();
-    await expect(width).toHaveValue('120');
+    await expect(specs.nth(1)).toHaveAttribute('aria-checked', 'true');
   });
 
   test('사이즈 변경이면 [다음]을 막고 이유를 알리며, 서버 요청 없이 선택을 그대로 둔다', async ({ page }) => {
@@ -365,7 +355,6 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await page.goto('/jobs/new');
     await fillRequired(page);
     await page.getByRole('tab', { name: '사이즈 변경' }).click();
-    await page.getByRole('radio', { name: '커스텀' }).check();
     await page.getByRole('tab', { name: '원본 유지' }).click();
     await expect(page.locator('#n1-size-error')).toHaveCount(0);
     await nextButton(page).click();
@@ -392,7 +381,7 @@ test.describe('[다음] — 보관함에서 진입(brandId 는 GET /brands 로 �
         return originalFetch(input, init);
       };
     });
-    await page.goto('/');
+    await page.goto('/archive');
     await page.getByTestId('library-add-card-link').click();
     await expect(page).toHaveURL(/\/jobs\/new\?brandId=101$/);
     await expect(page.getByTestId('n1-brand-missing')).toHaveCount(0);
@@ -480,10 +469,11 @@ test('analyze 뒤 화면 이동이 늦어도 [다음]을 다시 보낼 수 없�
 test('1920×1080 — Figma 525:3023 주요 좌표', async ({ page }) => {
   await page.goto('/jobs/new');
   const uploader = (await page.getByTestId('n1-image-dropzone').boundingBox())!;
-  // 최신 Figma: 제목 행이 빠지고 작업용 헤더가 생겼다 — 업로더 140/147/1184/873 · 우측 패널 1344/96/516/795 · [다음] y975
-  expect([uploader.x, uploader.y, uploader.width, uploader.height]).toEqual([140, 147, 1184, 873]);
+  // 최신 Figma: 제목 행이 빠지고 작업용 헤더가 생겼다 — 업로더 140/123/1184/897 · 우측 패널 1344/72/516/795 · [다음] y975
+  // (2026-11-30 디자인 결정(헤더 아래 24 여백 제거) — 이전 140/147/1184/873 · 1344/96)
+  expect([uploader.x, uploader.y, uploader.width, uploader.height]).toEqual([140, 123, 1184, 897]);
   const panel = (await page.getByTestId('n1-category-field').locator('xpath=ancestor::div[contains(@class,"overflow-y-auto")][1]').boundingBox())!;
-  expect([panel.x, panel.y, panel.width]).toEqual([1344, 96, 516]);
+  expect([panel.x, panel.y, panel.width]).toEqual([1344, 72, 516]);
   // 패널 아래 동의 문구 높이가 브라우저 글꼴 계측에 따라 조금 달라진다
   expect(Math.abs(panel.height - 795)).toBeLessThanOrEqual(2);
   const consent = (await page.getByTestId('n1-consent').boundingBox())!;
@@ -493,11 +483,11 @@ test('1920×1080 — Figma 525:3023 주요 좌표', async ({ page }) => {
   expect([next.y, next.width, next.height]).toEqual([975, 148, 45]);
   // 12월(PRD F-JOB-07 · F-NAV-01)에는 ✕ 가 없다
   await expect(page.getByTestId('s0-exit')).toHaveCount(0);
-  // 우측 패널 입력칸 — Figma Text Input 474×39, 상품명 입력 top 148, 상품코드 입력 top 226
+  // 우측 패널 입력칸 — Figma Text Input 474×39, 상품명 입력 top 124, 상품코드 입력 top 202(2026-11-30 패널 y72 — 이전 148·226)
   const name = (await page.getByPlaceholder('상품 이름을 입력해주세요').boundingBox())!;
   const code = (await page.getByPlaceholder('상품 코드를 입력해주세요').boundingBox())!;
   expect([name.width, name.height]).toEqual([474, 39]);
-  expect(Math.abs(name.y - 148)).toBeLessThanOrEqual(1);
-  expect(Math.abs(code.y - 226)).toBeLessThanOrEqual(2); // 라벨 글꼴 계측 차이(브라우저별)
+  expect(Math.abs(name.y - 124)).toBeLessThanOrEqual(1);
+  expect(Math.abs(code.y - 202)).toBeLessThanOrEqual(2); // 라벨 글꼴 계측 차이(브라우저별)
   await page.screenshot({ path: test.info().outputPath('n1-1920x1080.png') });
 });

@@ -54,6 +54,10 @@ const CASES: Case[] = [
   { name: '한국어 공백 없음 320px', text: KO_NO_SPACE, width: 320, height: 120, style: { ...BODY_STYLE, align: 'right' } },
   { name: '일본어 가나 공백 없음 240px', text: JA_KANA, width: 240, height: 120, style: BODY_STYLE },
   { name: '명시적 개행', text: 'first line\nsecond line', width: 480, height: 60, style: BODY_STYLE },
+  // 혼합 글꼴(2026-12-01 GS-01 N6) — U+2217 ∗ 는 Pretendard 에 없다. glyph-fallback 만으로 실패하지 않고 N5 와 같은 결과여야 한다
+  { name: '혼합 a∗ value body', text: 'Brightness a\u2217 value increased', width: 480, height: 60, style: BODY_STYLE },
+  { name: '혼합 줄 첫 글자 body', text: '\u2217one \u2217two \u2217three \u2217four \u2217five', width: 70, height: 160, style: BODY_STYLE },
+  { name: '혼합 여러 줄 title 600', text: 'a\u2217 value with b\u2217 and c\u2217 across lines', width: 200, height: 200, style: TITLE_STYLE },
 ];
 
 const SECTION = { sectionId: 9001, width: 600, height: 400 };
@@ -156,11 +160,12 @@ test.describe('render 계약', () => {
       reason: 'background-failed',
     });
     await expect(page.locator('[data-render-section]')).toHaveCount(0);
-    // Pretendard 에 없는 한자는 대체 폰트로 측정하지 않는다
-    expect(await render(page, { ...SECTION, backgroundUrl: WHITE_PNG, blocks: [renderBlock({ ...c, text: '実際の改行' })] })).toMatchObject({
-      ok: false,
-      reason: 'measurer-failed',
-    });
+    // Pretendard 에 없는 글자(한자 · U+2217)는 대체 폰트로 그린 그대로 성공한다 — glyph-fallback 은 실패 사유가 아니다(2026-12-01)
+    expect(await render(page, { ...SECTION, backgroundUrl: WHITE_PNG, blocks: [renderBlock({ ...c, text: '実際の改行 a\u2217 value' })] })).toMatchObject({ ok: true });
+    // 어떤 폰트로도 그리지 못하는 글자(.notdef)는 계속 실패다
+    const missing = await render(page, { ...SECTION, backgroundUrl: WHITE_PNG, blocks: [renderBlock({ ...c, text: 'a\u0379 value' })] });
+    expect(missing).toMatchObject({ ok: false, reason: 'measurer-failed' });
+    expect(missing.ok ? '' : missing.detail).toContain('glyph-missing');
     await expect(page.locator('[data-render-section]')).toHaveCount(0);
   });
 
@@ -177,6 +182,53 @@ test.describe('render 계약', () => {
     expect(results[1]).toMatchObject({ ok: false, reason: 'busy' });
     await expect(page.locator('[data-render-section]')).toHaveAttribute('data-render-section', '1');
   });
+});
+
+/** 이 spec 의 별도 계산 — ink.bottom > y + min(줄 상자 높이, 섹션 높이 − y), 허용 오차 0 */
+function autoHeightBottom(m: TypesetMeasureSuccess, textHeightPx: number, sectionHeight: number): boolean {
+  if (!m.ink) return false;
+  return m.ink.bottom > m.bbox.y + Math.min(textHeightPx, sectionHeight - m.bbox.y);
+}
+
+test('원본 규격 아래 넘침은 자동 높이 기준이다(저장 박스 높이와 무관 · 섹션 하단에서 제한 · 측정기 상자 판정은 그대로)', async ({ page, context }) => {
+  const n5 = await context.newPage();
+  await n5.goto('/spike/typeset-measure');
+  await expect(n5.getByTestId('typeset-harness-status')).toHaveAttribute('data-ready', 'true');
+  expect(await n5.evaluate(() => window.__pixlateTypeset!.open())).toEqual({ ok: true });
+  await openRenderer(page);
+  const text = 'Premium cotton blend fabric keeps you comfortable all day long';
+  const run = async (box: { x: number; y: number; w: number; h: number }) => {
+    const internal = await render(page, { ...SECTION, backgroundUrl: WHITE_PNG, blocks: [{ blockId: 1, revision: 1, text, box, style: BODY_STYLE }] });
+    if (!internal.ok) throw new Error(`${internal.reason}: ${internal.detail}`);
+    const harness = await n5.evaluate(
+      (i) => window.__pixlateTypeset!.measure(i),
+      { text, role: 'body', sourceImageWidth: SECTION.width, userFontScale: 1, bbox: { x: box.x, y: box.y, width: box.w, height: box.h }, textAlign: 'left', serverStyle: BODY_STYLE } as TypesetMeasureInput,
+    );
+    if (!harness.ok) throw new Error(harness.reason);
+    return { block: internal.blocks[0], harness };
+  };
+  // 1) 저장 높이(10)가 실제 글보다 작다 — 공통 측정기(상자 판정)는 아래 넘침, 원본 규격 내부 렌더는 넘침 아님. bbox 는 저장 박스 그대로
+  const small = await run({ x: 24, y: 32, w: 200, h: 10 });
+  expect(small.harness.overflow.bottom).toBe(true);
+  expect(small.block.measure.overflow.bottom).toBe(false);
+  expect(small.block.measure.bbox.height).toBe(10);
+  expect(small.block.textHeightPx!).toBeGreaterThan(10);
+  // 2) 과거 수동 높이(300)가 커도 판정 높이는 글 높이다 — 결과는 같은 글 · 같은 폭이면 저장 높이와 무관하다
+  const tall = await run({ x: 24, y: 32, w: 200, h: 300 });
+  expect(tall.block.measure.overflow).toEqual(small.block.measure.overflow);
+  // 3) 섹션 아래 가까이 — 자동 높이가 섹션 하단(400 − y)에서 잘려 ink 가 넘친다
+  const clipped = await run({ x: 24, y: 380, w: 200, h: 10 });
+  expect(clipped.block.textHeightPx!).toBeGreaterThan(SECTION.height - 380);
+  expect(clipped.block.measure.overflow.bottom).toBe(true);
+  // 좌·우·위는 측정기 값 그대로
+  for (const r of [small, tall, clipped]) {
+    expect({ l: r.block.measure.overflow.left, r: r.block.measure.overflow.right, t: r.block.measure.overflow.top }).toEqual({
+      l: r.harness.overflow.left,
+      r: r.harness.overflow.right,
+      t: r.harness.overflow.top,
+    });
+  }
+  console.log(`[auto-height] small h=${small.block.textHeightPx} clipped ink.bottom=${clipped.block.measure.ink?.bottom}`);
 });
 
 test('N5 측정 경로와 내부 renderer 의 조판 결과가 같다(영어 경계 폭·CJK 공백 없음)', async ({ page, context }) => {
@@ -217,12 +269,14 @@ test('N5 측정 경로와 내부 renderer 의 조판 결과가 같다(영어 경
       fontPx: m.fontPx,
       lineCount: m.lines.length,
       lines: m.lines.map((l) => l.text),
-      overflow: m.overflow,
+      overflow: { left: m.overflow.left, right: m.overflow.right, top: m.overflow.top },
       blockRect: m.blockRect,
       ink: m.ink,
     });
-    console.log(`[${c.name}] N5 ${n5Measure.lines.length}줄 / 내부 ${block.measure.lines.length}줄 fontPx=${block.measure.fontPx} h=${block.textHeightPx}`);
+    console.log(`[${c.name}] N5 ${n5Measure.lines.length}줄 / 내부 ${block.measure.lines.length}줄 fontPx=${block.measure.fontPx} h=${block.textHeightPx} bottom N5(box)=${n5Measure.overflow.bottom} 내부(auto)=${block.measure.overflow.bottom}`);
     expect(summary(block.measure), c.name).toEqual(summary(n5Measure));
+    // 아래 넘침은 원본 규격 자동 높이 기준 — 같은 측정값(N5 ink · 글 높이)으로 이 spec 에서 따로 계산한 값과 같다
+    expect(block.measure.overflow.bottom, c.name).toBe(autoHeightBottom(n5Measure, n5Result.textHeightPx, SECTION.height));
     expect(block.textHeightPx, c.name).toBe(n5Result.textHeightPx);
     // 촬영 대상 DOM 도 같은 줄바꿈인지
     expect(await domLines(page, 1), c.name).toEqual(n5Measure.lines.map((l) => l.text));

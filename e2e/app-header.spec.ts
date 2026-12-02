@@ -8,7 +8,7 @@ import { test, expect } from '@playwright/test';
 test.use({ viewport: { width: 1920, height: 1080 } });
 
 test('M1 헤더 — Figma 좌표(로고 124/12 102×48 · 우측 1539/24 257×24)와 이동 링크', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/archive');
   const home = (await page.getByTestId('app-header-home').boundingBox())!;
   expect([home.x, home.y, home.width, home.height]).toEqual([124, 12, 102, 48]);
   const actions = (await page.getByTestId('app-header-actions').boundingBox())!;
@@ -20,7 +20,7 @@ test('M1 헤더 — Figma 좌표(로고 124/12 102×48 · 우측 1539/24 257×24
 });
 
 test('[내 계정] 드롭다운은 작업용 헤더와 같은 컴포넌트다 — 열고 Escape 로 닫으면 버튼으로 포커스가 돌아간다', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/archive');
   const account = page.getByTestId('job-header-account');
   await account.click();
   await expect(account).toHaveAttribute('aria-expanded', 'true');
@@ -30,7 +30,7 @@ test('[내 계정] 드롭다운은 작업용 헤더와 같은 컴포넌트다 �
   await expect(account).toBeFocused();
 });
 
-for (const path of ['/', '/brand/select', '/brand', '/home']) {
+for (const path of ['/archive', '/brand/select', '/brand', '/home']) {
   test(`${path} 헤더 [로그아웃] → G1(/login)`, async ({ page }) => {
     await page.goto(path);
     await page.getByTestId('account-logout').click();

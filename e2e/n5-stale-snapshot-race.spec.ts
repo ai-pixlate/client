@@ -46,9 +46,10 @@ async function instrument(page: Page) {
         const id = Number(patch[1]);
         const requestRevision = JSON.parse(String(init?.body ?? '{}')).revision;
         if (race.failPatch === id) {
-          race.patches.push({ id, requestRevision, status: 500, responseRevision: null });
-          return new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'mock 실패', retryable: true, traceId: 't' } }), {
-            status: 500,
+          // 저장 거절 — 503 SERVICE_UNAVAILABLE 은 아무것도 적용하지 않았다(저장 공통 계약). 500 은 결과 불명이라 같은 키로 다시 보내고 잠근다(093744e)
+          race.patches.push({ id, requestRevision, status: 503, responseRevision: null });
+          return new Response(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'mock 거절', retryable: true, traceId: 't' } }), {
+            status: 503,
             headers: { 'Content-Type': 'application/json' },
           });
         }
@@ -162,7 +163,7 @@ test('A·B. PATCH 전에 시작한 snapshot 은 화면을 덮지 않고(새 문�
   await expect(textLayer).toContainText('세 번째 저장');
 });
 
-test('C. PATCH 실패(500) — 이전 snapshot 이 늦게 와도 초안 유지 · 저장 성공으로 다루지 않음 · confirm 0', async ({ page }) => {
+test('C. PATCH 거절(503 SERVICE_UNAVAILABLE) — 이전 snapshot 이 늦게 와도 초안 유지 · 저장 성공으로 다루지 않음 · confirm 0', async ({ page }) => {
   await reachN5(page);
   await instrument(page);
   const editor = page.getByTestId(`n5-block-editor-${BLOCK}`);
@@ -173,7 +174,10 @@ test('C. PATCH 실패(500) — 이전 snapshot 이 늦게 와도 초안 유지 �
   await editor.scrollIntoViewIfNeeded();
   await editor.fill('실패할 초안');
   await page.getByTestId(`n5-block-save-${BLOCK}`).click();
-  await expect.poll(async () => (await race(page)).patches.filter((p) => p.id === BLOCK && p.status === 500).length).toBe(1);
+  await expect.poll(async () => (await race(page)).patches.filter((p) => p.id === BLOCK && p.status === 503).length).toBe(1);
+  // 거절은 결과 불명이 아니다 — 같은 키 재전송·결과 확인 잠금이 없고 칸이 바로 다시 저장 가능해진다
+  await expect(page.getByTestId(`n5-block-save-${BLOCK}`)).toHaveText('확인');
+  await expect(page.getByTestId('n5-uncertain-save-notice')).toHaveCount(0);
 
   await releaseHeld(page);
   await expect.poll(async () => (await race(page)).released).toBe(true);

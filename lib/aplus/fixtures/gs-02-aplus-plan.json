@@ -1,0 +1,329 @@
+{
+  "schema_version": "1",
+  "status": "ok",
+  "slots": [
+    {
+      "slot": 1,
+      "template": "1A",
+      "why": "제품 본품 단독 이미지를 중심으로 제품명을 강조하기 위해 1A 선정",
+      "module": {
+        "schema_version": "1",
+        "template": "1A",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "celimax Retinal Shot Booster",
+          "origin_block_keys": [
+            "GS-02_007__sec_1_03/blk_003"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "GS-02_007__sec_1_03",
+          "bbox": {
+            "x": 0,
+            "y": 425,
+            "w": 822,
+            "h": 1161
+          },
+          "fit": "contain",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "GS-02_007__sec_1_03"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 2,
+      "template": "2A",
+      "why": "짧은 체크 문구 형태의 4가지 핵심 효능 포인트로 구성되어 2A 선정",
+      "module": {
+        "schema_version": "1",
+        "template": "2A",
+        "layout": "default",
+        "mode": null,
+        "mirror": true,
+        "label": null,
+        "headline": {
+          "text": "Deeply and thoroughly absorbed, delivering results beyond specialized skin treatments",
+          "origin_block_keys": [
+            "GS-02_006__sec_1_01/blk_001"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "GS-02_007__sec_1_02",
+          "bbox": {
+            "x": 0,
+            "y": 528,
+            "w": 830,
+            "h": 1388
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "+ Pores",
+              "origin_block_keys": [
+                "GS-02_006__sec_1_01/blk_004"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "+ Deep Elasticity",
+              "origin_block_keys": [
+                "GS-02_006__sec_1_01/blk_005"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "+ Stratum Corneum Pigmentation",
+              "origin_block_keys": [
+                "GS-02_006__sec_1_01/blk_002"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "+ Wrinkles & Lifting",
+              "origin_block_keys": [
+                "GS-02_006__sec_1_01/blk_003"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [
+        "GS-02_006__sec_1_01"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 3,
+      "template": "3A",
+      "why": "핵심 원료인 핀홀 스피큘 성분 설명과 현미경 사진을 강조하기 위해 3A 선정",
+      "module": {
+        "schema_version": "1",
+        "template": "3A",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": {
+          "text": "KEY INGREDIENT",
+          "origin_block_keys": []
+        },
+        "headline": {
+          "text": "Pinhole (Hollow Core) Spicule",
+          "origin_block_keys": [
+            "GS-02_006__sec_1_02/blk_002"
+          ]
+        },
+        "subheadline": null,
+        "body": {
+          "text": "Designed with a hollow center, the pinhole spicules evenly deliver active ingredients deeper into the skin along their inner channels.",
+          "origin_block_keys": [
+            "GS-02_006__sec_1_02/blk_003"
+          ]
+        },
+        "image": {
+          "section_key": "GS-02_006__sec_1_02",
+          "bbox": {
+            "x": 0,
+            "y": 631,
+            "w": 830,
+            "h": 584
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "GS-02_006__sec_1_02"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 4,
+      "template": "4A",
+      "why": "892% 흡수 깊이 개선이라는 핵심 임상 데이터 그래프를 크게 강조하기 위해 4A 선정",
+      "module": {
+        "schema_version": "1",
+        "template": "4A",
+        "layout": "default",
+        "mode": null,
+        "mirror": true,
+        "label": null,
+        "headline": {
+          "text": "892.35% Improvement in Absorption Depth",
+          "origin_block_keys": [
+            "GS-02_004__sec_1_02/blk_001"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "GS-02_005__sec_1_01",
+          "bbox": {
+            "x": 54,
+            "y": 46,
+            "w": 718,
+            "h": 684
+          },
+          "fit": "contain",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "GS-02_004__sec_1_02"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 5,
+      "template": null,
+      "why": "연계 제품이 1종만 있어 5B 최소 항목 수(2개)를 채울 수 없고 색상 옵션이 없어 비움",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 6,
+      "template": "6B",
+      "why": "번호 없는 줄글 형태의 사용법 설명과 도포 사진으로 구성되어 6B prose 레이아웃 선정",
+      "module": {
+        "schema_version": "1",
+        "template": "6B",
+        "layout": "prose",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "How to Use",
+          "origin_block_keys": [
+            "GS-02_014__sec_1_02/blk_001"
+          ]
+        },
+        "subheadline": null,
+        "body": {
+          "text": "At the final step of your evening skincare routine, take an appropriate amount, apply a thin layer onto areas of concern, and allow it to absorb to finish.",
+          "origin_block_keys": [
+            "GS-02_014__sec_1_02/blk_006"
+          ]
+        },
+        "image": {
+          "section_key": "GS-02_014__sec_1_02",
+          "bbox": {
+            "x": 0,
+            "y": 64,
+            "w": 830,
+            "h": 1004
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "GS-02_014__sec_1_02"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 7,
+      "template": "7A",
+      "why": "455일간의 제품 개발 이야기와 연구 사진을 담은 긴 브랜드 스토리로 7A 선정",
+      "module": {
+        "schema_version": "1",
+        "template": "7A",
+        "layout": "default",
+        "mode": null,
+        "mirror": true,
+        "label": {
+          "text": "OUR STORY",
+          "origin_block_keys": []
+        },
+        "headline": {
+          "text": "Retinal Shot Tightening Booster Product Development Story",
+          "origin_block_keys": [
+            "GS-02_014__sec_1_10/blk_001"
+          ]
+        },
+        "subheadline": null,
+        "body": {
+          "text": "Over an approximately 455-day development period, we consulted various research papers and study data to address the root causes of enlarged pores and different types of wrinkles caused by loss of skin elasticity, ultimately creating the 'Retinal Shot Tightening Booster.'",
+          "origin_block_keys": [
+            "GS-02_014__sec_1_11/blk_017"
+          ]
+        },
+        "image": {
+          "section_key": "GS-02_014__sec_1_11",
+          "bbox": {
+            "x": 0,
+            "y": 148,
+            "w": 830,
+            "h": 532
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "GS-02_014__sec_1_10",
+        "GS-02_014__sec_1_11"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    }
+  ],
+  "checked": {
+    "input_fingerprint": "a5afc313a60f60b4836bdafaef465053ce9c706a121335fbce2a586695d194a7",
+    "spec_version": "aplus-spec@2026-11-24.3",
+    "llm_called": true
+  },
+  "error": null
+}

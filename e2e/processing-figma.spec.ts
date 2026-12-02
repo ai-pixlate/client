@@ -35,8 +35,8 @@ const nearBox = (box: { x: number; y: number; width: number; height: number }, e
 for (const c of [
   // Figma x/y/w/h. 로그(「Frame 300」)는 두 화면 모두 패널 세로 가운데(중심 y 558.5)라 높이만 다르다.
   // groupHeights: 「N2 / Step List」 Step 칸 높이(위아래 12 + 번호·label·상태 줄, 세로 gap 4)
-  { step: 'N2', title: '이미지 분석', logLabel: 'ANALYSIS LOG', log: [1397, 273, 403, 571], groupHeights: [122, 80, 80] },
-  { step: 'N4', title: '번역 중', logLabel: 'TRANSLATION LOG', log: [1397, 243.5, 403, 630], groupHeights: [101, 80, 80, 80] },
+  { step: 'N2', title: '이미지 분석', logLabel: 'ANALYSIS LOG', log: [1397, 261, 403, 571], groupHeights: [122, 80, 80] },
+  { step: 'N4', title: '번역 중', logLabel: 'TRANSLATION LOG', log: [1397, 231.5, 403, 630], groupHeights: [101, 80, 80, 80] },
 ] as const) {
   test(`${c.step} — Pretendard 굵기와 패널·비주얼·구분선·로그 위치가 Figma와 같다`, async ({ page }) => {
     await openStep(page, c.step);
@@ -53,9 +53,11 @@ for (const c of [
     await expect(page.getByText('전체 분석', { exact: true })).toHaveCount(0);
     await expect(page.getByTestId('processing-visual').locator('p')).toHaveCount(1);
 
-    nearBox((await page.getByTestId('processing-panel').boundingBox())!, [120, 96, 1740, 924], 'panel');
-    nearBox((await page.getByTestId('processing-visual').boundingBox())!, [188, 266, 1044, 589], 'visual');
-    nearBox((await page.getByTestId('processing-divider').boundingBox())!, [1316, 266, 1, 589], 'divider');
+    // 2026-11-30 디자인 결정(헤더 아래 24 여백 제거) — Figma 1821:46419 · 1821:48003 패널 120/72/1740×948(이전 y96·924)
+    nearBox((await page.getByTestId('processing-panel').boundingBox())!, [120, 72, 1740, 948], 'panel');
+    // 비주얼·구분선 — Figma 패널 안 y170 → 242(이전 266)
+    nearBox((await page.getByTestId('processing-visual').boundingBox())!, [188, 242, 1044, 589], 'visual');
+    nearBox((await page.getByTestId('processing-divider').boundingBox())!, [1316, 242, 1, 589], 'divider');
     nearBox((await page.getByTestId('processing-log').boundingBox())!, c.log, 'log');
 
     // 단계 목록(Figma 1821:46431 · 1821:48015) — 묶음 개수·높이, 목록 → 진행률 숫자 간격(54)

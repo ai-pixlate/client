@@ -14,6 +14,10 @@ import { M2_MOCK_BRAND, M2_MOCK_BRAND_ID, M2_MOCK_LOGOS } from '@/lib/mock-api/m
 //   create-response-lost(서버는 만들었지만 응답 유실) · create-lost-not-created(서버에 닿기 전 유실 — 만들지 않음)
 //   create-lost-list-fail(응답 유실 + 그 뒤 첫 목록 조회 실패) · create-other-tab(입력하는 사이 다른 탭이 등록) · list-fail(목록 조회 500)
 //   create-* 는 브랜드 0개 계정에서 시작한다(신규 등록 흐름).
+// 새 브랜드 오류 계약(BE 합의 · 서버 구현·배포 전)을 흉내 내는 시나리오 — FE 사전 확인으로는 보이지 않는 서버 판정이다:
+//   create-duplicate-fields · save-duplicate-fields: 409 DUPLICATE · details.reason=brand_name_duplicate · 한글명·영문명이 서로 다른 기존 브랜드와 겹침
+//   create-validation-400: 새 계약 400 VALIDATION_ERROR · details.fields[] 두 이름 모두
+//   create-validation-422: 기존 서버 422 VALIDATION_ERROR · details.fields[] 두 이름 모두
 // ─────────────────────────────────────────────────────────────────
 
 type M2Scenario =
@@ -33,6 +37,10 @@ type M2Scenario =
   | 'create-lost-not-created'
   | 'create-lost-list-fail'
   | 'create-other-tab'
+  | 'create-duplicate-fields'
+  | 'save-duplicate-fields'
+  | 'create-validation-400'
+  | 'create-validation-422'
   | 'list-fail';
 
 function scenarioOf(referrer: string): M2Scenario | null {
@@ -46,6 +54,44 @@ function scenarioOf(referrer: string): M2Scenario | null {
 
 function errorJson(status: number, code: string, message: string, retryable = false) {
   return HttpResponse.json({ error: { code, message, retryable, details: null, traceId: `mock-trace-${Date.now()}` } }, { status });
+}
+
+/** 새 계약 409 DUPLICATE — 한글명은 301, 영문명은 302 와 겹친다(서로 다른 기존 브랜드) */
+function duplicateFieldsJson() {
+  return HttpResponse.json(
+    {
+      error: {
+        code: 'DUPLICATE',
+        message: 'brand name duplicate',
+        retryable: false,
+        details: {
+          reason: 'brand_name_duplicate',
+          conflicts: [
+            { field: 'nameKo', loc: ['body', 'nameKo'], brandId: 301, brandNameKo: '겹치는 한글 브랜드', brandNameEn: 'Ko Owner' },
+            { field: 'nameEn', loc: ['body', 'nameEn'], brandId: 302, brandNameKo: '영문 주인 브랜드', brandNameEn: 'En Owner' },
+          ],
+        },
+        traceId: `mock-trace-${Date.now()}`,
+      },
+    },
+    { status: 409 },
+  );
+}
+
+/** 이름 두 칸의 필드 오류 — 새 계약 400 · 기존 서버 422 가 같은 details.fields[].loc 모양이다(msg 는 FE 가 읽지 않는다) */
+function nameFieldsValidationJson(status: 400 | 422) {
+  return HttpResponse.json(
+    {
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'request validation failed',
+        retryable: false,
+        details: { fields: [{ loc: ['body', 'nameKo'], msg: 'invalid' }, { loc: ['body', 'nameEn'], msg: 'invalid' }] },
+        traceId: `mock-trace-${Date.now()}`,
+      },
+    },
+    { status },
+  );
 }
 
 let brand: ApiBrand = { ...M2_MOCK_BRAND };
@@ -134,6 +180,9 @@ export const m2BrandHandlers = [
     if (scenario === 'create-slow') await delay(1500);
     if (scenario === 'create-fail') return errorJson(500, 'INTERNAL_ERROR', 'mock brand create failure', true);
     if (scenario === 'create-conflict') return errorJson(409, 'CONFLICT', 'brand already exists');
+    if (scenario === 'create-duplicate-fields') return duplicateFieldsJson();
+    if (scenario === 'create-validation-400') return nameFieldsValidationJson(400);
+    if (scenario === 'create-validation-422') return nameFieldsValidationJson(422);
     // 서버에 닿기 전 유실 — 아무것도 만들지 않고 네트워크 오류
     if (scenario === 'create-lost-not-created') return HttpResponse.error();
     const body = (await request.json().catch(() => null)) as Partial<ApiBrandCreate> | null;
@@ -177,6 +226,7 @@ export const m2BrandHandlers = [
     if (scenario === 'save-fail') return errorJson(500, 'INTERNAL_ERROR', 'mock brand update failure', true);
     // FE 사전 확인을 지난 동시 수정 — 서버만 아는 겹침(409)을 흉내 낸다
     if (scenario === 'save-conflict') return errorJson(409, 'CONFLICT', 'brand name already exists');
+    if (scenario === 'save-duplicate-fields') return duplicateFieldsJson();
     const body = (await request.json()) as ApiBrandUpdate;
     if ('nameEn' in body && (body.nameEn == null || body.nameEn.trim() === '')) return errorJson(400, 'VALIDATION_ERROR', 'nameEn is required');
     const id = Number(params.brandId);

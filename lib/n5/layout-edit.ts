@@ -67,6 +67,11 @@ export function resizeBoxWithinSection(
   handle: ResizeHandle,
   delta: Point,
   section: Size,
+  /**
+   * 폭 하한 — 가장 긴 단어 폭(PRD F-CFM-15 ⑮ 「손잡이가 거기서 멈춤」). 손잡이 반대쪽 변을 고정하고 그 폭에서 멈춘다.
+   * 처음부터 이보다 좁은 박스는 더 좁히지 않을 뿐 넓히지 않는다(하한 = min(minWidth, 시작 폭)). 없으면 하한 없음
+   */
+  minWidth?: number | null,
 ): BoundingBox | null {
   let left = start.x;
   let top = start.y;
@@ -74,6 +79,13 @@ export function resizeBoxWithinSection(
   let bottom = start.y + start.height;
   if (handle.includes('w')) left = clamp(left + delta.x, 0, section.width);
   if (handle.includes('e')) right = clamp(right + delta.x, 0, section.width);
+  if (minWidth != null && Number.isFinite(minWidth) && minWidth > 0) {
+    const floor = Math.min(minWidth, start.width);
+    if (right - left < floor) {
+      if (handle.includes('w')) left = right - floor;
+      else if (handle.includes('e')) right = left + floor;
+    }
+  }
   if (handle.includes('n')) top = clamp(top + delta.y, 0, section.height);
   if (handle.includes('s')) bottom = clamp(bottom + delta.y, 0, section.height);
   const width = right - left;
@@ -96,30 +108,25 @@ export function nextUserScale(currentScale: number, step: number, direction: 'in
   return Math.round(raw * 1e9) / 1e9;
 }
 
-/**
- * [+][-] 의 기준점이 되는 글자 정렬. 윗변은 항상 고정이고 높이는 아래로 변한다.
- * left = 왼쪽 위, center = 위 가운데, right = 오른쪽 위. 손잡이 크기 조절(반대 변 고정)과 다른 규칙이다.
- * anchor 공식은 저장 계약이 아니라 FE 구현 규칙이다.
- */
+/** 글자 정렬(렌더 입력 style.align) — 조판에서 쓴다. [+][-] 의 기준점은 정렬과 무관하게 영역 중심이다(PRD v3.6.4 F-CFM-15) */
 export type N5TextAlign = 'left' | 'center' | 'right';
 
 /**
- * [+][-] — 박스와 글자 배율을 같은 비율(nextScale / currentScale)로 바꾼다.
- * 정렬 기준점을 유지하고, 섹션 경계를 넘으면 크기는 그대로 둔 채 가능한 만큼만 안쪽으로 밀어 넣는다.
- * 새 크기가 섹션보다 크거나(같으면 허용) 0 이하이면 null — 그 조작은 할 수 없다.
+ * [+][-] — 박스와 글자 배율을 같은 비율(nextScale / currentScale)로 바꾼다(PRD v3.6.4 F-CFM-15).
+ * 현재 영역의 중심을 기준으로 커지고 줄어든다(가로·세로 모두). 섹션 경계를 넘으면 크기는 그대로 둔 채 넘는 만큼만 안쪽으로 민다.
+ * 새 크기가 섹션보다 크거나(같으면 허용) 0 이하이면 null — 그 조작은 할 수 없다(버튼 비활성). 자동 조판의 글자 하한은 쓰지 않는다.
+ * 손잡이 크기 조절(반대 변 고정 · 글자 크기 유지)과 다른 규칙이다. 기준점 공식은 저장 계약이 아니라 FE 구현 규칙이다.
  */
 export function scaleBoxAndFont({
   box,
   currentScale,
   nextScale,
   section,
-  align,
 }: {
   box: BoundingBox;
   currentScale: number;
   nextScale: number;
   section: Size;
-  align: N5TextAlign;
 }): BoundingBox | null {
   if (!(currentScale > 0) || !(nextScale > 0)) return null;
   const ratio = nextScale / currentScale;
@@ -127,10 +134,9 @@ export function scaleBoxAndFont({
   const height = box.height * ratio;
   if (!(width > 0) || !(height > 0)) return null;
   if (width > section.width || height > section.height) return null;
-  const anchoredX = align === 'left' ? box.x : align === 'right' ? box.x + box.width - width : box.x + (box.width - width) / 2;
   return {
-    x: clamp(anchoredX, 0, section.width - width),
-    y: clamp(box.y, 0, section.height - height),
+    x: clamp(box.x + (box.width - width) / 2, 0, section.width - width),
+    y: clamp(box.y + (box.height - height) / 2, 0, section.height - height),
     width,
     height,
   };
@@ -150,10 +156,9 @@ export function stepFontScale(
   { bbox, fontScale }: N5FontScaleValue,
   direction: 'increase' | 'decrease',
   section: Size,
-  align: N5TextAlign,
 ): N5FontScaleValue | null {
   const nextScale = nextUserScale(fontScale, N5_FONT_SCALE_STEP, direction);
-  const nextBox = scaleBoxAndFont({ box: bbox, currentScale: fontScale, nextScale, section, align });
+  const nextBox = scaleBoxAndFont({ box: bbox, currentScale: fontScale, nextScale, section });
   return nextBox ? { bbox: nextBox, fontScale: nextScale } : null;
 }
 
@@ -167,15 +172,15 @@ interface ScaleStepInput {
 /** [+] 가능 여부 — 확대 후보가 섹션 폭·높이를 넘으면 false. 다른 블록과의 겹침은 보지 않는다. */
 export function canIncreaseScale({ box, currentScale, step, section }: ScaleStepInput): boolean {
   const nextScale = nextUserScale(currentScale, step, 'increase');
-  // 가능 여부는 크기만 본다 — 위치는 기준점과 무관하게 항상 안쪽으로 맞출 수 있다
-  return scaleBoxAndFont({ box, currentScale, nextScale, section, align: 'left' }) !== null;
+  // 가능 여부는 크기만 본다 — 위치는 항상 안쪽으로 맞출 수 있다
+  return scaleBoxAndFont({ box, currentScale, nextScale, section }) !== null;
 }
 
 /** [-] 가능 여부 — 기술 조건(배율·폭·높이 > 0)만 본다. 제품 최소 크기는 없다. */
 export function canDecreaseScale({ box, currentScale, step, section }: ScaleStepInput): boolean {
   const nextScale = nextUserScale(currentScale, step, 'decrease');
-  // 가능 여부는 크기만 본다 — 위치는 기준점과 무관하게 항상 안쪽으로 맞출 수 있다
-  return scaleBoxAndFont({ box, currentScale, nextScale, section, align: 'left' }) !== null;
+  // 가능 여부는 크기만 본다 — 위치는 항상 안쪽으로 맞출 수 있다
+  return scaleBoxAndFont({ box, currentScale, nextScale, section }) !== null;
 }
 
 /**
@@ -309,7 +314,7 @@ export const N5_AUTO_HEIGHT_EPSILON_PX = 0.5;
 
 /**
  * Auto Height — 줄바꿈 결과가 요구하는 높이로 박스를 맞춘다. 윗변·좌우는 그대로다.
- * 박스는 섹션을 넘지 않는다는 기존 규칙(F-CFM-15)을 유지해 아래 경계까지만 늘리고, 모자란 높이는 overflow 로 알린다.
+ * 박스는 섹션을 넘지 않는다는 기존 규칙(F-CFM-15)을 유지해 아래 경계까지만 늘리고, 모자란 높이는 overflow 로 알린다(허용 오차 0).
  * 글자를 줄이거나 자르지 않는다. 호출부는 needed 를 브라우저 측정값으로 넘긴다.
  */
 export function fitBoxToTextHeight(
@@ -319,7 +324,8 @@ export function fitBoxToTextHeight(
 ): { box: BoundingBox; overflow: boolean } {
   const available = section.height - box.y;
   const height = Math.min(needed, available);
-  const overflow = needed > available + N5_AUTO_HEIGHT_EPSILON_PX;
+  // 넘침 판정에는 0.5px 안정화 규칙을 쓰지 않는다(허용 오차 0 — 2026-12-01 자동 높이 판정 합의). 0.5px 는 박스 높이 떨림 방지에만 쓴다
+  const overflow = needed > available;
   if (Math.abs(height - box.height) <= N5_AUTO_HEIGHT_EPSILON_PX) return { box, overflow };
   return { box: { ...box, height }, overflow };
 }

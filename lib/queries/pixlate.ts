@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { focusManager, notifyManager, onlineManager, useQueries, useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { getAuthEpoch } from '@/lib/auth/session-store';
+import { AuthRecoveryError, AuthSessionChangedError } from '@/lib/auth/authorized-request';
 
 import {
   createJob,
@@ -12,6 +13,8 @@ import {
   reorderSourceImages,
   patchJob,
   cancelJob,
+  abortJob,
+  resumeJob,
   getSectionDetail,
   getSections,
   updateSectionBucket,
@@ -29,6 +32,7 @@ import {
   getValidation,
   createExport,
   getExportDownload,
+  completeExportDownload,
   saveJob,
   getLibrary,
   getMasterCountries,
@@ -49,9 +53,26 @@ import {
   n4DisplayedProgressKey,
 } from '@/lib/processing/displayed-progress-storage';
 import type { ApiBlockPatch, ApiConfirmRequest, ApiJob, ApiJobTaskStatus, ApiTextBlock } from '@/lib/api/n5-schema';
-import type { ApiExportRequest, ApiExportArtifactType } from '@/lib/api/n6-schema';
+import { IDEMPOTENT_PATCH_TIMEOUT_MS, type IdempotentPatchRequest } from '@/lib/api/idempotent-patch';
+import type { ApiDownloadResponse } from '@/lib/api/n6-schema';
 import { sectionBucketMutationOptions } from '@/lib/queries/section-bucket-mutation';
 import { shouldRetryQuery } from '@/lib/auth/query-retry';
+import {
+  ABORT_RETURN_STEP,
+  abortRequestResultOf,
+  resolveAbortOutcome,
+  type AbortFromStep,
+  type AbortRecheck,
+  type AbortRequestResult,
+} from '@/lib/processing/abort-outcome';
+import {
+  blockingFromErrorBody,
+  resolveResumeOutcome,
+  resumeRequestResultOf,
+  type JobRetryBlockingItem,
+  type ResumeRecheck,
+  type ResumeRequestResult,
+} from '@/lib/processing/job-retry';
 
 /** GET /tasks 재시도 — 404(없는 작업·미소유 작업)는 0회, 그 밖은 전역 정책(인증 최종 실패 0회 · 일반 오류 1회) */
 function retryTasksQuery(failureCount: number, error: unknown): boolean {
@@ -59,8 +80,18 @@ function retryTasksQuery(failureCount: number, error: unknown): boolean {
   return shouldRetryQuery(failureCount, error);
 }
 import type { ApiSection } from '@/lib/api/n3-schema';
-import { isN6RenderStatusUnknown, resolveN6RenderPhase } from './n6-render-task';
+import { isN6RenderStatusUnknown, resetN6RenderStatusTracking, resolveN6RenderPhase } from './n6-render-task';
 import { isCancelledJob } from '@/lib/api/job-status';
+import {
+  artifactKeyOf,
+  canReuseArtifact,
+  mayHaveCompleted,
+  n6DownloadFailureOf,
+  needsStatusRecheck,
+  type N6DownloadFailure,
+  type N6StatusRecheck,
+} from '@/lib/n6/first-download';
+import { isN6FirstDownloadEnabled } from '@/lib/n6/release-scope';
 import { subscribeJobStateConflict } from '@/lib/api/job-state-conflict';
 
 // ─────────────────────────────────────────────
@@ -87,6 +118,8 @@ export const pixlateKeys = {
   sourceImages: (jobId: string) => ['pixlate', 'job', jobId, 'source-images'] as const,
   n5Blocks: (jobId: string) => ['pixlate', 'job', jobId, 'n5-blocks'] as const,
   n5Preview: (jobId: string) => ['pixlate', 'job', jobId, 'n5-preview'] as const,
+  /** N6 렌더 진행·실패 중 미리보기 — 같은 GET /preview 이지만 N5 snapshot(n5Blocks 와 한 쌍) 캐시와 섞지 않는다 */
+  n6InterimPreview: (jobId: string) => ['pixlate', 'job', jobId, 'n6-interim-preview'] as const,
   n5Task: (jobId: string, taskId: number | null) => ['pixlate', 'job', jobId, 'n5-task', taskId] as const,
   // N3 캐시를 이어받지 않는다 — N4에서 바뀐 warningBadge 등을 N5 진입 시 새로 읽는다
   n5SectionStatus: (jobId: string) => ['pixlate', 'job', jobId, 'n5-section-status'] as const,
@@ -268,6 +301,193 @@ export function useJobCancellationRecheck(jobId: string | null, onCancelled?: ()
 }
 
 // ─────────────────────────────────────────────
+// N2·N4 오류 화면 [중단] — 처리 중단·직전 화면 복귀 (API-JOB-07, POST /jobs/:jobId/abort)
+//
+// 1. 같은 화면의 연속 클릭은 ref 로 막는다(상태 갱신 전에 들어오는 두 번째 클릭 포함).
+// 2. 보내기 전에 진행 중인 tasks 조회를 끊는다 — 중단 전에 출발한 응답이 늦게 와 복귀한 화면을 처리 단계로 되돌리지 않게.
+// 3. 결과와 관계없이(성공·409·응답 유실·5xx) JOB-05 를 서버에서 다시 받아 tasks cache 에 넣는다. 받기 직전에 한 번 더 끊는다
+//    (요청 중 창 focus 등으로 출발한 조회는 중단 처리 전 상태일 수 있다). 재조회 실패는 cache 를 건드리지 않는다.
+// 4. 화면 전환은 page.tsx 가 갱신된 currentStep 을 그대로 그려서 일어난다 — 여기서 라우팅하거나 단계를 만들지 않는다.
+//    서버가 이전 단계(N1·N3)면 섹션·작업·원본 조회를 무효화해 그 화면이 서버 정본을 새로 받게 한다(상태를 초기화하지 않는다).
+// 5. 서버가 아직 같은 단계이거나 재조회에 실패하면 오류 화면에 머물고 안내만 둔다(lib/processing/abort-outcome.ts).
+// 계정 전환·로그아웃(AuthSessionChangedError)은 응답을 버린다 — 화면은 이미 이동 중이라 안내·재조회를 하지 않는다.
+// 작업 취소(DELETE /jobs/:jobId)와 다르다 — 이 hook 은 cancelJob 을 부르지 않는다.
+// ─────────────────────────────────────────────
+
+function httpStatusOf(error: unknown): number | null {
+  return error instanceof ApiRequestError ? error.status : null;
+}
+
+export function useJobAbort(jobId: string) {
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
+
+  const abort = useCallback(
+    async (from: AbortFromStep) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      setPending(true);
+      setNotice(null);
+      const tasksKey = pixlateKeys.tasks(jobId);
+      try {
+        await queryClient.cancelQueries({ queryKey: tasksKey });
+        let request: AbortRequestResult;
+        try {
+          await abortJob(jobId);
+          request = 'ok';
+        } catch (error) {
+          if (error instanceof AuthSessionChangedError) return;
+          request = error instanceof AuthRecoveryError ? 'auth' : abortRequestResultOf(httpStatusOf(error));
+        }
+
+        await queryClient.cancelQueries({ queryKey: tasksKey });
+        let recheck: AbortRecheck;
+        try {
+          const data = await getJobTasks(jobId);
+          // N6 → N5 복귀는 tasks 를 넣는 순간 N5 화면이 열린다 — 그 전에 이전 N5·N6 캐시를 비워 N5 가 서버 정본을 새로 받게 한다
+          if (from === 'N6' && data.currentStep === ABORT_RETURN_STEP.N6 && !isCancelledJob(data)) clearCachesForN5Return(queryClient, jobId);
+          queryClient.setQueryData(tasksKey, data);
+          recheck = { kind: 'status', currentStep: data.currentStep, isCancelled: isCancelledJob(data) };
+        } catch (error) {
+          if (error instanceof AuthSessionChangedError) return;
+          if (isJobNotFoundError(error)) {
+            // 없는 작업 — page 의 tasks 조회가 다시 받아 「작업을 찾을 수 없음」을 그린다
+            await queryClient.invalidateQueries({ queryKey: tasksKey });
+            recheck = { kind: 'not-found' };
+          } else {
+            recheck = { kind: 'failed' };
+          }
+        }
+
+        const outcome = resolveAbortOutcome(from, request, recheck);
+        // N6 → N5 는 재조회 직후(위) 캐시를 비웠다 — N5 가 열리며 JOB-05(refetchOnMount) · /blocks · /preview · 섹션을 새로 받는다
+        if (outcome.kind === 'returned' && from !== 'N6') {
+          // 이전 단계 화면이 서버 정본을 새로 받는다 — N3 섹션(포함·제외·revision) · N1 작업 입력값·원본
+          void queryClient.invalidateQueries({ queryKey: pixlateKeys.sections(jobId) });
+          void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
+          void queryClient.invalidateQueries({ queryKey: pixlateKeys.sourceImages(jobId) });
+        } else if (outcome.kind === 'stayed' || outcome.kind === 'unverified') {
+          setNotice(outcome.notice);
+        }
+      } finally {
+        inFlightRef.current = false;
+        setPending(false);
+      }
+    },
+    [jobId, queryClient],
+  );
+
+  return { abort, pending, notice };
+}
+
+// ─────────────────────────────────────────────
+// N4 오류 작업 단위 재시도 (API-JOB-08 POST /jobs/{jobId}/resume) — BE PR #157 합의 계약 · 실서버 배포 미확인(lib/processing/release-scope.ts)
+//
+// useJobAbort 와 같은 구조다: 요청 → JOB-05 재조회 → 재조회 currentStep · jobStatus 로 결과를 정한다(lib/processing/job-retry.ts).
+// - 중복 요청은 inFlight 로 막는다. 멱등성이 계약에 없어 자동 재전송하지 않는다(응답 유실도 재조회로만 판단).
+// - 계정 전환(AuthSessionChangedError)이면 이전 요청 결과를 화면에 넣지 않고 끝낸다.
+// - N4 처리 중으로 돌아가면 새 실행이다 — 이전 실행의 표시 진행률(sessionStorage)을 지우고 runKey 를 올려 N4 화면을 새로 그린다.
+// - 409 RETRY_NOT_ALLOWED 의 details.blocking 은 재조회한 JOB-05 에 jobRetry 가 없을 때 화면이 차단 사유로 쓴다.
+// ─────────────────────────────────────────────
+
+export function useJobResume(jobId: string) {
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** 마지막 409 RETRY_NOT_ALLOWED 의 차단 항목(읽을 수 없으면 null). 새 요청을 시작하면 지운다 */
+  const [rejectedBlocking, setRejectedBlocking] = useState<JobRetryBlockingItem[] | null>(null);
+  /** N4 새 실행마다 1 씩 오른다 — N4 화면 key 로 써서 이전 실행의 표시 상태를 이어받지 않는다 */
+  const [runKey, setRunKey] = useState(0);
+  const inFlightRef = useRef(false);
+
+  const resume = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setPending(true);
+    setNotice(null);
+    setRejectedBlocking(null);
+    const tasksKey = pixlateKeys.tasks(jobId);
+    try {
+      await queryClient.cancelQueries({ queryKey: tasksKey });
+      let request: ResumeRequestResult;
+      let blocking: JobRetryBlockingItem[] | null = null;
+      try {
+        await resumeJob(jobId);
+        request = 'accepted';
+      } catch (error) {
+        if (error instanceof AuthSessionChangedError) return;
+        if (error instanceof AuthRecoveryError) {
+          request = 'auth';
+        } else {
+          const body = error instanceof ApiRequestError ? error.body : null;
+          const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+          request = resumeRequestResultOf(httpStatusOf(error), typeof code === 'string' ? code : null);
+          if (request === 'not-allowed') blocking = blockingFromErrorBody(body);
+        }
+      }
+
+      await queryClient.cancelQueries({ queryKey: tasksKey });
+      let recheck: ResumeRecheck;
+      try {
+        const data = await getJobTasks(jobId);
+        recheck = { kind: 'status', currentStep: data.currentStep, jobStatus: data.jobStatus, isCancelled: isCancelledJob(data) };
+        // 새 N4 실행 — tasks 를 넣어 처리 화면이 다시 그려지기 전에 이전 실행의 표시 % 를 지우고 화면 key 를 바꾼다
+        if (resolveResumeOutcome(request, recheck).kind === 'restarted') {
+          clearDisplayedProgress(n4DisplayedProgressKey(jobId));
+          setRunKey((k) => k + 1);
+        }
+        queryClient.setQueryData(tasksKey, data);
+      } catch (error) {
+        if (error instanceof AuthSessionChangedError) return;
+        if (isJobNotFoundError(error)) {
+          await queryClient.invalidateQueries({ queryKey: tasksKey });
+          recheck = { kind: 'not-found' };
+        } else {
+          recheck = { kind: 'failed' };
+        }
+      }
+
+      const outcome = resolveResumeOutcome(request, recheck);
+      if (outcome.kind === 'stayed' || outcome.kind === 'unverified') {
+        setNotice(outcome.notice);
+        if (request === 'not-allowed') setRejectedBlocking(blocking);
+      }
+    } finally {
+      inFlightRef.current = false;
+      setPending(false);
+    }
+  }, [jobId, queryClient]);
+
+  return { resume, pending, notice, rejectedBlocking, runKey };
+}
+
+/**
+ * N6 [중단] → N5 복귀 직전에 비우는 캐시. 남겨 두면 N5 가 확정 전 /blocks·/preview·섹션(번역문·layoutAdjust·포함·제외·revision·
+ * 규칙 검사·미리보기 상태)을 서버 정본 대신 그릴 수 있고, 다시 확정했을 때 이전 최종 렌더의 산출물·규격 검사·실패 상태가 섞일 수 있다.
+ * invalidate 가 아니라 remove 다 — 다시 받기 전 이전 값을 잠깐이라도 그리지 않는다. N5 편집 초안은 N5 화면 메모리에만 있어 N6 에 있는 동안 이미 없다.
+ */
+function clearCachesForN5Return(queryClient: QueryClient, jobId: string): void {
+  for (const queryKey of [
+    pixlateKeys.n5Blocks(jobId),
+    pixlateKeys.n5Preview(jobId),
+    pixlateKeys.n5SectionStatus(jobId),
+    // 섹션 목록·상세(sectionDetail 은 sections 아래 key)
+    pixlateKeys.sections(jobId),
+    // N5 블록 재렌더 task 추적(n5Task(jobId, taskId) 전부)
+    ['pixlate', 'job', jobId, 'n5-task'] as const,
+    pixlateKeys.n6InterimPreview(jobId),
+    pixlateKeys.deliverables(jobId),
+    pixlateKeys.validation(jobId),
+  ]) {
+    queryClient.removeQueries({ queryKey });
+  }
+  void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
+  resetN6RenderStatusTracking(jobId);
+}
+
+// ─────────────────────────────────────────────
 // N3 → N4 — 이대로 진행 (API-SEC-04, POST /jobs/:jobId/sections/proceed)
 // ─────────────────────────────────────────────
 
@@ -288,11 +508,11 @@ export function useSectionProceedMutation(jobId: string) {
 // N3 — 섹션 목록 조회
 // ─────────────────────────────────────────────
 
-export function useSectionsQuery(jobId: string) {
+export function useSectionsQuery(jobId: string, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: pixlateKeys.sections(jobId),
     queryFn: () => getSections(jobId),
-    enabled: !!jobId,
+    enabled: !!jobId && (options.enabled ?? true),
   });
 }
 
@@ -315,6 +535,21 @@ export function useSourceImagesQuery(jobId: string) {
     queryKey: pixlateKeys.sourceImages(jobId),
     queryFn: () => getSourceImages(jobId),
     enabled: !!jobId,
+  });
+}
+
+/**
+ * 기존 작업의 N1 복원(N2 [중단] 복귀 등)에 쓰는 세 조회 — JOB-05(단계 확인) · JOB-03(N1 입력값) · SRC-01(원본 목록).
+ * cache 가 새것으로 남아 있어도(staleTime) 화면을 열 때마다 서버에서 다시 받는다 — 복원 초기값은 중단 뒤의 서버 정본이어야 한다.
+ * 같은 key 를 다른 화면과 함께 쓴다(polling 하지 않는다).
+ */
+export function useN1RestoreQueries(jobId: string) {
+  return useQueries({
+    queries: [
+      { queryKey: pixlateKeys.tasks(jobId), queryFn: () => getJobTasks(jobId), retry: retryTasksQuery, refetchOnMount: 'always' as const },
+      { queryKey: pixlateKeys.job(jobId), queryFn: () => getJob(jobId), refetchOnMount: 'always' as const },
+      { queryKey: pixlateKeys.sourceImages(jobId), queryFn: () => getSourceImages(jobId), refetchOnMount: 'always' as const },
+    ],
   });
 }
 
@@ -354,6 +589,24 @@ export function useN5PreviewQuery(jobId: string) {
     enabled: !!jobId,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+  });
+}
+
+/**
+ * N6 최종 렌더 진행·실패 중 좌측 뷰어 미리보기(BE 11-26 — 기존 GET /preview 를 N6 에서도 요청 가능, 신규 API 없음).
+ * 최종 렌더가 끝나면 enabled=false 로 더 받지 않고, 화면도 이 값을 쓰지 않는다(늦게 온 응답이 최종 산출물을 덮지 않는다).
+ * 진입 때마다 새로 받는다(presigned URL · N5 에서 바뀐 구성). 렌더 중 미리보기는 바뀌지 않으므로 polling 하지 않는다
+ */
+export function useN6InterimPreviewQuery(jobId: string, { enabled }: { enabled: boolean }) {
+  return useQuery({
+    queryKey: pixlateKeys.n6InterimPreview(jobId),
+    queryFn: () => getN5Preview(jobId),
+    enabled: !!jobId && enabled,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
   });
 }
 
@@ -406,13 +659,15 @@ export function usePatchN5BlockMutation(jobId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ blockId, payload, idempotencyKey }: { blockId: number; payload: ApiBlockPatch; idempotencyKey?: string | null }) =>
-      patchN5Block(jobId, blockId, payload, { idempotencyKey }),
-    onSuccess: (response) => {
-      const updated = response.block;
-      if (!updated) return;
+    // 요청 기록(lib/api/idempotent-patch.ts)의 대상 · 키 · 본문을 그대로 보낸다 — 결과 불명 뒤 재전송도 같은 기록이다
+    mutationFn: ({ request }: { request: IdempotentPatchRequest<ApiBlockPatch> }) =>
+      patchN5Block(jobId, request.targetId, request.body, { idempotencyKey: request.key, timeoutMs: IDEMPOTENT_PATCH_TIMEOUT_MS }),
+    onSuccess: ({ data: response, replayed }) => {
       // 성공한 저장만 경계를 만든다(실패·409 는 onSuccess 가 아니다) — 이 저장 전에 시작한 snapshot 은 이 값을 덮지 못한다
       markN5SnapshotBoundary(jobId);
+      // 재생 응답의 block 은 최초 요청 때 값이라 그 뒤 저장을 되돌릴 수 있다 — 캐시를 덮지 않고 호출부가 서버를 다시 조회한다
+      const updated = response.block;
+      if (!updated || replayed) return;
       queryClient.setQueryData<ApiTextBlock[]>(pixlateKeys.n5Blocks(jobId), (prev) =>
         prev ? prev.map((b) => (b.id === updated.id ? mergePatchedBlockIntoSnapshot(b, updated) : b)) : prev,
       );
@@ -575,15 +830,13 @@ export function useN5SectionStatusQuery(jobId: string): ReadonlyMap<number, ApiS
 }
 
 // ─────────────────────────────────────────────
-// N5 — 검수 확정 = N5→N6 (실제 계약 v3.4.2, POST /jobs/:jobId/confirm)
+// N5 — 검수 확정 = N5→N6 (POST /jobs/:jobId/confirm)
 //
-// 6단계: 성공(200)이면 서버가 준 최신 Job으로 job 캐시를 갱신하고, 화면
-// 전환을 구동하는 tasks 캐시(pixlateKeys.tasks, 오늘부터 status 대신 이 키를
-// 쓴다)도 함께 invalidate한다 — page.tsx가 currentStep으로 N5/N6 뷰를 고르는
-// 라우팅 메커니즘(useSectionProceedMutation과 동일 패턴)을 그대로 재사용하기
-// 위함이다. 409(ALL_SECTIONS_EXCLUDED/INVALID_STATE)는 여기서 삼키지 않는다 —
-// mutateAsync가 던지는 ApiRequestError를 호출부(N5Panel)가 lib/n5/adapter.ts의
-// isAllSectionsExcludedError/isInvalidStateError로 판별한다.
+// 200 본문은 실제 서버의 세 필드 { jobId, status, currentStep }(명세의 전체 Job 도 호환)이다 — lib/n5/confirm-response.ts.
+// 이 값으로 전체 Job 캐시를 덮어쓰지 않고 JOB-03(job)·JOB-05(tasks)를 다시 받는다. page.tsx 가 재조회한 currentStep 으로
+// N5/N6 화면을 고른다. 200 의 status 가 processing·failed 여도 여기서 완료·성공으로 보지 않는다(N6 화면이 JOB-05 로 정한다).
+// 409(ALL_SECTIONS_EXCLUDED/INVALID_STATE)는 여기서 삼키지 않는다 — mutateAsync가 던지는 ApiRequestError를 호출부(N5Panel)가
+// lib/n5/adapter.ts의 isAllSectionsExcludedError/isInvalidStateError로 판별한다.
 // ─────────────────────────────────────────────
 
 export function useConfirmN5Mutation(jobId: string) {
@@ -591,12 +844,16 @@ export function useConfirmN5Mutation(jobId: string) {
 
   return useMutation({
     mutationFn: (payload: ApiConfirmRequest) => confirmN5(jobId, payload),
-    onSuccess: (job) => {
-      // 새 최종 렌더가 시작됐다 — 이전 렌더의 산출물·검증 결과를 완료 결과처럼 다시 쓰지 않도록 버리고 tasks 를 새로 읽는다
+    onSuccess: () => {
+      // 새 최종 렌더 실행이다 — 이전 실행의 산출물·규격 검사·렌더 중 미리보기를 이번 결과처럼 다시 쓰지 않도록 버린다
       queryClient.removeQueries({ queryKey: pixlateKeys.deliverables(jobId) });
       queryClient.removeQueries({ queryKey: pixlateKeys.validation(jobId) });
-      queryClient.setQueryData(pixlateKeys.job(jobId), job);
-      // 이전 tasks 응답(이전 최종 렌더 done 포함)을 잠깐이라도 N6 완료로 보지 않게 비우고 다시 읽는다
+      queryClient.removeQueries({ queryKey: pixlateKeys.n6InterimPreview(jobId) });
+      // 이전 실행에서 센 「현재 렌더 확인 불가」 기준도 이어받지 않는다
+      resetN6RenderStatusTracking(jobId);
+      // JOB-03 은 다시 받는다(세 필드 응답을 Job 으로 넣지 않는다)
+      void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
+      // 이전 tasks 응답(이전 최종 렌더 done·failed 포함)을 잠깐이라도 이번 결과로 보지 않게 비우고 다시 읽는다
       void queryClient.resetQueries({ queryKey: pixlateKeys.tasks(jobId) });
     },
   });
@@ -654,65 +911,125 @@ export function useValidationQuery(jobId: string, options: { enabled?: boolean }
 // N6 — 산출물 묶음 생성 (API-FIN-04)
 // ─────────────────────────────────────────────
 
-export function useExportMutation(jobId: string) {
-  return useMutation({
-    mutationFn: async (payload: ApiExportRequest) => {
-      const created = await createExport(jobId, payload);
-      // 다운로드 조회(FIN-05)에 쓸 artifactId 가 없으면 내보내기가 끝난 것으로 보지 않는다
-      if (created.artifactId == null) throw new Error('내보내기 산출물이 만들어지지 않았습니다');
-      return created;
-    },
-  });
+/**
+ * N6 다운로드 오류 — 어느 단계(export: POST /export · download: 다운로드 링크)에서 어떻게 끝났는지(lib/n6/first-download.ts).
+ * 화면은 이 값으로만 안내를 고른다. 원래 오류는 cause 에 둔다.
+ */
+export class N6DownloadError extends Error {
+  stage: 'export' | 'download';
+  failure: N6DownloadFailure;
+  /** 실패 뒤 작업 상태 재조회 결과 — 안내 문구가 「다시 확인했습니다」를 쓸 수 있는지 정한다(first-download.ts N6StatusRecheck) */
+  recheck: N6StatusRecheck = null;
+  constructor(stage: 'export' | 'download', failure: N6DownloadFailure, cause?: unknown) {
+    super(`N6 download ${stage} failed: ${failure}`);
+    this.name = 'N6DownloadError';
+    this.stage = stage;
+    this.failure = failure;
+    this.cause = cause;
+  }
 }
 
-/** presigned URL 이 없는 다운로드 응답은 실패로 본다 — 빈 링크로 다운로드를 시작하지 않는다 */
-async function getExportDownloadWithUrl(jobId: string, artifactId: number) {
-  const download = await getExportDownload(jobId, artifactId);
-  if (!download.url) throw new Error('다운로드 주소가 없습니다');
-  return download;
+function toN6DownloadError(stage: 'export' | 'download', error: unknown): N6DownloadError {
+  if (error instanceof N6DownloadError) return error;
+  return new N6DownloadError(
+    stage,
+    n6DownloadFailureOf({ sessionChanged: error instanceof AuthSessionChangedError, status: error instanceof ApiRequestError ? error.status : null }),
+    error,
+  );
 }
+
+/** 다운로드 진행 중 표시 — page.tsx 가 이 key 의 mutation 이 도는 동안 나가기(작업 취소)를 잡아 둔다 */
+export const n6DownloadMutationKey = (jobId: string) => ['pixlate', 'job', jobId, 'n6-download'] as const;
 
 // ─────────────────────────────────────────────
-// N6 — 산출물 presigned 다운로드 조회 (API-FIN-05)
+// N6 — 묶음 · 행별 다운로드 (API-FIN-04 POST /export → API-FIN-05 /exports/{artifactId}/download)
 //
-// 클릭 시점에 바로 조회해야 하는 값(5분 만료 presigned URL)이라 query가 아니라
-// mutation으로 감싼다 — 영구 식별자처럼 캐시해 두지 않는다.
+// 두 동선이 같은 흐름이다(행별은 components 하나). presigned URL(5분)은 클릭 때 받는 값이라 query 가 아니라 mutation 이다.
+// - 첫 다운로드가 켜진 경우(lib/n6/release-scope.ts): 링크는 POST(완료 기록 · BE #160)로 받는다. 성공하면 JOB-03 · JOB-05 · 보관함을 다시 받는다 —
+//   isSaved · savedAt 은 FE 가 만들지 않는다. 실패해도 GET 으로 대신하지 않고, 결과를 모르는 실패(응답 유실 · 5xx)는 같은 상태 재조회로 정한다.
+//   다시 누르면 같은 묶음의 artifactId 로 POST 만 다시 보낸다(404 는 새로 내보낸다).
+// - 꺼진 경우(실제 API 모드 · 스위치 꺼진 Mock): 기존대로 GET 으로 링크를 받고 job 만 다시 받는다.
+// - 계정이 바뀌면(AuthSessionChangedError · mutation 세대 확인) 안내 · 재조회 없이 버린다.
+// - 연속 클릭은 호출부가 inFlight ref 로 막는다. 진행 중에는 page 가 나가기(DELETE)를 잡아 둔다(n6DownloadMutationKey).
 // ─────────────────────────────────────────────
 
-/**
- * 다운로드 URL 을 받은 뒤 job 을 다시 받는다 — PRD F-FIN-03 은 [저장]과 첫 다운로드 중 먼저 일어난 것을 완료로 본다. 완료 여부는
- * FE 가 정하지 않고 서버 job.isSaved 를 다시 읽는다(작업 나가기 확인 여부 — useJobExitGuard). URL 발급은 실제 파일 저장 완료가 아니며,
- * 다운로드가 is_saved 를 바꾸는지는 API 계약(3.5.10)에 적혀 있지 않다 — 서버가 false 를 주면 계속 진행 중 작업으로 본다.
- */
-function refetchJobAfterDownload(queryClient: ReturnType<typeof useQueryClient>, jobId: string) {
-  void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
-}
-
-export function useExportDownloadMutation(jobId: string) {
+export function useN6DownloadMutation(jobId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (artifactId: number) => getExportDownloadWithUrl(jobId, artifactId),
-    onSuccess: () => refetchJobAfterDownload(queryClient, jobId),
-  });
-}
+  /** 결과를 모르는 실패 뒤 다시 쓸 산출물 — 같은 구성요소 묶음일 때만 */
+  const reusableRef = useRef<{ key: string; artifactId: number } | null>(null);
 
-/**
- * N6 행별 개별 다운로드 — 계약상 타입별 다운로드(GET /export/download)는 "이미 만든
- * 구성요소"만 돌려준다(미생성 404). 그래서 먼저 POST /export 로 그 구성요소 하나를 만들고
- * 응답 artifactId 로 GET /exports/{artifactId}/download 를 부른다. 생성이 실패하거나
- * 응답에 artifactId 가 없으면 예외로 끝나 다운로드 조회는 하지 않는다.
- * psd는 호출부가 애초에 disabled라 이 mutation을 쓰지 않는다.
- */
-export function useExportComponentDownloadMutation(jobId: string) {
-  const queryClient = useQueryClient();
+  const recheckStatus = (withLibrary: boolean) => {
+    void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
+    void queryClient.invalidateQueries({ queryKey: pixlateKeys.tasks(jobId), exact: true });
+    if (withLibrary) void queryClient.invalidateQueries({ queryKey: pixlateKeys.library() });
+  };
+  /**
+   * 실패 뒤 작업 상태를 실제로 다시 받고 그 결과를 돌려준다 — 하나라도 실패하면 'failed'(완료·취소 상태를 추정하지 않는다).
+   * 안내는 이 결과로 고른다: 재조회가 실패했는데 「작업 상태를 다시 확인했습니다」라고 말하지 않는다
+   */
+  const recheckStatusAndWait = async (withLibrary: boolean): Promise<Exclude<N6StatusRecheck, null>> => {
+    if (withLibrary) void queryClient.invalidateQueries({ queryKey: pixlateKeys.library() });
+    try {
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: pixlateKeys.job(jobId), exact: true }, { throwOnError: true }),
+        queryClient.refetchQueries({ queryKey: pixlateKeys.tasks(jobId), exact: true }, { throwOnError: true }),
+      ]);
+      return 'confirmed';
+    } catch {
+      return 'failed';
+    }
+  };
+
   return useMutation({
-    mutationFn: async (artifactType: ApiExportArtifactType) => {
-      const created = await createExport(jobId, { components: [artifactType as string] });
-      if (created.artifactId == null) throw new Error('내보내기 산출물이 만들어지지 않았습니다');
-      return getExportDownloadWithUrl(jobId, created.artifactId);
+    mutationKey: n6DownloadMutationKey(jobId),
+    mutationFn: async (components: string[]): Promise<ApiDownloadResponse & { firstDownload: boolean }> => {
+      try {
+        return await runDownload(components);
+      } catch (error) {
+        const failure = error instanceof N6DownloadError ? error : toN6DownloadError('download', error);
+        // 실패도 서버 상태로 정한다 — 409(취소 등) · 404(접근 불가) · 결과 모름은 JOB-03 · JOB-05 재조회가 화면을 정한다.
+        // 재조회가 끝난 뒤 오류를 내보내 안내가 재조회 결과와 맞게 한다(계정이 바뀐 경우는 재조회 없음)
+        if (needsStatusRecheck(failure.failure)) {
+          failure.recheck = await recheckStatusAndWait(isN6FirstDownloadEnabled() && mayHaveCompleted(failure.failure));
+        }
+        throw failure;
+      }
     },
-    onSuccess: () => refetchJobAfterDownload(queryClient, jobId),
+    onSuccess: (result) => recheckStatus(result.firstDownload),
   });
+
+  async function runDownload(components: string[]): Promise<ApiDownloadResponse & { firstDownload: boolean }> {
+      const firstDownload = isN6FirstDownloadEnabled();
+      const key = artifactKeyOf(components);
+      const reusable = firstDownload && reusableRef.current?.key === key ? reusableRef.current.artifactId : null;
+      let artifactId = reusable;
+      if (artifactId == null) {
+        let created: Awaited<ReturnType<typeof createExport>>;
+        try {
+          created = await createExport(jobId, { components });
+        } catch (error) {
+          throw toN6DownloadError('export', error);
+        }
+        // 다운로드 링크(FIN-05)에 쓸 artifactId 가 없으면 내보내기가 끝난 것으로 보지 않는다
+        if (created.artifactId == null) throw new N6DownloadError('export', 'server');
+        artifactId = created.artifactId;
+      }
+      let download: ApiDownloadResponse;
+      try {
+        download = firstDownload ? await completeExportDownload(jobId, artifactId) : await getExportDownload(jobId, artifactId);
+      } catch (error) {
+        const failure = toN6DownloadError('download', error);
+        reusableRef.current = firstDownload && canReuseArtifact(failure.failure) ? { key, artifactId } : null;
+        throw failure;
+      }
+      // 주소 없는 응답으로 다운로드를 시작하지 않는다(서버 완료 기록은 되돌리지 않는다 — 재조회로 서버 값을 본다)
+      if (!download.url) {
+        reusableRef.current = firstDownload ? { key, artifactId } : null;
+        throw new N6DownloadError('download', 'no-url');
+      }
+      reusableRef.current = null;
+      return { ...download, firstDownload };
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -738,10 +1055,11 @@ export function useSaveJobMutation(jobId: string) {
 // 맡고 이 hook은 원본 LibraryCard[]만 캐시한다(N5의 blocks/preview query와 같은 방식).
 // ─────────────────────────────────────────────
 
-export function useLibraryQuery() {
+export function useLibraryQuery(enabled = true) {
   return useQuery({
     queryKey: pixlateKeys.library(),
     queryFn: getLibrary,
+    enabled,
   });
 }
 
@@ -810,7 +1128,9 @@ export function useUpdateSectionBucketMutation(jobId: string) {
       queryClient,
       sectionsKey: pixlateKeys.sections(jobId),
       previewKey: pixlateKeys.n5Preview(jobId),
-      update: (sectionId, payload) => updateSectionBucket(jobId, sectionId, payload),
+      // N5 섹션 상태 배지 — 제외 · 복원 뒤 서버 판정(되살린 섹션 배지 · 제외 사유)을 다시 받는다
+      relatedKeys: [pixlateKeys.n5SectionStatus(jobId)],
+      update: (sectionId, payload, options) => updateSectionBucket(jobId, sectionId, payload, options),
     }),
   );
 }

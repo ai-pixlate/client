@@ -1,10 +1,12 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { pixlateKeys, useCancelJobMutation } from '@/lib/queries/pixlate';
+import { ARCHIVE_PATH, HOME_PATH, archivePath } from '@/lib/routes';
 
 import { S0ExitDialog, type ExitDestination } from './s0-exit-dialog';
 
@@ -21,9 +23,10 @@ import { S0ExitDialog, type ExitDestination } from './s0-exit-dialog';
 //   진행 중(active)이면 확인을 열고, 완료(saved)·없는 작업(not-found)이면 취소 요청 없이 그 목적지로 간다.
 // - 조회 실패(error)는 저장된 N6 인지 알 수 없어 DELETE 를 보내지도, 조용히 보내 주지도 않는다. 같은 확인창을 「상태를 확인하지
 //   못함」으로 열어 실패를 알리고 [계속하기](머묾) · [다시 확인](재조회 결과로 다시 판단 — active 면 그때 작업 취소 확인으로 바꾼다) ·
-//   [작업 남기고 나가기](취소 없이 누른 곳으로 — 작업이 취소되지 않는다고 밝힌다) 중에서 고르게 한다. 상태가 뒤에서 바뀌어도 창의
+//   [페이지에서 나가기](취소 요청 없이 누른 곳으로) 중에서 고르게 한다. 상태가 뒤에서 바뀌어도 창의
 //   종류는 사용자가 [다시 확인]을 눌렀을 때만 바뀐다(누르려던 버튼이 [작업 취소]로 바뀌지 않게).
-// - 새로고침 · 탭 닫기 · 사이트 밖으로 나가는 이동은 확인을 띄울 수 없어 막지 않고, 취소도 하지 않는다(beforeunload 없음).
+// - 새로고침 · 탭 닫기 · 사이트 밖으로 나가는 이동은 확인을 띄울 수 없어 막지 않고, 취소도 하지 않는다(이 가드에는 beforeunload 없음 —
+//   N5 의 저장하지 않은 번역문 경고는 n5-panel.tsx 가 따로 브라우저 기본 경고만 띄운다, F-CFM-02).
 //
 // 가로채는 방법 — App Router 에는 이동 전 이벤트가 없어 두 길을 직접 잡는다(브랜드 화면 use-unsaved-navigation-guard 와 같은 방식).
 // - 앱 안 링크(로고 · [브랜드 관리] 등): document capture 단계에서 같은 출처 <a> 클릭을 막는다. next/link 처리보다 먼저 돈다.
@@ -50,7 +53,8 @@ type ExitTarget =
   | { kind: 'logout'; destination: 'logout'; run: () => Promise<void> };
 
 function destinationOf(pathname: string): ExitDestination {
-  if (pathname === '/') return 'library';
+  if (pathname === ARCHIVE_PATH) return 'library';
+  if (pathname === HOME_PATH) return 'home';
   if (pathname === '/brand' || pathname.startsWith('/brand/')) return 'brand';
   return 'other';
 }
@@ -58,10 +62,13 @@ function destinationOf(pathname: string): ExitDestination {
 /** 페이지가 한 번 부르고, requestLogout 은 JobHeader 에, dialog 는 페이지 안에 그대로 둔다 */
 export function useJobExitGuard({
   jobId,
+  brandId = null,
   status,
   locked = false,
   recheck,
 }: {
+  /** 이 작업의 브랜드 — 뒤로 가기·취소 확정 뒤 그 브랜드의 M1(/archive?brandId=)로 간다. 모르면 브랜드 없는 보관함 */
+  brandId?: string | number | null;
   /** 서버 작업 id. 없으면 작업이 아직 없는 N1 이다 */
   jobId: string | null;
   /**
@@ -77,6 +84,11 @@ export function useJobExitGuard({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  // 이동 시점의 최신 브랜드(작업 조회가 늦게 와도 이벤트 처리기가 다시 등록되지 않게 ref 로 읽는다)
+  const brandIdRef = useRef(brandId);
+  useEffect(() => {
+    brandIdRef.current = brandId;
+  }, [brandId]);
   const [target, setTargetState] = useState<ExitTarget | null>(null);
   // 열린 목적지를 이벤트 처리기에서 바로 읽는다(같은 틱에 두 번 열려도 처음 것을 유지)
   const targetRef = useRef<ExitTarget | null>(null);
@@ -114,14 +126,14 @@ export function useJobExitGuard({
     [setTarget],
   );
 
-  // 취소 없이 목적지로 간다(완료·없는 작업 · 조회 실패에서 [작업 남기고 나가기]). 조회 중에 누른 뒤로 가기는 뒤로 가기의 목적지인 보관함으로 간다
+  // 취소 없이 목적지로 간다(완료·없는 작업 · 조회 실패에서 [페이지에서 나가기]). 조회 중에 누른 뒤로 가기는 뒤로 가기의 목적지인 보관함으로 간다
   const leaveWithoutCancel = useCallback(
     (exit: ExitTarget) => {
       if (exit.kind === 'logout') {
         void exit.run();
         return;
       }
-      router.replace(exit.kind === 'href' ? exit.href : '/');
+      router.replace(exit.kind === 'href' ? exit.href : archivePath(brandIdRef.current));
     },
     [router],
   );
@@ -259,7 +271,7 @@ export function useJobExitGuard({
       return;
     }
     // 쌓아 둔 같은 URL 항목을 목적지로 바꾼다 — 취소한 작업 화면으로 뒤로 가기가 돌아오지 않게 push 가 아니라 replace 다
-    router.replace(exit.kind === 'href' ? exit.href : '/');
+    router.replace(exit.kind === 'href' ? exit.href : archivePath(brandIdRef.current));
   };
 
   const handleConfirm = () => {

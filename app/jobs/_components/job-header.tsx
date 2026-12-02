@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 
+import { BRAND_SELECT_PATH, HOME_PATH } from '@/lib/routes';
+
 import { AccountLogoutButton } from '@/app/_components/auth/account-logout-button';
 import { isAccountLogoutEnabled } from '@/lib/auth/capability';
 
@@ -27,16 +29,17 @@ import type { StepNavStep } from './step-nav';
 // ─────────────────────────────────────────────────────────────────
 
 /**
- * 화면명 SSOT — Figma 각 화면 header instance 의 「화면 분기」 문구.
- * N4 는 Figma(1821:48003)에 「이미지 분석」으로 남아 있지만 N4 프레임 이름·서비스 단계가 「번역 중」이라 복사 잔여로 보고 「번역 중」을 쓴다.
+ * 화면명 SSOT — 최신 Figma 각 화면 header instance 문구(2026-12-01 확정 · Figma 재확인).
+ * N1 1792:21551 「이미지 정보 입력」 · N4 2062:54098 「번역 진행 중」 · N5 1792:34165 「번역 결과 검수」 · N6 1798:24463 「결과물 저장」.
+ * 좌측 프로세스 바 단계명(step-nav.tsx)과 작업 상태 enum 은 별개다 — 여기서 바꾸지 않는다.
  */
 export const JOB_HEADER_TITLES: Record<StepNavStep, string> = {
-  N1: '정보 입력',
+  N1: '이미지 정보 입력',
   N2: '이미지 분석',
   N3: '섹션 확인',
-  N4: '번역 중',
-  N5: '번역 중',
-  N6: '저장 및 내보내기',
+  N4: '번역 진행 중',
+  N5: '번역 결과 검수',
+  N6: '결과물 저장',
 };
 
 export function JobHeader({
@@ -55,8 +58,8 @@ export function JobHeader({
     >
       <div className="flex h-12 items-center gap-3">
         <Link
-          href="/"
-          aria-label="보관함으로 이동"
+          href={HOME_PATH}
+          aria-label="홈으로 이동"
           data-testid="job-header-home"
           className="pointer-events-auto flex h-12 w-[102px] items-center rounded-[4px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
         >
@@ -72,7 +75,7 @@ export function JobHeader({
       <div data-testid="job-header-actions" className="flex h-6 items-center gap-4">
         <div className="flex items-center gap-3">
           <Link
-            href="/brand"
+            href={BRAND_SELECT_PATH}
             data-testid="job-header-brand"
             className="pointer-events-auto flex h-6 w-[72px] items-center justify-center rounded-[4px] text-[14px] leading-[normal] tracking-[-0.14px] whitespace-nowrap text-[#171717] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
           >

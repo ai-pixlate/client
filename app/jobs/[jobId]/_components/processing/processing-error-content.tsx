@@ -6,7 +6,9 @@
 // PRD 오류 화면 동작은 [다시 시도]·[중단](F-JOB-08)뿐이다. Figma 시안에 남은 [일시 정지]·[작업취소]는 쓰지 않는다 —
 // 작업 취소는 S0 ✕ 가 맡는다. Figma 의 실패 단계 문구·72% 는 예시라 옮기지 않고, 움직이지 않는 Figma 이미지를 쓴다.
 //
-// onRetry·onAbort 는 abort/resume API 가 연결되면 넘긴다. 지금은 넘기지 않으므로 모습은 그대로 두고 눌러도 아무 일도 하지 않는다.
+// [중단]은 POST /jobs/{jobId}/abort(API-JOB-07)에 연결돼 있다 — 요청·재조회는 page.tsx 의 useJobAbort 가 맡고, 여기는 넘겨받은
+// 요청 중 상태와 안내 문구만 그린다. [다시 시도]는 N4 작업 단위 재시도(JOB-08 · jobRetry)가 켜진 경우(lib/processing/release-scope.ts)
+// N4 화면이 onRetry 를 넘길 때만 동작한다 — 넘기지 않으면 누를 수 없다(N2 · 실제 API 모드의 기존 정책).
 // ─────────────────────────────────────────────────────────────────
 
 export interface ProcessingErrorState {
@@ -16,7 +18,20 @@ export interface ProcessingErrorState {
   description: string;
   onRetry?: () => void;
   onAbort?: () => void;
+  /** 중단 요청을 보내고 서버 상태를 다시 확인하는 중 — [중단]을 누를 수 없게 하고 진행 문구를 보인다 */
+  abortPending?: boolean;
+  /** 중단하지 못했거나 결과를 확인하지 못했을 때의 안내. 설명 아래 같은 alert 영역에 둔다(버튼 위치는 그대로) */
+  abortNotice?: string | null;
+  /** [다시 시도] 요청을 보내고 서버 상태를 다시 확인하는 중 */
+  retryPending?: boolean;
+  /** 다시 시도하지 못했거나 결과를 확인하지 못했을 때의 안내(abortNotice 와 같은 자리 · 같은 글자) */
+  retryNotice?: string | null;
+  /** 다시 시도할 수 없는 사유 — 서버 차단 항목을 문장으로 옮긴 줄(lib/processing/job-retry.ts). 설명 아래 같은 alert 영역에 둔다 */
+  retryBlockedLines?: readonly string[];
 }
+
+/** 화면(N2·N4)이 page.tsx 에서 받아 오류 상태에 그대로 더하는 [중단] 연결 값 */
+export type ProcessingErrorAbort = Pick<ProcessingErrorState, 'onAbort' | 'abortPending' | 'abortNotice'>;
 
 const ACTION_BASE =
   'box-border flex h-[37px] min-w-0 flex-1 items-center justify-center rounded-[6px] px-5 text-[14px] leading-[17px] font-medium tracking-[-0.42px] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]';
@@ -40,7 +55,8 @@ export function ProcessingErrorContent({
       data-testid="processing-error"
       className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_1px_max(300px,25.13cqw)] grid-rows-[1fr_auto_1fr] gap-x-[clamp(60px,4.17vw,80px)]"
     >
-      <div data-testid="processing-error-divider" className="col-start-2 row-span-3 row-start-1 mb-[clamp(0px,3.7vh,40px)] bg-[#eaeaea]" />
+      {/* 구분선 — Figma 793:4890(2026-11-30 패널 948): 패널 위 60 에서 764 · 아래 끝 여백 124(= 패널 padding 60 + 64). 이전 패널 924 에서는 아래 40 */}
+      <div data-testid="processing-error-divider" className="col-start-2 row-span-3 row-start-1 mb-[clamp(0px,5.93vh,64px)] bg-[#eaeaea]" />
 
       <div className="relative col-start-1 row-start-2 aspect-[1044/589] w-full max-w-[1044px] overflow-hidden rounded-[8px]">
         <img src="/process/ai-processing-error.jpg" alt="" aria-hidden="true" className="absolute inset-0 size-full object-cover opacity-[0.97]" />
@@ -77,15 +93,37 @@ export function ProcessingErrorContent({
                 {error.description}
               </p>
             </div>
+            {/* 중단 실패·미확인 안내 — Figma 에 없는 상태라 새 상자를 만들지 않고 설명과 같은 글자 크기로 한 줄 더한다.
+                색만으로 알리지 않고 문장으로 알린다. 아래 버튼 묶음은 열 바닥에 붙어 있어 위치가 바뀌지 않는다 */}
+            {error.abortNotice && (
+              <p data-testid="processing-error-abort-notice" className="text-[12px] tracking-[-0.48px] text-[#e5484d]">
+                {error.abortNotice}
+              </p>
+            )}
+            {/* 다시 시도 실패·미확인 안내 · 차단 사유 — 위 안내와 같은 방식으로 설명 아래 줄만 더한다(새 상자·모달 없음) */}
+            {error.retryNotice && (
+              <p data-testid="processing-error-retry-notice" className="text-[12px] tracking-[-0.48px] text-[#e5484d]">
+                {error.retryNotice}
+              </p>
+            )}
+            {error.retryBlockedLines && error.retryBlockedLines.length > 0 && (
+              <ul data-testid="processing-error-retry-blocking" className="flex flex-col gap-0.5 text-[12px] font-light tracking-[-0.48px] text-[#171717]">
+                {error.retryBlockedLines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="flex w-full max-w-[405px] gap-5">
             <button
               type="button"
               data-testid="processing-error-retry"
-              onClick={error.onRetry}
-              aria-disabled={error.onRetry ? undefined : true}
-              className={`${ACTION_BASE} bg-[#171717] text-white`}
+              // 요청 중에는 [중단]과 같이 aria-disabled 로 막는다(포커스 유지)
+              onClick={error.retryPending ? undefined : error.onRetry}
+              aria-disabled={error.onRetry && !error.retryPending ? undefined : true}
+              aria-busy={error.retryPending ? true : undefined}
+              className={`${ACTION_BASE} bg-[#171717] text-white ${error.retryPending ? 'cursor-progress' : ''}`}
             >
               {/* Figma Card/Action/Retry 16 */}
               <span aria-hidden="true" className="relative block size-4 shrink-0 overflow-hidden">
@@ -95,18 +133,25 @@ export function ProcessingErrorContent({
                   </span>
                 </span>
               </span>
-              <span className="px-2">다시 시도</span>
+              <span className="px-2">{error.retryPending ? '다시 시도하는 중' : '다시 시도'}</span>
             </button>
             <button
               type="button"
               data-testid="processing-error-abort"
-              onClick={error.onAbort}
-              aria-disabled={error.onAbort ? undefined : true}
-              className={`${ACTION_BASE} border border-[#eaeaea] bg-white text-[#171717]`}
+              // 요청 중에는 native disabled 대신 aria-disabled 로 막는다 — 포커스가 버튼에 남아 결과 안내까지 이어서 읽힌다
+              onClick={error.abortPending ? undefined : error.onAbort}
+              aria-disabled={error.onAbort && !error.abortPending ? undefined : true}
+              aria-busy={error.abortPending ? true : undefined}
+              className={`${ACTION_BASE} border border-[#eaeaea] bg-white text-[#171717] ${error.abortPending ? 'cursor-progress text-[#999]' : ''}`}
             >
               {/* Figma Card/Action/Pause 16. 시안의 두 번째 자리를 [중단]이 쓴다 */}
-              <img alt="" aria-hidden="true" src="/process/icons/pause-16.svg" className="block size-4 max-w-none shrink-0" />
-              <span className="px-2">중단</span>
+              <img
+                alt=""
+                aria-hidden="true"
+                src="/process/icons/pause-16.svg"
+                className={`block size-4 max-w-none shrink-0 ${error.abortPending ? 'opacity-40' : ''}`}
+              />
+              <span className="px-2">{error.abortPending ? '중단하는 중' : '중단'}</span>
             </button>
           </div>
         </div>

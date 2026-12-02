@@ -1,6 +1,12 @@
 import { type Page, expect, test } from '@playwright/test';
 
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
+import { enableN5GeneralHistoryForTest } from './helpers/n5-general-history';
+
+// 보존한 일반 실행 취소·다시 실행 검증 — 12월 화면에서는 숨겼으므로 Mock 전용 스위치를 켠다(e2e/helpers/n5-general-history.ts)
+test.beforeEach(async ({ page }) => {
+  await enableN5GeneralHistoryForTest(page);
+});
 
 // ─────────────────────────────────────────────────────────────────
 // N5 낮은 Auto Height block의 compact resize.
@@ -53,15 +59,21 @@ async function setZoomPercent(page: Page, percent: number) {
 }
 
 /** block을 보이게 맞춘 뒤 보이는 높이가 target이 되도록 zoom을 맞춘다 */
+/**
+ * 보이는 높이 = 그려진 글 박스(Auto Height) 높이 — 2026-11-30 로컬 검수 결정으로 선택 테두리·손잡이·compact 판정이
+ * 서버 박스(클릭 영역 overlay)가 아니라 실제로 그려진 글 박스를 따른다. 돌려주는 값은 그 글 박스의 화면 상자다
+ */
 async function showAtHeight(page: Page, target: number, id = BLOCK) {
-  const canvasHeight = (await canvasBox(page, id)).height;
+  const drawn = page.locator(`[data-typeset-render="${id}"]`);
+  const zoomNow = Number(await page.getByTestId('n5-canvas').getAttribute('data-zoom'));
+  const canvasHeight = (await drawn.boundingBox())!.height / zoomNow;
   // zoom 입력은 소수 둘째 자리 %까지 받는다. 그 반올림이 경계(48)를 넘지 않게 올림·내림을 고른다
   const raw = (target / canvasHeight) * 100;
   const percent = target >= 48 ? Math.ceil(raw * 100) / 100 : Math.floor(raw * 100) / 100;
   await setZoomPercent(page, percent);
-  const overlay = await box(page, overlayId(id));
-  near(overlay.height, target, `height ${target}`, 0.6);
-  return overlay;
+  const shown = (await drawn.boundingBox())!;
+  near(shown.height, target, `height ${target}`, 0.6);
+  return shown;
 }
 
 async function openQa(page: Page, id = BLOCK) {
@@ -94,11 +106,11 @@ test.describe('compact resize', () => {
       near(frame.x, overlay.x - 12, 'frame x');
       near(frame.height, overlay.height + 24, 'frame height');
       const right = frame.x + frame.width;
-      for (const [key, fy] of [['ne', 0], ['e', 0.5], ['se', 1]] as const) {
-        const c = centerOf(await box(page, `n5-block-handle-${key}`));
-        near(c.x, right, `${key} x`);
-        near(c.y, frame.y + frame.height * fy, `${key} y`);
-      }
+      // 손잡이는 좌우 변 가운데 두 개(Figma 1512:23496 Selection Handle 8×20)
+      await expect(page.locator('[data-testid^="n5-block-handle-"]')).toHaveCount(2);
+      const c = centerOf(await box(page, 'n5-block-handle-e'));
+      near(c.x, right, 'e x');
+      near(c.y, frame.y + frame.height * 0.5, 'e y');
       // 글자크기는 선택 즉시 보이는 툴바다(따로 여는 손잡이가 없다)
       await expect(page.getByTestId('n5-font-scale-handle')).toHaveCount(0);
       await expect(page.getByTestId('n5-font-scale-toolbar')).toBeVisible();
@@ -109,7 +121,7 @@ test.describe('compact resize', () => {
         await expect(page.getByTestId('n5-block-handle-e')).toHaveCSS('pointer-events', 'auto');
         return;
       }
-      for (const key of ['ne', 'e', 'se']) await expect(page.getByTestId(`n5-block-handle-${key}`)).toHaveCSS('pointer-events', 'none');
+      await expect(page.getByTestId('n5-block-handle-e')).toHaveCSS('pointer-events', 'none');
       await expect(zone).toHaveCSS('cursor', 'ew-resize');
       // 선택 테두리 오른쪽 변 위는 어디든 resize 영역이다(e냐 se냐가 갈리지 않는다)
       const ys = [frame.y + 1, frame.y + frame.height / 2, frame.y + frame.height - 1, frame.y - 6, frame.y + frame.height + 6];

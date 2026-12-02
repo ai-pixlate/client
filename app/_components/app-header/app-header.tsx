@@ -19,12 +19,12 @@ import { isAccountLogoutEnabled, isLocalAuthTestMode } from '@/lib/auth/capabili
 //
 // N1~N6 작업용 헤더(app/jobs/_components/job-header.tsx)는 작업 나가기 가드 때문에 따로 두고 여기서 바꾸지 않는다.
 // [내 계정] 드롭다운은 작업용 헤더와 같은 컴포넌트(JobHeaderAccountMenu)를, 로그아웃은 AccountLogoutButton(노출 조건·잠금·logout())을 그대로 쓴다.
-// 로고 목적지는 H 홈(/home)이다 — 기존 M1(/)·N 화면 경로는 바꾸지 않는다.
+// 로고 목적지는 H 홈(/home)이다. 경로 상수는 lib/routes.ts 한 곳에 있다(/ 랜딩 · /home H0 · /archive M1).
 // [브랜드 관리]는 M0 브랜드 선택(/brand/select)으로 간다.
 // ─────────────────────────────────────────────────────────────────
 
-export const HOME_PATH = '/home';
-export const BRAND_SELECT_PATH = '/brand/select';
+export { BRAND_SELECT_PATH, HOME_PATH } from '@/lib/routes';
+import { BRAND_SELECT_PATH, HOME_PATH } from '@/lib/routes';
 
 const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]';
 
@@ -33,6 +33,7 @@ export function AppHeader({
   title,
   scope,
   showBrandManage = true,
+  titleAction,
   onLogoutRequest,
 }: {
   variant: 'work' | 'home';
@@ -41,6 +42,12 @@ export function AppHeader({
   /** 계정 메뉴를 닫는 기준 — 화면이 바뀌면 열려 있던 메뉴가 닫힌다 */
   scope: string;
   showBrandManage?: boolean;
+  /**
+   * 화면명 옆 이동 버튼(work 변형) — M1 의 [브랜드 정보] → 그 브랜드의 M2(03_화면정의서 M1 · PRD v3.6.4).
+   * Figma M1 헤더(1806:32280)에는 자리가 없어 디자인 시스템 Button Secondary/XS(57:1836 · M2 [로고 변경]과 같은 h24 · border #EAEAEA ·
+   * 12 Regular −0.24)를 화면명 오른쪽 gap 12 에 둔다(최소 보완). 이동이라 버튼이 아니라 링크다
+   */
+  titleAction?: { href: string; label: string; testId: string; ariaLabel?: string };
   /** 미저장 변경이 있는 화면(M2)이 확인 뒤에만 로그아웃하도록 넘긴다 */
   onLogoutRequest?: (runLogout: () => Promise<void>) => void;
 }) {
@@ -77,9 +84,21 @@ export function AppHeader({
             AI LOCALIZATION WORKSPACE
           </p>
         ) : (
-          <p data-testid="app-header-title" className="truncate text-[14px] leading-[normal] tracking-[-0.14px] whitespace-nowrap text-[#171717]">
-            {title}
-          </p>
+          <>
+            <p data-testid="app-header-title" className="truncate text-[14px] leading-[normal] tracking-[-0.14px] whitespace-nowrap text-[#171717]">
+              {title}
+            </p>
+            {titleAction && (
+              <Link
+                href={titleAction.href}
+                aria-label={titleAction.ariaLabel}
+                data-testid={titleAction.testId}
+                className={`box-border flex h-6 shrink-0 items-center justify-center rounded-[4px] border border-[#eaeaea] bg-white px-[9px] text-[12px] leading-[14px] tracking-[-0.24px] whitespace-nowrap text-[#171717] hover:bg-[#f5f5f5] ${FOCUS_RING}`}
+              >
+                <span className="px-0.5">{titleAction.label}</span>
+              </Link>
+            )}
+          </>
         )}
       </div>
 

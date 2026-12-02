@@ -29,8 +29,9 @@ const GRAY_BORDER = 'rgb(234, 234, 234)';
 
 test.use({ viewport: { width: 1920, height: 1080 } });
 
+// M1 은 /archive 다('/' 는 공개 랜딩 · lib/routes.ts). ?brandId 없는 전체 보관함 — 브랜드 보관함은 아래 「브랜드 보관함」 테스트가 본다
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/archive');
   await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
   await expect(card(page, 9001)).toBeVisible();
 });
@@ -92,10 +93,12 @@ test('카드 내부 — padding 12 · Slot 과 텍스트 gap 8 · 상품명과 �
   const checkbox = await box(page.getByTestId('library-card-select-9003'));
   const title = await box(page.getByTestId('library-card-title-9003'));
   const status = await box(page.getByTestId('library-card-status-9003'));
-  expect([slot.x - c.x, slot.y - c.y, slot.width]).toEqual([13, 13, 374]);
+  // Figma 21:246 Slot 374×195 — 상품명 줄은 17(체크박스 20 이 줄을 키우지 않는다), 체크박스는 상품명과 세로 가운데
+  expect([slot.x - c.x, slot.y - c.y, slot.width, slot.height]).toEqual([13, 13, 374, 195]);
   near(status.y + status.height, c.y + c.height - 13);
-  near(status.y - (title.y + title.height) - (checkbox.height - title.height) / 2, 4);
-  expect(Math.round(checkbox.y) - Math.round(slot.y + slot.height)).toBe(8);
+  near(status.y - (title.y + title.height), 4);
+  near(title.y - (slot.y + slot.height), 8);
+  near(checkbox.y + checkbox.height / 2, title.y + title.height / 2);
   expect(title.x - (checkbox.x + checkbox.width)).toBe(8);
 });
 
@@ -273,7 +276,7 @@ test('2차 범위 — 화면 안 조작과 후속 범위 버튼은 이동·쓰�
   await expect(dialog).toHaveCount(0);
   await page.waitForTimeout(300);
 
-  expect(new URL(page.url()).pathname).toBe('/');
+  expect(new URL(page.url()).pathname).toBe('/archive');
   expect(writes).toEqual([]);
 });
 
@@ -284,7 +287,7 @@ test('2차 범위 — 새 작업은 기존 N1 경로로 가고, 브랜드·작�
   });
   await page.getByTestId('library-add-card-link').click();
   await expect(page).toHaveURL(/\/jobs\/new\?brandId=101$/);
-  await expect(page.getByTestId('job-header-title')).toHaveText('정보 입력');
+  await expect(page.getByTestId('job-header-title')).toHaveText('이미지 정보 입력');
   // brandId 는 GET /brands 응답(브랜드 1개)의 id 다 — FE 가 임의 값을 만들지 않고, 브랜드·작업을 자동으로 만들지 않는다
   expect(new URL(page.url()).searchParams.get('brandId')).toBe('101');
   await page.waitForTimeout(500);
@@ -433,7 +436,7 @@ async function openWithLibraryCards(page: import('@playwright/test').Page, count
       return originalFetch(input, init);
     };
   }, count);
-  await page.goto('/');
+  await page.goto('/archive');
   if (count > 0) await expect(card(page, 1000)).toBeVisible();
 }
 
@@ -975,12 +978,14 @@ test('다운로드 모달 — 열기, dim, 크기, 문구, 산출물 4행과 초
 
   const rows = [
     ['images', 'images/', true],
-    ['html', 'HTML', true],
+    // HTML — 서버 내보내기 미지원(OpenAPI export 1.0.0)이라 N6 와 같이 비활성 · 처음 선택 없음(PM 12-01)
+    ['html', 'HTML', false],
     ['csv', 'content.csv', false],
     ['psd', 'PSD', false],
   ] as const;
-  // PSD는 N6와 같이 항상 비활성 — 선택할 수 없다
+  // PSD · HTML 은 N6와 같이 비활성 — 선택할 수 없다
   await expect(page.getByTestId('library-download-output-psd')).toBeDisabled();
+  await expect(page.getByTestId('library-download-output-html')).toBeDisabled();
   await page.getByTestId('library-download-output-psd').click({ force: true });
   await expect(page.getByTestId('library-download-output-psd')).not.toBeChecked();
   await page.getByTestId('library-download-row-psd').getByText('PSD', { exact: true }).click({ force: true });
@@ -1079,8 +1084,8 @@ test('다운로드 모달 키보드 — 브라우저 기본 Tab과 무관하게 
   const download = page.getByTestId('library-download');
   const dialog = page.getByRole('dialog', { name: '해당 작업을 다운로드할까요?' });
   const active = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid ?? document.activeElement?.tagName);
-  // 활성 control = 체크 3개(images/·HTML·content.csv) + 취소. PSD·다운로드·개별 다운로드는 disabled라 빠진다.
-  const order = ['library-download-output-images', 'library-download-output-html', 'library-download-output-csv', 'library-download-cancel'];
+  // 활성 control = 체크 2개(images/·content.csv) + 취소. PSD·HTML·다운로드·개별 다운로드는 disabled라 빠진다.
+  const order = ['library-download-output-images', 'library-download-output-csv', 'library-download-cancel'];
 
   for (let round = 0; round < 3; round += 1) {
     await download.click();
@@ -1166,4 +1171,61 @@ test('다운로드 모달 — 열린 동안 배경 스크롤 잠금, 닫으면 �
   expect(await page.evaluate(() => document.body.style.overflow)).toBe(before);
   await page.mouse.wheel(0, 600);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore);
+});
+
+// ── 브랜드 보관함(/archive?brandId=) — F-ACC-02 현재 브랜드 맥락. GET /library(OpenAPI v3.5.10)는 파라미터가 없고 카드에 brandId 가 없어
+// 브랜드별로 거를 수 없다 → 전체 카드를 그 브랜드 결과물처럼 보이지 않고 「조회 준비 중」을 보인다. brandId 파라미터를 보내지 않는다.
+test.describe('브랜드 보관함', () => {
+  test('헤더는 현재 브랜드 이름, 카드 목록 대신 조회 준비 중 안내, 새 작업은 그 브랜드 N1 — GET /library 를 부르지 않는다', async ({ page }) => {
+    const libraryRequests: string[] = [];
+    page.on('request', (r) => {
+      if (new URL(r.url()).pathname === '/library') libraryRequests.push(r.url());
+    });
+    await page.goto('/archive?brandId=101');
+    await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
+    await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
+    await expect(page.locator('[data-testid^="library-card-"]:not([data-testid^="library-card-select"])')).toHaveCount(0);
+    await expect(page.getByTestId('library-add-card-link')).toHaveAttribute('href', '/jobs/new?brandId=101');
+    await expect(page.getByTestId('library-select-all')).toBeDisabled();
+    await expect(page.getByTestId('library-download')).toBeDisabled();
+    await page.reload();
+    await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
+    expect(libraryRequests).toEqual([]);
+  });
+
+  test('내 브랜드 목록에 없는 brandId — 「브랜드를 찾을 수 없습니다」, 새 작업 카드·카드 목록 없음', async ({ page }) => {
+    await page.goto('/archive?brandId=999999');
+    await expect(page.getByTestId('library-brand-scope-unavailable')).toContainText('브랜드를 찾을 수 없습니다.');
+    await expect(page.getByTestId('app-header-title')).toHaveText('보관함');
+    await expect(page.getByTestId('library-add-card')).toHaveCount(0);
+    await expect(page.locator('[data-testid^="library-card-"]:not([data-testid^="library-card-select"])')).toHaveCount(0);
+  });
+
+  test('탭마다 브랜드 맥락이 독립 — 한 탭의 브랜드 보관함이 다른 탭의 전체 보관함을 바꾸지 않는다', async ({ page, context }) => {
+    const other = await context.newPage();
+    await other.goto('/archive?brandId=101');
+    await expect(other.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
+    await page.reload();
+    await expect(page.getByTestId('app-header-title')).toHaveText('보관함');
+    await expect(card(page, 9001)).toBeVisible();
+    await other.close();
+  });
+});
+
+test('브랜드 보관함 [브랜드 정보] → 그 브랜드의 M2 · 전체 보관함에는 없다', async ({ page }) => {
+  await expect(page.getByTestId('library-brand-info')).toHaveCount(0);
+  await page.goto('/archive?brandId=101');
+  // 03_화면정의서 M1 [브랜드 정보] — 브랜드 이름 오른쪽 gap 12, Button Secondary/XS(h24 · border #EAEAEA) · 그 브랜드의 M2 링크
+  await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
+  const info = page.getByTestId('library-brand-info');
+  await expect(info).toHaveText('브랜드 정보');
+  await expect(info).toHaveAttribute('href', '/brand?brandId=101');
+  const titleBox = (await page.getByTestId('app-header-title').boundingBox())!;
+  const infoBox = (await info.boundingBox())!;
+  expect(Math.round(infoBox.x - (titleBox.x + titleBox.width))).toBe(12);
+  expect(infoBox.height).toBe(24);
+  await expect(info).toHaveCSS('border-top-color', 'rgb(234, 234, 234)');
+  await info.click();
+  await expect(page).toHaveURL(/\/brand\?brandId=101$/);
+  await expect(page.getByTestId('m2-name-ko')).toHaveValue('픽슬레이트');
 });

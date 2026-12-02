@@ -38,8 +38,7 @@ export function isSocialProvider(value: unknown): value is SocialProvider {
 export const AUTH_LOGIN_PATH = '/login';
 /**
  * 로그인 후 이동 — H0 홈(요구사항 v3.6.4 F-ACC-09 · 03_화면정의서 H0). 로그인 성공·다른 탭 계정 전환 모두 여기로 간다.
- * 같은 경로가 로그인 전에는 공개 랜딩을 보인다(app/home/_components/home-view.tsx — 구현 결정).
- * 2차(9월 MVP)에는 M1 보관함('/')이었다 — '/' 는 지금도 전체 보관함(M1)이며 작업 나가기 목적지다.
+ * 공개 랜딩은 '/'(로그인 유지 중이면 여기로 보낸다), M1 보관함은 '/archive' 다(lib/routes.ts).
  */
 export const AUTH_HOME_PATH = '/home';
 /** 소셜 제공자가 돌려보내는 경로 /login/callback/{provider} */

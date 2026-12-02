@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 import { reachN6 } from './helpers/reach-n6';
+import { useLegacyN6Download } from './helpers/n6-legacy-download';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 // ─────────────────────────────────────────────────────────────────
@@ -44,6 +45,13 @@ function track(page: Page): Req[] {
 const exportPosts = (rs: Req[]) => rs.filter((r) => r.method === 'POST' && r.path === `/jobs/${MOCK_JOB_ID}/export`);
 const downloads = (rs: Req[]) =>
   rs.filter((r) => r.method === 'GET' && new RegExp(`^/jobs/${MOCK_JOB_ID}/exports?/`).test(r.path) && r.path.includes('download'));
+
+
+// 첫 다운로드 서버 지원 상수를 켠 뒤(2026-11-30 공동 검증용)에도 이 spec 은 기존 GET 다운로드 흐름(상수를 되돌릴 때의 동작)을 검증한다.
+// 첫 다운로드(POST 완료 기록) 흐름은 e2e/n6-first-download.spec.ts 가 본다
+test.beforeEach(async ({ page }) => {
+  await useLegacyN6Download(page);
+});
 
 test('CSV 를 아직 만들지 않은 상태에서 개별 다운로드가 생성 → artifactId 다운로드 순서로 성공한다', async ({ page }) => {
   const requests = track(page);

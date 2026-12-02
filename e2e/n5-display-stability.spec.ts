@@ -208,6 +208,10 @@ test('C. 확인 항목은 PATCH 직후(미리보기 running 중) 바로 · [확�
   await setMockParams(page, { mockRenderHold: String(SECTION) });
   await instrumentNetwork(page);
 
+  // 배치 초안([+]) — [저장하러 가기]가 PATCH 하는 것은 배치 초안이다. 번역문 초안은 저장하지 않고 확인창 「저장되지 않은 번역문」으로 남는다
+  // (PRD v3.6.4 F-CFM-09 · e2e/n5-review-alignment.spec.ts 4단계). 이전 판은 번역문 초안이 PATCH 된다고 보았다
+  await page.getByTestId(`n5-block-pin-${BLOCK}`).click();
+  await page.getByTestId('n5-font-scale-increase').click();
   await page.getByTestId(`n5-block-editor-${BLOCK}`).fill('확인 항목 시점 문장');
   await page.getByTestId('n5-confirm-button').click();
   const dialog = page.getByTestId('n5-review-dialog');

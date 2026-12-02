@@ -75,7 +75,7 @@ test.describe('N3 section 이미지 — 실측 크기 방어 검증', () => {
   test('4개 fixture 이미지 모두 브라우저가 실제로 로드한 naturalWidth/naturalHeight가 파일명과 일치한다', async ({
     page,
   }) => {
-    await page.goto('/');
+    await page.goto('/archive');
 
     const results = await page.evaluate(async (items) => {
       const load = (src: string) =>
@@ -272,27 +272,7 @@ test.describe('N3 — CTA', () => {
 });
 
 test.describe('N3 — 9월 표시 범위', () => {
-  test('서버 fixture에 channel_policy verdict가 있어도 현재 N3 카드/상세에는 표시되지 않는다', async ({ page }) => {
-    const withChannel = mockSectionsResponse.sections.find((s) => s.verdicts.some((v) => v.verdictType === 'channel_policy'));
-    expect(withChannel, 'fixture에 channel_policy verdict가 있어야 이 검증이 의미 있다').toBeTruthy();
-    const id = toNumericId(withChannel!.sectionId);
-    const channelProblem = withChannel!.verdicts.find((v) => v.verdictType === 'channel_policy')!.problemText;
-    const visibleProblem = withChannel!.verdicts.find((v) => v.verdictType !== 'channel_policy')!.problemText;
-
-    await reachN3(page);
-
-    // 카드: 9월 배지(규제 위반)는 보이고 채널 정책 배지는 없다
-    await expect(card(page, id)).toContainText('규제 위반');
-    await expect(card(page, id)).not.toContainText('채널 정책');
-
-    // 상세: 같은 섹션의 9월 판정 행은 보이고 채널 정책 판정 행은 없다
-    await card(page, id).click({ position: { x: 150, y: 20 } });
-    const detail = page.getByTestId('n3-detail-panel');
-    await expect(detail).toContainText(visibleProblem);
-    await expect(detail).not.toContainText(channelProblem);
-    await expect(detail).not.toContainText('채널 정책');
-    await expect(page.getByText('채널 정책')).toHaveCount(0);
-  });
+  // 채널 정책(channel_policy)은 PRD v3.6.4 F-SEC-04(12월 6종)로 N3에 보인다 — 표시 검증은 e2e/n3-channel-policy.spec.ts 가 맡는다.
 
   test('상세 패널에 옛 「제외 사유」 요약 배지가 없다(사유는 카드 칩·판정 행으로만 보인다)', async ({ page }) => {
     await reachN3(page);

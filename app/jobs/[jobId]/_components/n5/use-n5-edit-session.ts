@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { ApiRequestError } from '@/lib/api/pixlate';
-import type { ApiLayoutAdjustPatch, ApiTextBlock } from '@/lib/api/n5-schema';
+import type { ApiBlockPatch, ApiLayoutAdjustPatch, ApiTextBlock } from '@/lib/api/n5-schema';
 import type { BoundingBox } from '@/lib/api/types';
 import {
   canRestoreSectionInN5,
@@ -30,18 +29,32 @@ import {
   type N5EditEvent,
   type N5EditSession,
 } from '@/lib/n5/history';
+import { autoHeightJudgeBox } from '@/lib/n5/auto-height';
 import { fitBoxToTextHeight, isSameBox, pruneBlockDrafts, stepFontScale, type N5FontScaleValue } from '@/lib/n5/layout-edit';
 import {
   isLayoutRenderTarget,
   toLayoutBox,
 } from '@/lib/n5/layout-adjust';
 import { createIdempotencyKey } from '@/lib/api/idempotency';
+import {
+  createIdempotentPatchRequest,
+  describePatchSuccess,
+  findLayoutAdjustProblems,
+  recordCommitOnce,
+  type IdempotentPatchRequest,
+  type PatchFailure,
+} from '@/lib/api/idempotent-patch';
+import { getAuthEpoch } from '@/lib/auth/session-store';
 import { openTypesetMeasurer, type TypesetMeasurer } from '@/lib/n5/typeset-measurement';
-import { isTypesetRole } from '@/lib/n5/typeset-rules';
+import { type InkBounds, isTypesetRole } from '@/lib/n5/typeset-rules';
+import type { UncertainRefetchResult } from '@/lib/n5/uncertain-save';
+import { isN5GeneralHistoryEnabled } from '@/lib/n5/release-scope';
 import type { TypesetFontGate } from './use-typeset-font-gate';
 import type { N5SaveNotice } from '@/lib/n5/messages';
 import type { N5ViewMode } from '@/lib/n5/viewport';
 import { pixlateKeys, usePatchN5BlockMutation, useUpdateSectionBucketMutation } from '@/lib/queries/pixlate';
+import { sectionActionOf, type SectionPatchBody } from '@/lib/queries/section-bucket-mutation';
+import { useSaveRecovery, type SaveRunResult } from '@/lib/queries/use-save-recovery';
 
 // ─────────────────────────────────────────────────────────────────
 // N5 편집 세션(F-CFM-03) — N5Loaded 하나가 소유하고 캔버스(N5Viewport)와 패널(N5Panel)이 함께 쓴다.
@@ -61,6 +74,14 @@ import { pixlateKeys, usePatchN5BlockMutation, useUpdateSectionBucketMutation } 
 // 재지 않는다. 연결이 없는 블록(Mock·QA·이전 계약 응답)은 역할 기본값으로 잰다.
 // 잴 수 없는 블록(글이 비었거나 조판 역할이 아니거나 폰트가 준비되지 않음)은 기존 자유 크기 조절을 쓴다.
 //
+// 멱등 저장(blockPatch · sectionPatch 「저장 공통」) — 번역문 [확인] · 배치 저장 · 섹션 제외/되돌리기 · 실행 취소/다시 실행의 서버 저장은
+// 사용자 조작마다 요청 기록(대상 · 키 · 본문 · revision · 시작 시각) 하나를 만들어 Idempotency-Key 와 함께 보낸다. 결과를 알 수 없으면
+// 같은 기록을 다시 보내 결과를 확인하고(lib/queries/use-save-recovery.ts), 확인될 때까지 저장 잠금을 풀지 않는다.
+// 키를 안전하게 만들 수 없거나 본문 형식이 잘못됐으면(NaN · Infinity · undefined 좌표) 보내지 않고 저장 실패로 둔다.
+// 같은 기록의 성공은 이력에 한 번만 남긴다(recordCommitOnce). 값이 바뀌지 않은 저장(no-op — 응답 revision 이 그대로)은 이력을 남기지 않는다.
+//
+// 릴리스 범위(lib/n5/release-scope.ts) — 일반 실행 취소·다시 실행은 12월 화면에서 숨긴다(버튼 · 캔버스 단축키). 이력 · 저장 구현은 그대로 둔다.
+//
 // 잠금
 // - 서버 실행 취소·다시 실행이 진행 중이면(session.inFlight) 새 편집·실행 취소·다시 실행을 시작하지 않는다.
 // - 일반 저장은 기존 정책대로 섹션·블록마다 따로 진행할 수 있어 개수(pendingEdits)로 센다. 하나라도 남아 있으면
@@ -75,6 +96,9 @@ interface N5TranslationValue {
   text: string;
   bbox: BoundingBox | null;
 }
+
+/** 응답을 받지 못한 저장 뒤 서버 상태를 다시 받는 한 번의 기다림 상한(ms) — FE 구현값. 넘으면 「확인하지 못함」으로 두고 잠금은 유지한다 */
+const N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS = 15_000;
 
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -95,6 +119,10 @@ export interface N5RerenderTask {
 }
 
 export interface N5EditSessionApi {
+  /** 응답을 받지 못한 저장의 결과를 서버에서 확인하는 중(checking) · 확인하지 못함(unconfirmed). 없으면 null — 있는 동안 편집이 잠긴다 */
+  uncertainSave: { status: 'checking' | 'unconfirmed' } | null;
+  /** [서버 상태 다시 확인] */
+  retryServerCheck: () => void;
   canUndo: boolean;
   canRedo: boolean;
   undo: () => void;
@@ -119,12 +147,18 @@ export interface N5EditSessionApi {
   layoutBoxes: ReadonlyMap<number, BoundingBox>;
   /** 끄는 동안의 화면 박스. 서버 박스·Auto Height 표시 박스와 같으면 사용자 초안으로 남기지 않는다 */
   setBboxDraft: (blockId: number, next: BoundingBox) => void;
-  /** manualHeight = 이 조작에서 사용자가 세로 높이를 직접 정했다(n·s 손잡이·세로로 끈 모서리) — 그 block 은 Auto Height 를 끈다 */
-  commitBoxEdit: (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox, manualHeight?: boolean) => void;
-  /** 사용자가 높이를 직접 정한 block — Auto Height 가 그 높이를 덮지 않는다(이동·가로 조절·재조회·글꼴 로딩·번역 저장 모두) */
-  manualHeightIds: ReadonlySet<number>;
-  /** 이 박스·배율에서 조판이 요구하는 높이로 맞춘 결과. 잴 수 없으면 null — 그 블록은 자유 크기 조절을 쓴다 */
+  /** 손을 놓은 이동·폭 조절 한 번 = 이력 한 단계. 높이는 사용자가 정하지 않는다(PRD v3.6.5 F-CFM-15 — Auto Height 가 정한다) */
+  commitBoxEdit: (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox) => void;
+  /** 이 박스·배율에서 조판이 요구하는 높이로 맞춘 결과. 잴 수 없으면 null — 그 블록은 폭만 바꾸고 높이를 그대로 둔다 */
   fitAutoHeight: (block: BlockViewModel, box: BoundingBox) => { box: BoundingBox; overflow: boolean } | null;
+  /** 조판 측정기가 열렸는지(글꼴 확인 뒤) — 자리 맞춤 판정이 측정기 준비 뒤 다시 잰다 */
+  isTypesetMeasurerReady: boolean;
+  /** 자리 맞춤 판정용 — 저장된 입력으로 잰 판정 박스 · 실제 ink. 잴 수 없으면 ink 'unmeasured' */
+  measureSavedFitOf: (block: BlockViewModel) => { savedBox: BoundingBox; judgeBox: BoundingBox; ink: InkBounds | null | 'unmeasured' };
+  /** 손잡이 폭 하한(가장 긴 단어 폭, F-CFM-15 ⑮). 잴 수 없으면 null */
+  minResizeWidthOf: (block: BlockViewModel, box: BoundingBox) => number | null;
+  /** 겹침 계산용 자동 높이 판정 박스(0.5px 규칙 없음). 렌더 대상이 아니면 null, 높이를 못 재면 주어진 박스 그대로 */
+  autoHeightJudgeBoxOf: (block: BlockViewModel, box: BoundingBox) => BoundingBox | null;
   /** blockId → 절대 글자 배율 초안. 항목이 없으면 저장 입력의 fontScale(getBaseFontScale) 이다 — 저장하지 않는다 */
   fontScaleDrafts: ReadonlyMap<number, number>;
   /** [+][-] 한 번 — 박스와 배율을 함께 바꾸고 이력 1단계를 남긴다 */
@@ -160,6 +194,10 @@ export interface N5EditSessionApi {
   isServerEditPending: () => boolean;
   /** 저장하지 않은 수정(서버값과 다른 번역 초안 · 배치 미저장)이 있는 블록 — 화면 블록 순서 */
   listUnsavedBlockIds: () => number[];
+  /** 배치 초안만(확정 전 저장 대상) */
+  listUnsavedLayoutBlockIds: () => number[];
+  /** 저장하지 않은 번역문 초안만(확정 때 저장하지 않는다 — 확인창 「저장되지 않은 번역문」) */
+  listUnsavedTranslationBlockIds: () => number[];
   /**
    * [저장하러 가기] 한 블록 저장 — 번역 초안만이면 saveTranslation, 배치만이면 PATCH { trans1(서버 현재 값), revision, layoutAdjust },
    * 둘 다면 PATCH { trans1(초안), revision, layoutAdjust } 한 번. 이미 [확인]으로 저장한 번역문은 다시 보내지 않는다.
@@ -174,10 +212,44 @@ export interface N5EditSessionApi {
   saveTranslation: (blockId: number, text: string) => Promise<TranslationSaveResult>;
 }
 
+/** 키를 안전하게 만들 수 없거나 본문 형식이 잘못돼 보내지 않은 저장 — 서버에 아무것도 보내지 않았다 */
+export class UnsafeSaveRequestError extends Error {
+  readonly reason: string;
+  readonly problems: string[];
+  constructor(reason: string, problems: string[]) {
+    super(
+      reason === 'key-unavailable'
+        ? '이 브라우저에서 저장 요청을 안전하게 만들 수 없어 저장하지 않았습니다.'
+        : reason === 'invalid-revision'
+          ? '서버에서 확인한 최신 상태가 없어 저장하지 않았습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.'
+          : '저장할 값에 잘못된 숫자가 있어 저장하지 않았습니다.',
+    );
+    this.name = 'UnsafeSaveRequestError';
+    this.reason = reason;
+    this.problems = problems;
+  }
+}
+
+/** 결과를 알 수 없던 저장의 반영 여부를 단정할 수 없음 — 서버 현재 값을 다시 받았다 */
+export class UncertainSaveResultError extends Error {
+  constructor() {
+    super('저장 결과를 확인하지 못했습니다. 서버에서 다시 받은 값을 확인한 뒤 다시 저장해 주세요.');
+    this.name = 'UncertainSaveResultError';
+  }
+}
+
 export type TranslationSaveResult =
   | { started: false }
   | { started: true; ok: true; revision: number | null; rerenderTaskId: number | null; /** 서버 정본(PATCH 응답 block). 보낼 것이 없어 PATCH 하지 않았으면 null */ block: ApiTextBlock | null }
   | { started: true; ok: false; conflict: ApiTextBlock | null; error: unknown };
+
+/** 섹션 저장 결과가 실제 변경인가 — no-op(이미 같은 상태 · revision 그대로)은 이력을 남기지 않는다 */
+function isSectionChange(
+  request: IdempotentPatchRequest<SectionPatchBody>,
+  result: SaveRunResult<{ data: { revision?: number | null }; replayed: boolean }>,
+): boolean {
+  return result.kind === 'applied' && describePatchSuccess(request.revision, result.response.data.revision, result.response.replayed).changed !== false;
+}
 
 export function useN5EditSession({
   jobId,
@@ -223,6 +295,89 @@ export function useN5EditSession({
     setPendingEdits(pendingEditsRef.current);
   }, []);
 
+  // ── 결과를 알 수 없는 저장(F-CFM-03) ─ 연결 끊김 · 응답 유실 · 시간 초과 · 커밋 여부가 불명확한 5xx. 서버가 이미 반영했을 수 있다.
+  // 같은 요청 기록(키 · 본문)을 다시 보내 결과를 확인한다(lib/queries/use-save-recovery.ts). 확인될 때까지 호출부의 저장 흐름이 끝나지 않아
+  // 호출부가 잡은 저장 잠금(pendingEdits · inFlight)이 그대로다 — 추가 저장 · 확정 · 실행 취소/다시 실행 · 섹션 제외가 시작되지 않는다.
+  // 서버 상태 다시 받기는 한 번에 상한(N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS)까지만 기다린다.
+  // PM 2026-12-01: 재확인(같은 기록 재전송)마저 결과를 알 수 없으면 「저장 실패」로 끝내 잠금을 푼다(unconfirmedPolicy 'fail').
+  // 첫 결과 불명만으로는 풀지 않는다. 저장하지 않았다는 증명이 아니므로 — 번역문은 입력값을 「저장하지 않은 수정」으로 두고 [확인]을 다시 누를 수 있게,
+  // 배치는 마지막 확인값(서버 값)으로 되돌린다. 다음 저장은 새 키 · 그때 서버 revision 이라, 앞 요청이 늦게 반영됐다면 409 REVISION_CONFLICT 로 멈춘다.
+  const refetchServerState = useCallback(async (): Promise<UncertainRefetchResult> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<UncertainRefetchResult>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS);
+    });
+    const work = Promise.all([
+      queryClient.refetchQueries({ queryKey: pixlateKeys.n5Blocks(jobId), exact: true, type: 'all' }, { throwOnError: true }),
+      queryClient.refetchQueries({ queryKey: pixlateKeys.n5Preview(jobId), exact: true, type: 'all' }, { throwOnError: true }),
+    ]).then(
+      (): UncertainRefetchResult => 'ok',
+      (): UncertainRefetchResult => 'failed',
+    );
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }, [jobId, queryClient]);
+
+  const { state: uncertainSave, retry: retryServerCheck, run: runSave } = useSaveRecovery(refetchServerState, { unconfirmedPolicy: 'fail' });
+  /** 성공을 이력에 남긴 요청 기록 키 — 같은 기록의 성공(재전송 · 재생 확인 포함)을 두 번 남기지 않는다 */
+  const committedKeysRef = useRef(new Set<string>());
+
+  /**
+   * 블록 저장 요청 기록. revision 은 서버가 준 현재 값(/blocks 캐시)만 쓴다. 키를 만들 수 없거나 본문 형식이 잘못되면 null —
+   * 키 없이 조용히 보내지 않는다. 잘못된 좌표를 0 · null 로 바꾸거나 반올림하지 않는다(null 은 조정 해제라는 뜻이 있다).
+   */
+  const createBlockRequest = useCallback(
+    (blockId: number, body: ApiBlockPatch): IdempotentPatchRequest<ApiBlockPatch> | UnsafeSaveRequestError => {
+      const problems = findLayoutAdjustProblems(body.layoutAdjust);
+      if (typeof body.trans1 !== 'string') problems.push('trans1');
+      if (problems.length > 0) return new UnsafeSaveRequestError('invalid-body', problems);
+      const created = createIdempotentPatchRequest(
+        { operation: 'blockPatch', jobId, targetId: blockId, body, authEpoch: getAuthEpoch() },
+        { now: Date.now, createKey: createIdempotencyKey },
+      );
+      return created.ok ? created.request : new UnsafeSaveRequestError(created.reason, created.problems ?? []);
+    },
+    [jobId],
+  );
+
+  /** 섹션 저장 요청 기록 — revision 은 /preview 캐시(서버 정본)의 섹션 revision. 없으면 만들지 않는다(임의 revision 금지) */
+  const createSectionRequest = useCallback(
+    (sectionId: number, bucket: SectionBucket): IdempotentPatchRequest<SectionPatchBody> | UnsafeSaveRequestError => {
+      const revision = queryClient
+        .getQueryData<{ sections?: { id?: number | null; revision?: number | null }[] }>(pixlateKeys.n5Preview(jobId))
+        ?.sections?.find((section) => section.id === sectionId)?.revision;
+      if (revision == null) return new UnsafeSaveRequestError('invalid-revision', ['revision']);
+      const created = createIdempotentPatchRequest(
+        { operation: 'sectionPatch', jobId, targetId: sectionId, body: { action: sectionActionOf(bucket), revision }, authEpoch: getAuthEpoch() },
+        { now: Date.now, createKey: createIdempotencyKey },
+      );
+      return created.ok ? created.request : new UnsafeSaveRequestError(created.reason, created.problems ?? []);
+    },
+    [jobId, queryClient],
+  );
+
+  /** 블록 저장 한 번(첫 전송 + 결과 불명 복구) */
+  const runBlockSave = useCallback(
+    (request: IdempotentPatchRequest<ApiBlockPatch>) => runSave(request, () => patchBlock({ request })),
+    [patchBlock, runSave],
+  );
+  const runSectionSave = useCallback(
+    (request: IdempotentPatchRequest<SectionPatchBody>) => runSave(request, () => patchSectionBucket({ request })),
+    [patchSectionBucket, runSave],
+  );
+
+  /** 재생 응답의 block 은 그때 값이다 — 복구가 다시 받은 /blocks 캐시의 현재 값을 쓴다 */
+  const serverBlockAfter = useCallback(
+    (blockId: number, response: { block?: ApiTextBlock | null }, replayed: boolean): ApiTextBlock | null =>
+      replayed
+        ? (queryClient.getQueryData<ApiTextBlock[]>(pixlateKeys.n5Blocks(jobId))?.find((b) => b.id === blockId) ?? null)
+        : (response.block ?? null),
+    [jobId, queryClient],
+  );
+
   // [저장하러 가기] 최종 저장 잠금 — 사용자 편집 handler 가 같은 tick 에도 바로 읽도록 ref 로 둔다(UI disabled 만 믿지 않는다)
   const finalizingRef = useRef(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
@@ -242,20 +397,7 @@ export function useN5EditSession({
   // ── 박스·글자 배율 local 초안 ─ 재조회·보기 전환으로 지우지 않는다. 서버에서 블록·섹션이 사라지면 그 초안만 정리한다
   const [bboxDrafts, setBboxDrafts] = useState<ReadonlyMap<number, BoundingBox>>(() => new Map());
   const [fontScaleDrafts, setFontScaleDrafts] = useState<ReadonlyMap<number, number>>(() => new Map());
-  // 사용자가 세로 높이를 직접 정한 block(세션 local). 이동·가로 조절은 이 상태를 바꾸지 않는다
-  const [manualHeightIds, setManualHeightIds] = useState<ReadonlySet<number>>(() => new Set());
-  const manualHeightRef = useRef<ReadonlySet<number>>(manualHeightIds);
-  const setManualHeight = useCallback((blockId: number, manual: boolean) => {
-    const current = manualHeightRef.current;
-    if (current.has(blockId) === manual) return;
-    const next = new Set(current);
-    if (manual) next.add(blockId);
-    else next.delete(blockId);
-    manualHeightRef.current = next;
-    setManualHeightIds(next);
-  }, []);
-  /** 박스 조작 이력마다 조작 전·후의 manual height 여부 — 실행 취소·다시 실행이 숫자 박스와 함께 이 상태도 되돌린다 */
-  const manualHeightByCommandRef = useRef(new WeakMap<N5EditCommand, { before: boolean; after: boolean }>());
+  // 높이를 사용자가 직접 정하는 모드는 없다(PRD v3.6.5 F-CFM-15 · PM 11-30 N5 9차) — 손잡이는 폭만, 높이는 늘 Auto Height 다
   if (bboxDrafts.size > 0 || fontScaleDrafts.size > 0) {
     const sectionIds = new Set(sections.map((section) => section.id));
     const validBlockIds = new Set(blocks.filter((block) => sectionIds.has(block.sectionId)).map((block) => block.id));
@@ -283,11 +425,11 @@ export function useN5EditSession({
   });
 
   const layoutDraggingRef = useRef(false);
-  /** 끌기 시작 순간의 사용자 초안·높이 모드 — 손을 놓을 때 이력의 「조작 전」(논리 박스·모드)으로 쓴다(끄는 동안 초안이 바뀐다) */
-  const dragStartRef = useRef<{ drafts: ReadonlyMap<number, BoundingBox>; manual: ReadonlySet<number> } | null>(null);
+  /** 끌기 시작 순간의 사용자 초안 — 손을 놓을 때 이력의 「조작 전」(논리 박스)으로 쓴다(끄는 동안 초안이 바뀐다) */
+  const dragStartRef = useRef<{ drafts: ReadonlyMap<number, BoundingBox> } | null>(null);
   const setLayoutDragging = useCallback((dragging: boolean) => {
     if (dragging && finalizingRef.current) return;
-    if (dragging && !layoutDraggingRef.current) dragStartRef.current = { drafts: latestRef.current.bboxDrafts, manual: manualHeightRef.current };
+    if (dragging && !layoutDraggingRef.current) dragStartRef.current = { drafts: latestRef.current.bboxDrafts };
     layoutDraggingRef.current = dragging;
   }, []);
 
@@ -316,13 +458,13 @@ export function useN5EditSession({
     };
   }, []);
 
-  /** 주어진 글·박스·배율로 Auto Height 를 계산한다. 잴 수 없으면 null */
-  const fitForText = useCallback(
+  /** 주어진 글·박스·배율로 조판 규칙대로 줄바꿈한 줄 상자 높이(원본 px). 잴 수 없으면 null */
+  const measureNeededHeight = useCallback(
     (block: BlockViewModel, text: string, box: BoundingBox, fontScale: number, section: PreviewSectionViewModel | undefined) => {
       const serverStyle = block.renderBinding?.style ?? null;
       if (!measurer || !section || !isTypesetRole(block.role)) return null;
       if (serverStyle && !isFontReady(serverStyle)) return null;
-      const needed = measurer.measureTextHeight({
+      return measurer.measureTextHeight({
         text,
         role: block.role,
         sourceImageWidth: section.width,
@@ -331,9 +473,89 @@ export function useN5EditSession({
         textAlign: block.textAlign,
         serverStyle,
       });
-      return needed === null ? null : fitBoxToTextHeight(box, needed, section);
     },
     [measurer, isFontReady],
+  );
+
+  /** 주어진 글·박스·배율로 Auto Height 를 계산한다(화면·저장 안정화 — 0.5px 이하 변화 무시). 잴 수 없으면 null */
+  const fitForText = useCallback(
+    (block: BlockViewModel, text: string, box: BoundingBox, fontScale: number, section: PreviewSectionViewModel | undefined) => {
+      const needed = measureNeededHeight(block, text, box, fontScale, section);
+      return needed === null || !section ? null : fitBoxToTextHeight(box, needed, section);
+    },
+    [measureNeededHeight],
+  );
+
+  /**
+   * 자리 맞춤 판정용 — 서버에 저장된 입력(저장 번역문 · 서버 기준 박스 · 저장 배율 · 서버 style)으로 잰 판정 박스와 실제 ink.
+   * 초안이 아니라 저장값이다(서버 렌더 결과와 같은 입력). 잴 수 없으면(측정기 · 글꼴 준비 전 · 박스 · 역할 없음) ink 'unmeasured' —
+   * 경계 이탈을 정상으로 보지 않는다. 측정기가 준비되면 이 함수가 바뀌어 판정을 다시 한다(use-n5-fit-judgement.ts)
+   */
+  const measureSavedFitOf = useCallback(
+    (block: BlockViewModel): { savedBox: BoundingBox; judgeBox: BoundingBox; ink: InkBounds | null | 'unmeasured' } => {
+      const section = sections.find((candidate) => candidate.id === block.sectionId);
+      const box = getTranslatedBaseBox(block);
+      const serverStyle = block.renderBinding?.style ?? null;
+      // 박스가 없으면 크기 0 상자 — 겹침에 참여하지 않는다(getBoxIntersection 은 넓이가 있어야 겹침)
+      if (!box) return { savedBox: { x: 0, y: 0, width: 0, height: 0 }, judgeBox: { x: 0, y: 0, width: 0, height: 0 }, ink: 'unmeasured' };
+      if (!measurer || !section || !isTypesetRole(block.role) || (serverStyle && !isFontReady(serverStyle))) {
+        return { savedBox: box, judgeBox: box, ink: 'unmeasured' };
+      }
+      const input = {
+        text: block.translatedText,
+        role: block.role,
+        sourceImageWidth: section.width,
+        userFontScale: getBaseFontScale(block),
+        bbox: box,
+        textAlign: block.textAlign,
+        serverStyle,
+      };
+      if (!block.translatedText.trim()) return { savedBox: box, judgeBox: box, ink: null };
+      const needed = measurer.measureTextHeight(input);
+      const measured = measurer.measure(input);
+      return {
+        savedBox: box,
+        judgeBox: needed === null ? box : autoHeightJudgeBox(box, needed, section),
+        ink: measured.ok ? measured.ink : 'unmeasured',
+      };
+    },
+    [measurer, isFontReady, sections],
+  );
+
+  /** 손잡이 폭 하한 — 지금 글 · 배율 · 서버 style 로 줄바꿈할 때 가장 긴 단어 폭(F-CFM-15 ⑮). 잴 수 없으면 null(하한 없음) */
+  const minResizeWidthOf = useCallback(
+    (block: BlockViewModel, box: BoundingBox) => {
+      const section = sections.find((candidate) => candidate.id === block.sectionId);
+      const serverStyle = block.renderBinding?.style ?? null;
+      if (!measurer || !section || !isTypesetRole(block.role)) return null;
+      if (serverStyle && !isFontReady(serverStyle)) return null;
+      return measurer.measureMinContentWidth({
+        text: translationDrafts.get(block.id)?.draft ?? block.translatedText,
+        role: block.role,
+        sourceImageWidth: section.width,
+        userFontScale: fontScaleDrafts.get(block.id) ?? getBaseFontScale(block),
+        bbox: box,
+        textAlign: block.textAlign,
+        serverStyle,
+      });
+    },
+    [measurer, isFontReady, sections, translationDrafts, fontScaleDrafts],
+  );
+
+  /**
+   * 겹침 계산용 자동 높이 판정 박스 — min(줄 상자 높이, 섹션 높이 − y), 0.5px 규칙 없음(lib/n5/auto-height.ts autoHeightJudgeBox).
+   * 렌더 대상이 아니면(제외 섹션 · 편집 불가 블록 · 빈 번역문) null. 높이를 못 재면 논리 박스 그대로(추정하지 않는다).
+   */
+  const autoHeightJudgeBoxOf = useCallback(
+    (block: BlockViewModel, box: BoundingBox) => {
+      const section = sections.find((candidate) => candidate.id === block.sectionId);
+      if (!section || section.bucket === 'exclude' || !block.editable) return null;
+      const text = translationDrafts.get(block.id)?.draft ?? block.translatedText;
+      if (text.trim() === '') return null;
+      const needed = measureNeededHeight(block, text, box, fontScaleDrafts.get(block.id) ?? getBaseFontScale(block), section);
+      return needed === null ? box : autoHeightJudgeBox(box, needed, section);
+    },
+    [measureNeededHeight, sections, translationDrafts, fontScaleDrafts],
   );
 
   const fitAutoHeight = useCallback(
@@ -350,17 +572,16 @@ export function useN5EditSession({
 
   // ── Auto Height · 높이 모드 ─ block 마다 개념상 세 박스가 있다:
   //   ① 서버 기준 박스 getTranslatedBaseBox(renderInput 적용 > 저장 layoutAdjust > 원본) — FE 가 바꾸지 않는다
-  //   ② 사용자 배치 초안 bboxDrafts — 사용자가 실제로 박스를 조작했을 때만 있다(이동·가로·세로·글자 배율)
+  //   ② 사용자 배치 초안 bboxDrafts — 사용자가 실제로 박스를 조작했을 때만 있다(이동·폭·글자 배율)
   //   ③ Auto Height 표시 박스 autoFitBoxes — 논리 박스(② ?? ①)의 x·y·폭에서 지금 글·배율·서버 style 로 잰 높이(파생값)
-  // 높이 모드는 manualHeightIds 로 따로 둔다(없으면 auto). 사용자 배치가 있어도 auto 면 Auto Height 를 계속 적용하고,
-  // 세로를 직접 정한 block(manual)만 논리 박스를 그대로 그린다. ③ 은 이력·commitBoxEdit·PATCH·revision 을 만들지 않는다.
+  // 높이는 늘 Auto Height 다(PRD v3.6.5 F-CFM-15) — 사용자 배치가 있어도, 저장된 layoutAdjust 높이를 불러와도 ③ 이 높이를 다시 정한다.
+  // ③ 은 이력·commitBoxEdit·PATCH·revision 을 만들지 않는다.
   // 측정은 편집 중 선택 block 의 fitAutoHeight 와 같이 렌더 중에 한다(측정기는 이미 열린 숨은 DOM 이라 화면을 바꾸지 않는다).
   // 측정기·서버 글꼴이 준비되지 않았으면(fitForText null) 논리 박스를 그대로 두고, 준비 뒤 다시 잰다.
   const autoFitBoxes = useMemo(() => {
     const boxes = new Map<number, BoundingBox>();
     if (viewMode !== 'translated' || !measurer) return boxes;
     for (const block of blocks) {
-      if (manualHeightIds.has(block.id)) continue; // 사용자가 높이를 정했다
       const section = sections.find((candidate) => candidate.id === block.sectionId);
       if (!section || section.bucket === 'exclude' || !block.editable) continue;
       const logical = bboxDrafts.get(block.id) ?? getTranslatedBaseBox(block);
@@ -371,9 +592,9 @@ export function useN5EditSession({
       if (fitted && fitted.box !== logical) boxes.set(block.id, fitted.box);
     }
     return boxes;
-  }, [viewMode, measurer, blocks, sections, bboxDrafts, manualHeightIds, fontScaleDrafts, translationDrafts, fitForText]);
+  }, [viewMode, measurer, blocks, sections, bboxDrafts, fontScaleDrafts, translationDrafts, fitForText]);
 
-  /** 「번역 후」 화면 박스 = manual ? 논리 박스 : Auto Height(논리 박스). 항목이 없으면 서버 기준 박스다 */
+  /** 「번역 후」 화면 박스 = Auto Height(논리 박스) — 잴 수 없으면 논리 박스. 항목이 없으면 서버 기준 박스다 */
   const layoutBoxes = useMemo(() => {
     if (bboxDrafts.size === 0) return autoFitBoxes;
     const merged = new Map(bboxDrafts);
@@ -464,6 +685,18 @@ export function useN5EditSession({
     if (dirty) layoutDirtyRef.current.add(blockId);
     else layoutDirtyRef.current.delete(blockId);
   }, []);
+  /** 배치 초안(박스 · 글자 배율)을 버리고 마지막 확인값(서버 값)으로 돌아간다 — 저장 재확인 실패(PM 2026-12-01)에서만 쓴다 */
+  const discardLayoutDraft = useCallback((blockId: number) => {
+    const without = <T,>(drafts: ReadonlyMap<number, T>) => {
+      if (!drafts.has(blockId)) return drafts;
+      const next = new Map(drafts);
+      next.delete(blockId);
+      return next;
+    };
+    setBboxDrafts(without);
+    setFontScaleDrafts(without);
+    layoutDirtyRef.current.delete(blockId);
+  }, []);
 
   /**
    * 저장할 배치 — 사용자 박스 초안(box)·배율 초안(fontScale) 중 있는 것만. 초안이 서버 값과 같아 지워졌으면 그 키는 싣지 않는다(서버 값 유지).
@@ -503,25 +736,20 @@ export function useN5EditSession({
   );
 
   const commitBoxEdit = useCallback(
-    (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox, manualHeight = false) => {
+    (kind: 'box-move' | 'box-resize', blockId: number, before: BoundingBox, after: BoundingBox) => {
       if (isSameBox(before, after) || finalizingRef.current || !isLayoutEditableBlock(blockId)) return;
-      // 높이 모드 — 세로를 직접 정한 조작이면 manual 로, 이미 manual 이면 이동·가로 조절에도 유지한다(이동·가로는 auto 를 유지)
       const start = dragStartRef.current;
-      const wasManual = (start?.manual ?? manualHeightRef.current).has(blockId);
-      const isManual = wasManual || manualHeight;
       // 이력의 이전 값은 화면 박스가 아니라 끌기 시작 때의 논리 박스(사용자 초안 ?? 서버 박스)다 — 실행 취소가 「조작 전」으로
       // 돌아가고(그 위에 Auto Height 가 다시 적용된다), 서버도 원본과 같으면 layoutAdjust null 로 정규화할 수 있다
       const block = latestRef.current.blocks.find((candidate) => candidate.id === blockId);
       const base = block ? getTranslatedBaseBox(block) : null;
       const logicalBefore = (start?.drafts ?? latestRef.current.bboxDrafts).get(blockId) ?? base ?? before;
       const command: N5EditCommand = { kind, target: { type: 'block', id: blockId }, before: logicalBefore, after };
-      manualHeightByCommandRef.current.set(command, { before: wasManual, after: isManual });
-      setManualHeight(blockId, isManual);
       // 서버에는 보내지 않는다 — [저장하러 가기]에서 저장한다
       setLayoutDirty(blockId, true);
       dispatch({ type: 'edit-succeeded', command });
     },
-    [dispatch, isLayoutEditableBlock, setLayoutDirty, setManualHeight],
+    [dispatch, isLayoutEditableBlock, setLayoutDirty],
   );
 
   const changeFontScale = useCallback(
@@ -533,18 +761,21 @@ export function useN5EditSession({
       const logical = logicalLayoutOf(block.id);
       if (!section || !bbox || !logical) return;
       const before: N5FontScaleValue = logical;
-      const stepped = stepFontScale({ bbox, fontScale: logical.fontScale }, direction, section, block.textAlign ?? 'left');
+      // [+][-] 는 영역 중심 기준(PRD v3.6.4 F-CFM-15) — 글자 정렬과 무관하다
+      const stepped = stepFontScale({ bbox, fontScale: logical.fontScale }, direction, section);
       if (!stepped) return;
-      // 폭·기준점은 배율 규칙을 따르고, 높이는 새 글자 크기로 다시 줄바꿈한 결과가 정본이다. 윗변은 그대로 둔다
+      // 폭은 배율 규칙을 따르고, 높이는 새 글자 크기로 다시 줄바꿈한 결과가 정본이다. 세로도 영역 중심을 유지한다(섹션 안으로만 민다)
       const text = translationDrafts.get(block.id)?.draft ?? block.translatedText;
-      // 사용자가 높이를 정한 block 은 폭·기준점만 배율 규칙을 따르고 높이는 그대로 둔다(Auto Height 로 다시 정하지 않는다)
-      const isManual = manualHeightRef.current.has(block.id);
-      const fitted = isManual ? null : fitForText(block, text, { ...stepped.bbox, y: bbox.y }, stepped.fontScale, section);
-      const after: N5FontScaleValue = isManual
-        ? { bbox: { ...stepped.bbox, y: bbox.y, height: bbox.height }, fontScale: stepped.fontScale }
-        : fitted
-          ? { bbox: fitted.box, fontScale: stepped.fontScale }
-          : stepped;
+      // 중심은 화면에 그려진 영역 기준이다 — 2026-11-30 로컬 검수 결정으로 선택 테두리가 그려진 글 박스(Auto Height 표시 박스 ?? 논리 박스)를
+      // 따르므로, 사용자가 보는 테두리의 가운데를 유지한다(이전: 논리 박스 가운데)
+      const centerY = bbox.y + bbox.height / 2;
+      const recenterY = (box: BoundingBox): BoundingBox => ({
+        ...box,
+        y: Math.min(Math.max(centerY - box.height / 2, 0), Math.max(section.height - box.height, 0)),
+      });
+      // 높이는 새 글자 크기로 다시 줄바꿈한 결과(Auto Height). 잴 수 없으면 배율 규칙의 박스를 그대로 쓴다
+      const fitted = fitForText(block, text, stepped.bbox, stepped.fontScale, section);
+      const after: N5FontScaleValue = fitted ? { bbox: recenterY(fitted.box), fontScale: stepped.fontScale } : stepped;
       applyLayoutDraft(block.id, after);
       const command: N5EditCommand = { kind: 'font-scale', target: { type: 'block', id: block.id }, before, after };
       // 서버에는 보내지 않는다 — [저장하러 가기]에서 저장한다
@@ -562,9 +793,8 @@ export function useN5EditSession({
       const { blocks: latestBlocks, sections: latestSections, bboxDrafts: boxes, fontScaleDrafts: scales } = latestRef.current;
       const block = latestBlocks.find((candidate) => candidate.id === blockId);
       const beforeBox = boxes.get(blockId) ?? null;
-      // 사용자가 높이를 정한 block 은 글이 바뀌어도 그 높이를 다시 덮지 않는다
       const fitted =
-        block && beforeBox && !manualHeightRef.current.has(blockId)
+        block && beforeBox
           ? fitForText(block, afterText, beforeBox, scales.get(blockId) ?? getBaseFontScale(block), latestSections.find((s) => s.id === block.sectionId))
           : null;
       const afterBox = fitted && beforeBox && !isSameBox(fitted.box, beforeBox) ? fitted.box : beforeBox;
@@ -576,6 +806,15 @@ export function useN5EditSession({
     [dispatch, fitForText],
   );
 
+  /** 409 REVISION_CONFLICT 의 서버 최신 블록 — 기존 충돌 표시로 넘긴다(서버값으로 초안을 덮지 않는다) */
+  const recordConflict = useCallback((blockId: number, failure: PatchFailure | null, error: unknown): ApiTextBlock | null => {
+    if (failure?.kind !== 'revision-conflict') return null;
+    const parsed = parseApiError((error as { body?: unknown } | null)?.body);
+    const conflict = parsed && isRevisionConflict(parsed) ? getRevisionConflictLatestBlock(parsed) : null;
+    if (conflict) setHistoryConflicts((conflicts) => new Map(conflicts).set(blockId, conflict));
+    return conflict;
+  }, []);
+
   const saveTranslationImpl = useCallback(
     async (blockId: number, text: string): Promise<TranslationSaveResult> => {
       const latest = queryClient.getQueryData<ApiTextBlock[]>(pixlateKeys.n5Blocks(jobId))?.find((b) => b.id === blockId);
@@ -583,27 +822,38 @@ export function useN5EditSession({
       clearHistoryConflict(blockId);
       const textBeforeSave = latest.trans1 ?? '';
       try {
-        const response = await patchBlock({ blockId, payload: { trans1: text, revision: latest.revision } });
-        const rerenderTaskId = getRerenderTaskId(response);
-        setRerenderTask(blockId, rerenderTaskId, 'translation');
-        updateTranslationDraft(blockId, (prev) => resolveTranslationSaveSucceeded(prev, text));
-        commitTranslation(blockId, textBeforeSave, response.block?.trans1 ?? text);
-        return { started: true, ok: true, revision: response.block?.revision ?? null, rerenderTaskId, block: response.block ?? null };
-      } catch (err) {
-        // 초안은 그대로 두고 실패 표시만 켠다(번역문 저장 실패는 입력 유지) — 409 는 기존 충돌 표시로 넘긴다
-        updateTranslationDraft(blockId, resolveTranslationSaveFailed);
-        let conflict: ApiTextBlock | null = null;
-        if (err instanceof ApiRequestError && err.status === 409) {
-          const parsed = parseApiError(err.body);
-          conflict = parsed && isRevisionConflict(parsed) ? getRevisionConflictLatestBlock(parsed) : null;
-          if (conflict) setHistoryConflicts((conflicts) => new Map(conflicts).set(blockId, conflict!));
+        const request = createBlockRequest(blockId, { trans1: text, revision: latest.revision });
+        if (request instanceof UnsafeSaveRequestError) {
+          updateTranslationDraft(blockId, resolveTranslationSaveFailed);
+          return { started: true, ok: false, conflict: null, error: request };
         }
-        return { started: true, ok: false, conflict, error: err };
+        const result = await runBlockSave(request);
+        if (result.kind === 'applied') {
+          const { data: response, replayed } = result.response;
+          const { changed } = describePatchSuccess(request.revision, response.block?.revision, replayed);
+          const rerenderTaskId = getRerenderTaskId(response);
+          // 값이 바뀌지 않은 저장(no-op)은 새 task 를 만들지 않았다 — 진행 중인 재렌더 추적을 null 로 덮지 않는다
+          if (changed !== false) setRerenderTask(blockId, rerenderTaskId, 'translation');
+          updateTranslationDraft(blockId, (prev) => resolveTranslationSaveSucceeded(prev, text));
+          // 이력은 실제로 값이 바뀐 저장만, 같은 기록은 한 번만(재생 응답의 trans1 은 보낸 글과 같다)
+          if (changed !== false && recordCommitOnce(committedKeysRef.current, request.key)) {
+            commitTranslation(blockId, textBeforeSave, replayed ? text : (response.block?.trans1 ?? text));
+          }
+          const block = serverBlockAfter(blockId, response, replayed);
+          return { started: true, ok: true, revision: block?.revision ?? null, rerenderTaskId, block };
+        }
+        if (result.kind === 'abandoned') return { started: true, ok: false, conflict: null, error: null };
+        // 초안은 그대로 두고 실패 표시만 켠다(번역문 저장 실패는 입력 유지) — 409 는 기존 충돌 표시로 넘긴다.
+        // 결과 불명 뒤 반영 여부를 단정할 수 없는 경우(unknown)도 성공으로 보지 않는다 — 다시 받은 서버 값과 초안이 함께 보인다.
+        // 재확인 실패(unconfirmed)도 같다 — 입력값을 유지한 「저장하지 않은 수정」이고 [확인]을 다시 누를 수 있다
+        updateTranslationDraft(blockId, resolveTranslationSaveFailed);
+        const conflict = recordConflict(blockId, result.failure, result.error);
+        return { started: true, ok: false, conflict, error: result.kind === 'unconfirmed' ? new UncertainSaveResultError() : (result.error ?? new UncertainSaveResultError()) };
       } finally {
         endServerEdit();
       }
     },
-    [beginServerEdit, clearHistoryConflict, commitTranslation, endServerEdit, jobId, patchBlock, queryClient, setRerenderTask, updateTranslationDraft],
+    [beginServerEdit, clearHistoryConflict, commitTranslation, createBlockRequest, endServerEdit, jobId, queryClient, recordConflict, runBlockSave, serverBlockAfter, setRerenderTask, updateTranslationDraft],
   );
   /** 칸의 [확인] — 최종 저장 중에는 시작하지 않는다(최종 저장 자체는 saveBlockForConfirm 이 같은 경로를 쓴다) */
   const saveTranslation = useCallback(
@@ -626,20 +876,31 @@ export function useN5EditSession({
       setFailedSectionId((prev) => (prev === sectionId ? null : prev));
       void (async () => {
         try {
-          // mutateAsync — 섹션마다 따로 끝을 기다린다(mutate 의 호출별 콜백은 마지막 호출에만 불린다)
-          await patchSectionBucket({ sectionId, bucket });
-          dispatch({
-            type: 'edit-succeeded',
-            command: {
-              kind: bucket === 'exclude' ? 'section-exclude' : 'section-restore',
-              target: { type: 'section', id: sectionId },
-              before: bucket === 'exclude' ? 'include' : 'exclude',
-              after: bucket,
-            },
-          });
+          const request = createSectionRequest(sectionId, bucket);
+          if (request instanceof UnsafeSaveRequestError) {
+            setFailedSectionId(sectionId);
+            return;
+          }
+          // 섹션마다 따로 끝을 기다린다(mutate 의 호출별 콜백은 마지막 호출에만 불린다). 결과 불명이면 같은 기록으로 확인한다
+          const result = await runSectionSave(request);
+          if (result.kind === 'abandoned') return;
+          if (result.kind !== 'applied') {
+            setFailedSectionId(sectionId);
+            return;
+          }
+          // 화면은 다시 받은 /preview 가 정본이다. 이력은 실제로 바뀐 저장만, 같은 기록은 한 번만 남긴다
+          if (isSectionChange(request, result) && recordCommitOnce(committedKeysRef.current, request.key)) {
+            dispatch({
+              type: 'edit-succeeded',
+              command: {
+                kind: bucket === 'exclude' ? 'section-exclude' : 'section-restore',
+                target: { type: 'section', id: sectionId },
+                before: bucket === 'exclude' ? 'include' : 'exclude',
+                after: bucket,
+              },
+            });
+          }
           if (bucket === 'exclude') onSectionExcluded(sectionId);
-        } catch {
-          setFailedSectionId(sectionId);
         } finally {
           pendingSectionIdsRef.current.delete(sectionId);
           setPendingSectionIds(new Set(pendingSectionIdsRef.current));
@@ -647,7 +908,7 @@ export function useN5EditSession({
         }
       })();
     },
-    [beginServerEdit, dispatch, endServerEdit, onSectionExcluded, patchSectionBucket],
+    [beginServerEdit, createSectionRequest, dispatch, endServerEdit, onSectionExcluded, runSectionSave],
   );
 
   // ── 실행 취소·다시 실행
@@ -682,9 +943,18 @@ export function useN5EditSession({
         settle(direction, null);
         return;
       }
-      try {
-        const response = await patchBlock({ blockId, payload: { trans1: value.text, revision: latest.revision } });
-        setRerenderTask(blockId, getRerenderTaskId(response), 'history');
+      // 실행 취소·다시 실행도 새 사용자 조작이다 — 새 요청 기록(새 키)
+      const request = createBlockRequest(blockId, { trans1: value.text, revision: latest.revision });
+      if (request instanceof UnsafeSaveRequestError) {
+        settle(direction, null);
+        return;
+      }
+      const result = await runBlockSave(request);
+      if (result.kind === 'applied' && recordCommitOnce(committedKeysRef.current, request.key)) {
+        const { data: response, replayed } = result.response;
+        if (describePatchSuccess(request.revision, response.block?.revision, replayed).changed !== false) {
+          setRerenderTask(blockId, getRerenderTaskId(response), 'history');
+        }
         // 저장에 성공한 뒤에만 그 글의 박스로 돌아간다. 초안이 없던 때로 돌아가면 서버 박스를 다시 쓴다
         setBboxDrafts((drafts) => {
           const next = new Map(drafts);
@@ -693,17 +963,14 @@ export function useN5EditSession({
           return next;
         });
         settle(direction, command);
-      } catch (err) {
-        // 409 — 서버값으로 덮어쓰지 않고 기존 충돌 표시로 넘긴다. 사용자가 [최신 값 불러오기]를 고를 때만 바뀐다
-        if (err instanceof ApiRequestError && err.status === 409) {
-          const parsed = parseApiError(err.body);
-          const conflict = parsed && isRevisionConflict(parsed) ? getRevisionConflictLatestBlock(parsed) : null;
-          if (conflict) setHistoryConflicts((conflicts) => new Map(conflicts).set(blockId, conflict));
-        }
-        settle(direction, null);
+        return;
       }
+      // 409 — 서버값으로 덮어쓰지 않고 기존 충돌 표시로 넘긴다. 사용자가 [최신 값 불러오기]를 고를 때만 바뀐다.
+      // 결과 불명 뒤 단정할 수 없는 경우도 이력 위치를 옮기지 않는다
+      if (result.kind === 'failed' || result.kind === 'unknown') recordConflict(blockId, result.failure, result.error);
+      settle(direction, null);
     },
-    [clearHistoryConflict, dispatch, jobId, patchBlock, queryClient, revealBlock, setRerenderTask, settle],
+    [clearHistoryConflict, createBlockRequest, dispatch, jobId, queryClient, recordConflict, revealBlock, runBlockSave, setRerenderTask, settle],
   );
 
   const runSectionCommand = useCallback(
@@ -716,25 +983,21 @@ export function useN5EditSession({
         return;
       }
       dispatch({ type: 'save-started', operation: direction });
-      try {
-        await patchSectionBucket({ sectionId, bucket });
+      const request = createSectionRequest(sectionId, bucket);
+      if (request instanceof UnsafeSaveRequestError) {
+        settle(direction, null);
+        return;
+      }
+      const result = await runSectionSave(request);
+      if (result.kind === 'applied' && recordCommitOnce(committedKeysRef.current, request.key)) {
         setFailedSectionId((prev) => (prev === sectionId ? null : prev));
         latestRef.current.onSelectSection(sectionId);
         settle(direction, command);
-      } catch {
-        settle(direction, null);
+        return;
       }
+      settle(direction, null);
     },
-    [dispatch, patchSectionBucket, settle],
-  );
-
-  /** 박스 이력의 manual height 여부를 그 방향(실행 취소 = 조작 전, 다시 실행 = 조작 후)으로 되돌린다 */
-  const applyManualHeightFor = useCallback(
-    (command: N5EditCommand, direction: HistoryDirection) => {
-      const manual = manualHeightByCommandRef.current.get(command);
-      if (manual) setManualHeight(command.target.id, direction === 'undo' ? manual.before : manual.after);
-    },
-    [setManualHeight],
+    [createSectionRequest, dispatch, runSectionSave, settle],
   );
 
   // 「번역 전」에는 조정 UI가 없고 원본 bbox를 보이므로 되돌려도 보이지 않는다 — 「번역 후」에서만 동작한다
@@ -742,7 +1005,7 @@ export function useN5EditSession({
 
   const runHistory = useCallback(
     (direction: HistoryDirection) => {
-      if (!isHistoryAvailable || layoutDraggingRef.current || finalizingRef.current) return;
+      if (!isHistoryAvailable || !isN5GeneralHistoryEnabled() || layoutDraggingRef.current || finalizingRef.current) return;
       if (!canStartSave(sessionRef.current) || pendingEditsRef.current > 0) return;
       const { history } = sessionRef.current;
       const command = direction === 'undo' ? peekUndo(history) : peekRedo(history);
@@ -761,7 +1024,6 @@ export function useN5EditSession({
         case 'box-resize':
           applyLayoutDraft(command.target.id, { bbox: value as BoundingBox });
           setLayoutDirty(command.target.id, true);
-          applyManualHeightFor(command, direction);
           revealBlock(command.target.id);
           settle(direction, command);
           return;
@@ -775,14 +1037,16 @@ export function useN5EditSession({
         }
       }
     },
-    [applyLayoutDraft, applyManualHeightFor, isHistoryAvailable, revealBlock, runSectionCommand, runTranslationCommand, setLayoutDirty, settle],
+    [applyLayoutDraft, isHistoryAvailable, revealBlock, runSectionCommand, runTranslationCommand, setLayoutDirty, settle],
   );
 
   const undo = useCallback(() => runHistory('undo'), [runHistory]);
   const redo = useCallback(() => runHistory('redo'), [runHistory]);
 
-  // 단축키 — 입력칸의 글자 실행 취소와 열린 확인창은 가로채지 않는다(F-CFM-03)
+  // 단축키 — 입력칸의 글자 실행 취소와 열린 확인창은 가로채지 않는다(F-CFM-03).
+  // 12월 범위에서는 일반 실행 취소·다시 실행을 숨겨 캔버스 단축키를 듣지 않는다(lib/n5/release-scope.ts) — 브라우저 기본 동작도 막지 않는다
   useEffect(() => {
+    if (!isN5GeneralHistoryEnabled()) return;
     function handleKeyDown(e: KeyboardEvent) {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'z') return;
       if (isTypingTarget(e.target) || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
@@ -795,6 +1059,23 @@ export function useN5EditSession({
   }, [redo, undo]);
 
   /** [저장하러 가기] 대상 — 서버값과 다른 번역 초안 · 배치 미저장(보낼 값이 있는 것). 화면 블록 순서 */
+  /** [저장하러 가기]가 저장할 배치(layoutAdjust) 초안이 있는 블록 */
+  const listUnsavedLayoutBlockIds = useCallback(
+    (): number[] => latestRef.current.blocks.filter((block) => pendingLayoutPatch(block.id) != null).map((block) => block.id),
+    [pendingLayoutPatch],
+  );
+  /** [확인]으로 저장하지 않은 번역문 초안(서버값과 다름)이 있는 블록 — 확정 때 저장하지 않고 확인창 항목으로만 알린다 */
+  const listUnsavedTranslationBlockIds = useCallback((): number[] => {
+    const { blocks: latestBlocks, translationDrafts: drafts } = latestRef.current;
+    const serverText = new Map((queryClient.getQueryData<ApiTextBlock[]>(pixlateKeys.n5Blocks(jobId)) ?? []).map((b) => [b.id, b.trans1 ?? '']));
+    return latestBlocks
+      .filter((block) => {
+        const draft = drafts.get(block.id);
+        return draft != null && serverText.has(block.id) && draft.draft !== serverText.get(block.id);
+      })
+      .map((block) => block.id);
+  }, [jobId, queryClient]);
+
   const listUnsavedBlockIds = useCallback((): number[] => {
     const { blocks: latestBlocks, translationDrafts: drafts } = latestRef.current;
     const serverText = new Map((queryClient.getQueryData<ApiTextBlock[]>(pixlateKeys.n5Blocks(jobId)) ?? []).map((b) => [b.id, b.trans1 ?? '']));
@@ -811,43 +1092,48 @@ export function useN5EditSession({
     async (blockId: number): Promise<TranslationSaveResult> => {
       const latest = queryClient.getQueryData<ApiTextBlock[]>(pixlateKeys.n5Blocks(jobId))?.find((b) => b.id === blockId);
       if (latest?.revision == null) return { started: false };
-      const draft = latestRef.current.translationDrafts.get(blockId);
-      const text = draft != null && draft.draft !== (latest.trans1 ?? '') ? draft.draft : null;
+      // PRD v3.6.4 F-CFM-09 — [확인]을 누르지 않은 번역문 초안은 자동 저장하지 않는다(그 칸은 서버에 저장된 이전 문장으로 확정 · 확인창 항목).
+      // 여기서는 배치(layoutAdjust)만 보내고 trans1 은 서버 현재 값 그대로다(같은 값은 번역문 변경 없음 — blockPatch no-op 규칙)
+      const text: string | null = null;
       const layoutAdjust = pendingLayoutPatch(blockId);
       if (layoutAdjust == null) {
         setLayoutDirty(blockId, false); // 보낼 배치가 없다(서버 값과 같거나 렌더 대상 아님)
-        if (text == null) return { started: true, ok: true, revision: latest.revision, rerenderTaskId: null, block: null };
-        return saveTranslationImpl(blockId, text);
+        return { started: true, ok: true, revision: latest.revision, rerenderTaskId: null, block: null };
       }
       if (!beginServerEdit()) return { started: false };
       clearHistoryConflict(blockId);
       try {
         // 번역 초안과 배치를 한 요청으로 — revision 은 실행 시점 최신, 저장(revision +1)·재렌더도 한 번
-        const response = await patchBlock({
-          blockId,
-          payload: { trans1: text ?? latest.trans1 ?? '', revision: latest.revision, layoutAdjust },
-          idempotencyKey: createIdempotencyKey(),
-        });
-        const rerenderTaskId = getRerenderTaskId(response);
-        setRerenderTask(blockId, rerenderTaskId, text != null ? 'translation' : 'layout');
-        if (text != null) updateTranslationDraft(blockId, (prev) => resolveTranslationSaveSucceeded(prev, text));
-        setLayoutDirty(blockId, false);
-        return { started: true, ok: true, revision: response.block?.revision ?? null, rerenderTaskId, block: response.block ?? null };
-      } catch (err) {
-        // local 초안(번역문·배치)은 그대로 — 확정하지 않고 N5 에 남는다. 409 는 기존 충돌 표시로
-        if (text != null) updateTranslationDraft(blockId, resolveTranslationSaveFailed);
-        let conflict: ApiTextBlock | null = null;
-        if (err instanceof ApiRequestError && err.status === 409) {
-          const parsed = parseApiError(err.body);
-          conflict = parsed && isRevisionConflict(parsed) ? getRevisionConflictLatestBlock(parsed) : null;
-          if (conflict) setHistoryConflicts((conflicts) => new Map(conflicts).set(blockId, conflict!));
+        const request = createBlockRequest(blockId, { trans1: text ?? latest.trans1 ?? '', revision: latest.revision, layoutAdjust });
+        if (request instanceof UnsafeSaveRequestError) return { started: true, ok: false, conflict: null, error: request };
+        const result = await runBlockSave(request);
+        if (result.kind === 'applied') {
+          const { data: response, replayed } = result.response;
+          const { changed } = describePatchSuccess(request.revision, response.block?.revision, replayed);
+          const rerenderTaskId = getRerenderTaskId(response);
+          if (changed !== false) setRerenderTask(blockId, rerenderTaskId, text != null ? 'translation' : 'layout');
+          if (text != null) updateTranslationDraft(blockId, (prev) => resolveTranslationSaveSucceeded(prev, text));
+          setLayoutDirty(blockId, false);
+          // 재생 응답이면 다시 받은 /blocks 의 현재 값을 정본 기대값으로 쓴다(그때 block 이 아니라)
+          const block = serverBlockAfter(blockId, response, replayed);
+          return { started: true, ok: true, revision: block?.revision ?? null, rerenderTaskId, block };
         }
-        return { started: true, ok: false, conflict, error: err };
+        if (result.kind === 'abandoned') return { started: true, ok: false, conflict: null, error: null };
+        // local 초안(번역문·배치)은 그대로 — 확정하지 않고 N5 에 남는다. 409 는 기존 충돌 표시로.
+        // 결과 불명 뒤 단정할 수 없으면(unknown) 실패로 둔다 — 다음 [저장하러 가기]는 다시 받은 최신 revision 으로 새 요청(새 키)을 보낸다
+        if (text != null) updateTranslationDraft(blockId, resolveTranslationSaveFailed);
+        if (result.kind === 'unconfirmed') {
+          // 재확인 실패(PM 2026-12-01) — 배치는 마지막 확인값(서버 값)으로 되돌린다. 확정 거절(503 등)은 위처럼 local 초안을 그대로 둔다
+          discardLayoutDraft(blockId);
+          return { started: true, ok: false, conflict: null, error: new UncertainSaveResultError() };
+        }
+        const conflict = recordConflict(blockId, result.failure, result.error);
+        return { started: true, ok: false, conflict, error: result.error ?? new UncertainSaveResultError() };
       } finally {
         endServerEdit();
       }
     },
-    [beginServerEdit, clearHistoryConflict, endServerEdit, jobId, patchBlock, pendingLayoutPatch, queryClient, saveTranslationImpl, setLayoutDirty, setRerenderTask, updateTranslationDraft],
+    [beginServerEdit, clearHistoryConflict, createBlockRequest, discardLayoutDraft, endServerEdit, jobId, pendingLayoutPatch, queryClient, recordConflict, runBlockSave, serverBlockAfter, setLayoutDirty, setRerenderTask, updateTranslationDraft],
   );
 
   const isIdle = session.inFlight === null && pendingEdits === 0;
@@ -855,12 +1141,14 @@ export function useN5EditSession({
   const isServerEditPending = useCallback(() => sessionRef.current.inFlight !== null || pendingEditsRef.current > 0, []);
 
   return {
-    canUndo: isHistoryAvailable && isIdle && !isFinalizing && canUndo(session.history),
-    canRedo: isHistoryAvailable && isIdle && !isFinalizing && canRedo(session.history),
+    canUndo: isHistoryAvailable && isIdle && !isFinalizing && uncertainSave === null && canUndo(session.history),
+    canRedo: isHistoryAvailable && isIdle && !isFinalizing && uncertainSave === null && canRedo(session.history),
     undo,
     redo,
     notice: session.notice,
-    isEditLocked: session.inFlight !== null || isFinalizing,
+    isEditLocked: session.inFlight !== null || isFinalizing || uncertainSave !== null,
+    uncertainSave,
+    retryServerCheck,
     isFinalizing,
     beginFinalizationLock,
     endFinalizationLock,
@@ -869,8 +1157,11 @@ export function useN5EditSession({
     layoutBoxes,
     setBboxDraft: setDragBox,
     commitBoxEdit,
-    manualHeightIds,
     fitAutoHeight,
+    autoHeightJudgeBoxOf,
+    minResizeWidthOf,
+    measureSavedFitOf,
+    isTypesetMeasurerReady: measurer !== null,
     fontScaleDrafts,
     changeFontScale,
     setLayoutDragging,
@@ -889,6 +1180,8 @@ export function useN5EditSession({
     hasPendingServerEdits,
     isServerEditPending,
     listUnsavedBlockIds,
+    listUnsavedLayoutBlockIds,
+    listUnsavedTranslationBlockIds,
     saveBlockForConfirm,
     saveTranslation,
   };

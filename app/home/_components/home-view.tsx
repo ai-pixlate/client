@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AppHeader, BRAND_SELECT_PATH } from '@/app/_components/app-header/app-header';
@@ -13,6 +14,9 @@ import { resolveHomeEntry, resolveHomeView, toHomeRecentRows, type HomeRecentRow
 import { getAuthMode } from '@/lib/auth/capability';
 import { probeSessionForPublicEntry } from '@/lib/auth/runtime';
 import { useBrandsQuery, useLibraryQuery, useMasterCountriesQuery, useMasterLanguagesQuery } from '@/lib/queries/pixlate';
+import { AUTH_LOGIN_PATH } from '@/lib/auth/constants';
+import { HOME_PATH, archivePath } from '@/lib/routes';
+import { LEGAL_LINK_TARGET, LEGAL_PRIVACY_URL, LEGAL_TERMS_URL } from '@/lib/legal-links';
 
 import { HomeHeroMedia } from './home-hero-media';
 
@@ -29,14 +33,20 @@ import { HomeHeroMedia } from './home-hero-media';
 // 데이터 — Figma 의 브랜드·작업은 예시다:
 //   브랜드 목록: GET /brands(최신순 — updatedAt). 「최근 작업 순」 정렬 근거(브랜드별 최근 작업)는 계약에 없다.
 //   최근 작업: GET /library 의 저장 완료 카드(lib/home/view.ts). 상태는 모두 「완료」, 최근 변경 = savedAt.
-//   이동: 브랜드 카드 → 그 브랜드의 M1 은 계약 대기라 연결하지 않는다(GET /library 에 브랜드 조건 없음). 최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
+//     BE 회신(2026-11-30): H0 최근 작업(진행 중 포함)은 /library 가 아니라 신규 작업 목록 API 가 필요하다 — 계약 전이라 지금은 /library 를 그대로 쓴다.
+//   이동: 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=, 2026-11-30 확정). M1 목록은 브랜드별 조회 계약 전이라 「조회 준비 중」이다.
+//     최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
 //     [모든 브랜드 보기] → M0 · [새 브랜드 등록] → M2 신규 등록(셀러 1:N — F-ACC-02).
-//     임시: 최근 작업 제목 행의 [전체 보관함 보기] → 전체 보관함('/'). 브랜드별 M1 이 생기기 전까지 보관함으로 가는 길이다 — Figma 에 없는 최소 보완.
-//     「전체」라는 이름으로 특정 브랜드의 보관함과 구분한다. 그 화면의 새 작업은 브랜드가 하나일 때만 그 브랜드로 시작한다(resolveNewJobEntry).
-//   푸터 링크(이용약관 등)는 목적지 페이지가 없어 글자로만 둔다.
+//     최근 작업 목록은 표시 전용이다(F-ACC-09) — Figma 에 없는 [전체 보관함 보기]는 두지 않는다.
+//   푸터: 이용약관·개인정보처리방침은 문서 링크(새 탭, lib/legal-links.ts), AI·데이터 이용 안내·고객지원은 주소가 없어 글자로만 둔다.
 // ─────────────────────────────────────────────────────────────────
 
-export default function HomeView() {
+/**
+ * route — 'landing'(/): 세션이 없으면 공개 랜딩, 로그인 유지 중이면 H0(/home)로 보낸다.
+ *         'home'(/home): 계정이 확정되면 H0, 세션이 없으면 G1(/login)로 보낸다(H0 는 로그인 후 화면 — 랜딩과 섞지 않는다).
+ */
+export default function HomeView({ route }: { route: 'landing' | 'home' }) {
+  const router = useRouter();
   const { status: authStatus, epoch } = useAuthSnapshot();
   // 세션 확인 실패는 그 세대(epoch)에만 묶는다 — 다른 탭 알림 등으로 세대가 바뀌면 effect 없이 다시 확인 대상이 된다
   const [failedEpoch, setFailedEpoch] = useState<number | null>(null);
@@ -54,15 +64,21 @@ export default function HomeView() {
     };
   }, [entry, epoch]);
 
-  // 계정이 확정된 뒤에만 브랜드를 부른다 — 공개 랜딩·확인 중에는 인증이 필요한 API 를 호출하지 않는다
-  const brandsQuery = useBrandsQuery(entry === 'authenticated');
+  // 경로와 맞지 않는 상태는 이동시킨다 — 랜딩에서 로그인 확인되면 H0, H0 에서 세션이 없으면 G1
+  const redirectTo = route === 'landing' && entry === 'authenticated' ? HOME_PATH : route === 'home' && entry === 'signed-out' ? AUTH_LOGIN_PATH : null;
+  useEffect(() => {
+    if (redirectTo) router.replace(redirectTo);
+  }, [redirectTo, router]);
+
+  // 계정이 확정된 뒤에만, H0 경로에서만 브랜드를 부른다 — 공개 랜딩·확인 중에는 인증이 필요한 API 를 호출하지 않는다
+  const brandsQuery = useBrandsQuery(entry === 'authenticated' && route === 'home');
   const brands = brandsQuery.data ? toM0Brands(brandsQuery.data) : [];
   const view = resolveHomeView({
     entry,
     brands: { status: brandsQuery.isError ? 'error' : brandsQuery.isSuccess ? 'success' : 'pending', count: brands.length },
   });
 
-  if (view === 'checking') {
+  if (view === 'checking' || redirectTo) {
     return (
       <main data-testid="home-checking" data-home-view="checking" aria-busy="true" className="min-h-screen bg-white">
         <p role="status" className="sr-only">
@@ -239,16 +255,18 @@ function HomeBrandList({ brands }: { brands: M0Brand[] }) {
         <ChevronLink href={BRAND_SELECT_PATH} testId="home-all-brands" label="모든 브랜드 보기" />
       </div>
 
-      <div className="flex h-[242px] items-center justify-between gap-4 overflow-hidden pr-4">
+      {/* 목록 자리는 Figma 처럼 높이 242 를 차지하고, 카드(264)는 위아래 11px 씩 그 밖으로 나온다(1772:16035 y −11).
+          예전에는 이 자리가 overflow-hidden 이라 카드 위아래 보더가 잘려 보였다 — 자리 높이는 그대로 두고 잘라내지 않는다 */}
+      <div className="flex h-[242px] items-center justify-between gap-4 pr-4">
         <div
           ref={scrollerRef}
           onScroll={measure}
           data-testid="home-brand-scroller"
-          className="n3-scroll-hidden flex h-full min-w-0 flex-1 items-center gap-6 overflow-x-auto overflow-y-hidden"
+          className="n3-scroll-hidden -my-[11px] flex h-[264px] min-w-0 flex-1 items-center gap-6 overflow-x-auto overflow-y-hidden"
         >
           {sorted.map((brand) => (
             <div key={brand.id} className="w-[400px] shrink-0">
-              <BrandCard brand={brand} showEdit={false} />
+              <BrandCard brand={brand} showEdit={false} href={archivePath(brand.id)} />
             </div>
           ))}
           <NewBrandCard />
@@ -371,8 +389,6 @@ function HomeRecentWork() {
         <SectionHeading id="home-recent-title" overline="RECENT ACTIVITY" title="최근 작업" />
         <div className="flex shrink-0 items-center gap-4">
           <p className="text-[14px] leading-[normal] tracking-[-0.14px] text-[#707070]">모든 브랜드의 최신 변경순으로 표시됩니다.</p>
-          {/* 임시 — 브랜드별 M1 계약 전까지 전체 보관함('/')으로 가는 길(Figma 에 없는 최소 보완, 「모든 브랜드 보기」와 같은 버튼) */}
-          <ChevronLink href="/" testId="home-all-library" label="전체 보관함 보기" />
         </div>
       </div>
 
@@ -421,7 +437,9 @@ function RecentRow({
   languageNames: ReadonlyMap<string, string>;
 }) {
   const cells = [
-    row.brandName,
+    // GET /library LibraryCard.brandName — BE 회신(2026-11-30): 실제 서버는 영문 브랜드명을 준다. Mock 은 null 이라 「—」로 보인다.
+    // 스키마상 nullable 이므로 값이 없으면 브랜드명을 짐작하지 않고 「—」로 둔다
+    row.brandName || '—',
     row.targetCountry ? getCodeLabel(row.targetCountry, countryNames) : '',
     row.targetLanguage ? getCodeLabel(row.targetLanguage, languageNames) : '',
     row.statusLabel,
@@ -442,14 +460,28 @@ function RecentRow({
 }
 
 /* 푸터(1786:16056) — px 20 · pb 40, 14 Regular #171717: 링크 4개(불투명도 62%, gap 20) ↔ © 2026 pix/ate(52%) ---- *
- * 이용약관 등 목적지 페이지가 아직 없어 링크로 만들지 않는다(빈 링크 금지). 대비 확보를 위해 글자색은 그대로 두고 불투명도만 Figma 값이다. */
+ * 이용약관·개인정보처리방침은 문서(lib/legal-links.ts — G1 가입 고지와 같은 주소)로 새 탭에서 연다. 글자 크기·색·불투명도·간격은 그대로다.
+ * AI·데이터 이용 안내와 고객지원은 아직 주소가 없어 링크로 만들지 않는다(빈 링크 금지). 대비 확보를 위해 글자색은 그대로 두고 불투명도만 Figma 값이다. */
+const FOOTER_LINKS: { label: string; href: string | null; testId: string }[] = [
+  { label: '이용약관', href: LEGAL_TERMS_URL, testId: 'home-footer-terms' },
+  { label: '개인정보처리방침', href: LEGAL_PRIVACY_URL, testId: 'home-footer-privacy' },
+  { label: 'AI·데이터 이용 안내', href: null, testId: 'home-footer-ai-data' },
+  { label: '고객지원', href: null, testId: 'home-footer-support' },
+];
+
 function HomeFooter() {
   return (
     <footer data-testid="home-footer" className="mt-[100px] flex items-center justify-between gap-4 px-20 pb-10 text-[14px] leading-[17px] tracking-[-0.14px] whitespace-nowrap text-[#171717]">
       <ul className="flex items-center gap-5">
-        {['이용약관', '개인정보처리방침', 'AI·데이터 이용 안내', '고객지원'].map((label) => (
+        {FOOTER_LINKS.map(({ label, href, testId }) => (
           <li key={label} className="opacity-[0.62]">
-            {label}
+            {href ? (
+              <a href={href} {...LEGAL_LINK_TARGET} data-testid={testId} className="rounded-[2px] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]">
+                {label}
+              </a>
+            ) : (
+              label
+            )}
           </li>
         ))}
       </ul>
