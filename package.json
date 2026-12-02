@@ -43,6 +43,7 @@
     "verify:n4-resume": "node --experimental-strip-types scripts/verify-n4-resume.mjs",
     "verify:n1-category": "node --experimental-strip-types scripts/verify-n1-category-tree.mjs",
     "verify:n1-sales-site": "node --experimental-strip-types scripts/verify-n1-sales-site.mjs",
+    "verify:api-field-errors": "node --experimental-strip-types scripts/verify-api-field-errors.mjs",
     "verify:n5-signal-locations": "node --experimental-strip-types scripts/verify-n5-signal-locations.mjs",
     "verify:n5-final-render-boundary": "node --experimental-strip-types scripts/verify-n5-final-render-boundary.mjs",
     "verify:aplus": "node --experimental-strip-types scripts/verify-aplus-renderer.mjs",

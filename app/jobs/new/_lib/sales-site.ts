@@ -10,6 +10,8 @@
  * React를 쓰지 않는 순수 함수라 scripts/verify-n1-category-tree.mjs가 그대로 import한다.
  */
 
+import { hasBodyFieldError, parseApiFieldErrors } from '../../../../lib/api/field-errors.ts';
+
 export const SALES_SITE_OPTIONS = [{ value: 'amazon', label: '아마존' }] as const;
 export type SalesSite = (typeof SALES_SITE_OPTIONS)[number]['value'];
 
@@ -170,12 +172,10 @@ export function salesSiteNoteOf(list: SalesSiteListState, restored: RestoredSale
   return null;
 }
 
-/** 400 VALIDATION_ERROR 의 판매 사이트 입력 오류인지 — details.fields[].loc 로만 본다(msg 문자열로 분기하지 않는다) */
+/**
+ * 400 VALIDATION_ERROR 의 판매 사이트 입력 오류인지 — details.fields[].loc = ['body', 'salesSite'] 로만 본다(msg 문자열로 분기하지 않는다).
+ * BE 제안 계약 그대로 400 · body 접두어만 받는다. 422 · 접두어 없는 loc 을 받을지는 BE 공통 오류 계약 확정 뒤 정한다(공통 파서 lib/api/field-errors.ts).
+ */
 export function isSalesSiteFieldError(status: number, body: unknown): boolean {
-  if (status !== 400 || !isObj(body) || !isObj(body.error) || body.error.code !== 'VALIDATION_ERROR') return false;
-  const fields = isObj(body.error.details) ? body.error.details.fields : undefined;
-  return (
-    Array.isArray(fields) &&
-    fields.some((f) => isObj(f) && Array.isArray(f.loc) && f.loc.length === 2 && f.loc[0] === 'body' && f.loc[1] === 'salesSite')
-  );
+  return hasBodyFieldError(parseApiFieldErrors(status, body, [400]), 'salesSite', false);
 }
