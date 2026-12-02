@@ -132,6 +132,8 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npx playwright test e2e/processing-error.spec.ts --project=chromium` | N2·N4 전체 실패 화면 검증 — 표시 조건, 부분 실패 구분, 진행률 정지, 미연결 [다시 시도]·[중단], S0 취소 (Chromium, dev 서버 필요) |
 | `npm run verify:library-adapter` | M1 보관함 Adapter(LibraryCard → 카드 ViewModel) 자동 검증 (브라우저 불필요) |
 | `npm run verify:library-view` | M1 보관함 화면 로직(검색·국가 필터·최신순·선택·날짜 포맷) 자동 검증 (브라우저 불필요) |
+| `npm run verify:library-download` | M1 보관함 다운로드 판단(`lib/library/download.ts`) — 작업 하나만(여러 작업 묶음 계약 없음), 서버 활성 구성요소만 · HTML·PSD 정책 비활성, 만료 링크 거부, 실패 분류(서버 retryable 따름)·안내 (브라우저 불필요) |
+| `npm run verify:library-delete` | M1 결과물 카드 삭제 판단(`lib/library/delete.ts`) — 운영 플래그 false(서버 계약·구현 없음), 성공한 카드만 선택에서 빼고 실패는 남김, 확인창 제목 (브라우저 불필요) |
 | `npm run verify:m0-view` | M0 브랜드 관리·H 브랜드 목록 화면 로직(검색·최신순(updatedAt)·대표 로고·워드마크) 자동 검증. M0 선택/전체선택·국가 필터는 PM 12-02 로 뺐다. 새 브랜드 등록 뒤 이동(브랜드별 보관함 켜짐 → M1 · 꺼짐 → M2 · next=n1 → N1) 검증. 서버 정렬 계약 준비(PM 12-02 — H0·M0 최근 작업 변경 순 · `lastJobChangedAt` · 운영 플래그 false): 새 형식이면 응답 순서 그대로, 구형·일부·형식 밖 응답은 기존 정렬 (브라우저 불필요) |
 | `npm run verify:home-view` | H 홈 사용자 상태별 뷰 판정(랜딩·로그인 후·신규)과 최근 작업 행(GET /library 최신 변경순 4건·「YYYY.MM.DD  HH:mm」) 자동 검증 (브라우저 불필요) |
 | `npm run verify:m2-form` | M2 브랜드 정보 화면 로직(dirty 판정·필수값·변경 항목 열거·로고 파일 형식)과 Brand API Adapter(DTO→ViewModel·바뀐 항목만 PATCH·로고 추가/삭제 계획·저장 뒤 정합·brandId 결정) 자동 검증 (브라우저 불필요) |
