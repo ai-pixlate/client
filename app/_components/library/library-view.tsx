@@ -31,6 +31,7 @@ import { AppHeader } from '../app-header/app-header';
 import { LibraryAddCard, LibraryCard } from './library-card';
 import { ChevronDownGlyph14, CompactCheckbox, SearchGlyph14 } from './library-controls';
 import { LibraryDownloadModal } from './library-download-modal';
+import { libraryDownloadTarget } from '@/lib/library/download';
 import { LibraryPagination } from './library-pagination';
 
 // ─────────────────────────────────────────────────────────────────
@@ -365,7 +366,12 @@ export default function LibraryView() {
       </main>
 
       {downloadOpen && (
-        <LibraryDownloadModal onClose={closeDownload} returnFocusRef={downloadButtonRef} fallbackFocusRef={titleRef} />
+        <LibraryDownloadModal
+          target={libraryDownloadTarget(visibleIds.filter((id) => selected.has(id)))}
+          onClose={closeDownload}
+          returnFocusRef={downloadButtonRef}
+          fallbackFocusRef={titleRef}
+        />
       )}
     </div>
   );

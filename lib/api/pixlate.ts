@@ -511,6 +511,32 @@ export function getExportDownloadByType(
   );
 }
 
+/**
+ * M1 보관함 재다운로드(F-LST-06) — N6 와 같은 계약(API-FIN-04 POST /export → API-FIN-05 GET /exports/{artifactId}/download)을 쓰되,
+ * 실패 status · 본문을 보존한다(ApiRequestError · 문구는 apiFetch 와 같다). 첫 다운로드 POST(완료 기록)는 쓰지 않는다 —
+ * 이미 저장된 작업이라 saved_at 을 다시 쓰지 않는다(BE finalize.py: GET 은 상태를 바꾸지 않는다). N6 경로(createExport · getExportDownload)는 그대로다.
+ */
+async function libraryFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await authorizedFetch(url, init);
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => null);
+    throw new ApiRequestError(res.status, body, body != null ? errorMessageFromBody(body, res.status) : `API error: ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export function createLibraryExport(jobId: number, components: string[]): Promise<ApiExportResponse> {
+  return libraryFetch<ApiExportResponse>(`/jobs/${jobId}/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ components } satisfies ApiExportRequest),
+  });
+}
+
+export function getLibraryExportDownload(jobId: number, artifactId: number): Promise<ApiDownloadResponse> {
+  return libraryFetch<ApiDownloadResponse>(`/jobs/${jobId}/exports/${artifactId}/download`);
+}
+
 /** 저장 = 보관함 카드 생성 (API-FIN-06). 응답은 { saved: boolean }이 아니라 LibraryCard다. */
 export function saveJob(jobId: string, payload?: ApiSaveRequest): Promise<ApiLibraryCard> {
   return apiFetch<ApiLibraryCard>(`/jobs/${jobId}/save`, {

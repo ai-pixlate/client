@@ -783,7 +783,12 @@ function isN6RenderDone(): boolean {
  * 있지 않으므로 호출마다 새 artifactId를 발급한다.
  */
 let n6ExportArtifactIdCounter = 70000;
-const n6ExportArtifactState = new Map<number, { artifactType: ApiExportResponse['artifactType']; components: string[] }>();
+const n6ExportArtifactState = new Map<number, { jobId: string; artifactType: ApiExportResponse['artifactType']; components: string[] }>();
+
+/** M1 보관함 카드의 작업(저장 완료 · done/N6) — 재다운로드 흐름(GET /deliverables · POST /export · GET 다운로드 링크)을 같은 계약으로 흉내 낸다 */
+function isMockLibraryJob(jobId: string): boolean {
+  return mockLibraryCards.some((card) => String(card.jobId) === jobId);
+}
 /** POST /export 로 한 번이라도 만든 구성요소(타입별 개별 다운로드 GET /export/download 가 조회한다). */
 const n6GeneratedComponents = new Set<string>();
 /** e2e 가 page 에서 true 로 두면 다음 POST /export 한 번이 500 으로 실패한다(MSW 핸들러는 페이지 쪽에서 돈다). */
@@ -2334,6 +2339,8 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/jobs/:jobId/deliverables', ({ params }) => {
     const jobId = params.jobId as string;
+    // 보관함 카드 작업 — 이미 렌더 · 저장이 끝난 작업이라 구성요소 상태만 준다(images · csv 활성, html · psd 비활성)
+    if (isMockLibraryJob(jobId)) return HttpResponse.json({ deliverables: [], components: mockN6Components } satisfies ApiDeliverableList);
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
     const renderDone = isN6RenderDone();
@@ -2364,7 +2371,7 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.post('/jobs/:jobId/export', async ({ params, request }) => {
     const jobId = params.jobId as string;
-    if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    if (jobId !== MOCK_JOB_ID && !isMockLibraryJob(jobId)) return notFound(`Job '${jobId}' not found`);
 
     const body = (await request.json().catch(() => ({}))) as { components?: unknown };
     const components = Array.isArray(body.components)
@@ -2392,7 +2399,7 @@ export const handlers = [
     const artifactId = n6ExportArtifactIdCounter++;
     // 계약(API-FIN-04): 둘 이상이면 zip 하나, 하나면 그 구성요소(csv·images)를 돌려준다
     const artifactType = (components.length > 1 ? 'zip' : components[0]) as ApiExportResponse['artifactType'];
-    n6ExportArtifactState.set(artifactId, { artifactType, components });
+    n6ExportArtifactState.set(artifactId, { jobId, artifactType, components });
     for (const c of components) n6GeneratedComponents.add(c);
     if (components.length > 1) n6GeneratedComponents.add('zip');
 
@@ -2410,11 +2417,12 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/jobs/:jobId/exports/:artifactId/download', ({ params }) => {
     const jobId = params.jobId as string;
-    if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    if (jobId !== MOCK_JOB_ID && !isMockLibraryJob(jobId)) return notFound(`Job '${jobId}' not found`);
 
     const artifactId = Number(params.artifactId);
     const artifact = n6ExportArtifactState.get(artifactId);
-    if (!artifact) return notFound(`Export artifact '${artifactId}' not found`);
+    // 다른 작업이 만든 산출물은 이 작업의 링크가 아니다(남의 job · 미생성 = 404)
+    if (!artifact || artifact.jobId !== jobId) return notFound(`Export artifact '${artifactId}' not found`);
     if (takeMockFlag(MOCK_EXPORT_DOWNLOAD_NOT_FOUND_ONCE_FLAG)) return notFound(`Export artifact '${artifactId}' not found`);
 
     const fileName = artifact.artifactType === 'csv' ? 'export.csv' : 'export.zip'; // images 단독도 zip 묶음(BE 와 같음)

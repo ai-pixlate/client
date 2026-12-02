@@ -958,8 +958,8 @@ test('전체선택 시 전체선택 checkbox와 대상 카드 전부 #FF6A38', a
 });
 
 // ─────────────────────────────────────────────────────────────────
-// 다운로드 모달 — Figma 1056:9744 / Modal 1069:11251. 묶음 다운로드 계약이 없어 모달 열고 닫기와
-// 산출물 체크 선택까지만 검증한다(Footer 다운로드·개별 다운로드는 disabled).
+// 다운로드 모달 — Figma 1056:9744 / Modal 1069:11251. 작업 하나: GET /deliverables 활성 구성요소만 고르고
+// POST /export → GET 다운로드 링크(F-LST-06). 여러 작업 묶음은 계약이 없어 받지 않는다. HTML · PSD 정책 비활성.
 // ─────────────────────────────────────────────────────────────────
 
 test('다운로드 모달 — 열기, dim, 크기, 문구, 산출물 4행과 초기 선택, 토글, 취소/Escape 닫기, 선택 유지', async ({ page }) => {
@@ -996,9 +996,11 @@ test('다운로드 모달 — 열기, dim, 크기, 문구, 산출물 4행과 초
     const input = page.getByTestId(`library-download-output-${key}`);
     if (initiallyChecked) await expect(input).toBeChecked();
     else await expect(input).not.toBeChecked();
-    await expect(page.getByTestId(`library-download-single-${key}`)).toBeDisabled();
+    // 개별 다운로드 — 서버가 활성이라 한 images · csv 만(HTML · PSD 정책 비활성)
+    if (key === 'images' || key === 'csv') await expect(page.getByTestId(`library-download-single-${key}`)).toBeEnabled();
+    else await expect(page.getByTestId(`library-download-single-${key}`)).toBeDisabled();
   }
-  await expect(page.getByTestId('library-download-confirm')).toBeDisabled();
+  await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
 
   // 산출물 체크는 FE local state로 토글된다
   await page.getByTestId('library-download-output-csv').check();
@@ -1228,4 +1230,74 @@ test('브랜드 보관함 [브랜드 정보] → 그 브랜드의 M2 · 전체 �
   await info.click();
   await expect(page).toHaveURL(/\/brand\?brandId=101$/);
   await expect(page.getByTestId('m2-name-ko')).toHaveValue('픽슬레이트');
+});
+
+// ─────────────────────────────────────────────────────────────────
+// 다운로드 동작(F-LST-06) — Mock. 실서버 쓰기(POST /export)는 하지 않았다.
+// ─────────────────────────────────────────────────────────────────
+
+type Req = { method: string; path: string; body: unknown };
+function recordJobRequests(page: import('@playwright/test').Page) {
+  const list: Req[] = [];
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname;
+    if (/^\/jobs\/\d+\/(export|exports|deliverables)/.test(path)) list.push({ method: r.method(), path, body: r.postDataJSON() });
+  });
+  return list;
+}
+
+test('다운로드 — 작업 하나: 고른 산출물 POST /export → GET 링크 → 브라우저 다운로드 · 첫 다운로드 POST 없음 · 행별 개별 다운로드', async ({ page }) => {
+  const requests = recordJobRequests(page);
+  await page.getByTestId('library-card-select-9003').check();
+  await page.getByTestId('library-download').click();
+  await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
+
+  await page.getByTestId('library-download-output-csv').check();
+  const bulk = page.waitForEvent('download');
+  await page.getByTestId('library-download-confirm').click();
+  expect((await bulk).suggestedFilename()).toBe('export.zip');
+  const exportsAfterBulk = requests.filter((r) => r.method === 'POST' && r.path === '/jobs/9003/export');
+  expect(exportsAfterBulk).toHaveLength(1);
+  expect(exportsAfterBulk[0].body).toEqual({ components: ['images', 'csv'] });
+  expect(requests.some((r) => r.method === 'GET' && /^\/jobs\/9003\/exports\/\d+\/download$/.test(r.path))).toBe(true);
+  // 저장된 작업의 재다운로드 — 완료 기록 POST 를 쓰지 않는다(최초 저장 시각 불변)
+  expect(requests.filter((r) => r.method === 'POST' && r.path.includes('/download'))).toEqual([]);
+  await expect(page.getByTestId('library-download-error')).toHaveCount(0);
+
+  // 행별 개별 다운로드 — 그 산출물 하나
+  const row = page.waitForEvent('download');
+  await page.getByTestId('library-download-single-csv').click();
+  expect((await row).suggestedFilename()).toBe('export.csv');
+  const exports = requests.filter((r) => r.method === 'POST' && r.path === '/jobs/9003/export');
+  expect(exports.at(-1)!.body).toEqual({ components: ['csv'] });
+  // 다른 작업 · 다른 브랜드 카드의 요청이 섞이지 않는다
+  expect(requests.every((r) => r.path.startsWith('/jobs/9003/'))).toBe(true);
+});
+
+test('다운로드 — 생성 실패는 성공처럼 보이지 않고 다시 누르면 처음부터 다시 · 여러 작업은 받지 않는다', async ({ page }) => {
+  const requests = recordJobRequests(page);
+  await page.getByTestId('library-card-select-9003').check();
+  await page.getByTestId('library-download').click();
+  await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
+  await page.evaluate(() => {
+    (globalThis as Record<string, unknown>).__pixlateMockExportFailOnce = true;
+  });
+  await page.getByTestId('library-download-confirm').click();
+  await expect(page.getByTestId('library-download-error')).toHaveText('파일을 만들지 못했습니다. 다시 시도해 주세요.');
+  // 생성이 실패하면 링크를 받으러 가지 않는다
+  expect(requests.filter((r) => r.method === 'GET' && r.path.includes('/exports/'))).toEqual([]);
+  const retry = page.waitForEvent('download');
+  await page.getByTestId('library-download-confirm').click();
+  await retry;
+  await expect(page.getByTestId('library-download-error')).toHaveCount(0);
+  await page.getByTestId('library-download-cancel').click();
+
+  // 두 작업 — 묶음 계약이 없어 받지 않는다(요청 없음)
+  const before = requests.length;
+  await page.getByTestId('library-card-select-9001').check();
+  await page.getByTestId('library-download').click();
+  await expect(page.getByTestId('library-download-multiple-notice')).toHaveText('여러 작업을 한 번에 내려받는 기능은 준비 중입니다. 작업을 하나만 선택해 주세요.');
+  await expect(page.getByTestId('library-download-confirm')).toBeDisabled();
+  for (const key of ['images', 'html', 'csv', 'psd']) await expect(page.getByTestId(`library-download-single-${key}`)).toBeDisabled();
+  expect(requests.length).toBe(before);
 });

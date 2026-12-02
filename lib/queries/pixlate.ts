@@ -31,6 +31,8 @@ import {
   getDeliverables,
   getValidation,
   createExport,
+  createLibraryExport,
+  getLibraryExportDownload,
   getExportDownload,
   completeExportDownload,
   saveJob,
@@ -93,6 +95,7 @@ import {
   type N6StatusRecheck,
 } from '@/lib/n6/first-download';
 import { isN6FirstDownloadEnabled } from '@/lib/n6/release-scope';
+import { classifyLibraryDownloadFailure, isUsableLibraryDownloadLink, type LibraryDownloadFailure } from '@/lib/library/download';
 import { subscribeJobStateConflict } from '@/lib/api/job-state-conflict';
 
 // ─────────────────────────────────────────────
@@ -1203,5 +1206,61 @@ export function useBrandLogosQuery(brandId: number | null) {
     enabled: brandId != null,
     retry: retryUnlessNotFound,
     staleTime: 0,
+  });
+}
+
+// ─────────────────────────────────────────────
+// M1 보관함 다운로드(F-LST-06) — 작업 하나 · N6 와 같은 계약(POST /export → GET 다운로드 링크). lib/library/download.ts
+// - 첫 다운로드 POST(완료 기록)는 쓰지 않는다 — 저장된 작업이라 saved_at 이 바뀌지 않는다. 성공해도 작업 · 보관함 상태는 그대로라 재조회하지 않는다.
+// - presigned URL 은 이 mutation 결과로만 쓰고 저장하지 않는다. 다시 누르면 처음부터(새 내보내기 · 새 링크).
+// - 계정이 바뀌면(AuthSessionChangedError) 결과를 버린다(안내 없음).
+// ─────────────────────────────────────────────
+
+export class LibraryDownloadError extends Error {
+  failure: LibraryDownloadFailure;
+  constructor(failure: LibraryDownloadFailure, cause?: unknown) {
+    super(`library download ${failure.stage} failed: ${failure.kind}`);
+    this.name = 'LibraryDownloadError';
+    this.failure = failure;
+    this.cause = cause;
+  }
+}
+
+function toLibraryDownloadError(stage: 'export' | 'download', error: unknown): LibraryDownloadError {
+  if (error instanceof LibraryDownloadError) return error;
+  return new LibraryDownloadError(
+    classifyLibraryDownloadFailure(stage, {
+      sessionChanged: error instanceof AuthSessionChangedError,
+      status: error instanceof ApiRequestError ? error.status : null,
+      body: error instanceof ApiRequestError ? error.body : null,
+    }),
+    error,
+  );
+}
+
+export function useLibraryDownloadMutation(jobId: number | null) {
+  return useMutation({
+    mutationKey: ['pixlate', 'library', 'download', jobId] as const,
+    mutationFn: async (components: string[]): Promise<ApiDownloadResponse> => {
+      if (jobId == null) throw new LibraryDownloadError({ stage: 'export', kind: 'not-found', retryable: false });
+      let artifactId: number;
+      try {
+        const created = await createLibraryExport(jobId, components);
+        if (created.artifactId == null) throw new LibraryDownloadError({ stage: 'export', kind: 'server', retryable: true });
+        artifactId = created.artifactId;
+      } catch (error) {
+        throw toLibraryDownloadError('export', error);
+      }
+      let link: ApiDownloadResponse;
+      try {
+        link = await getLibraryExportDownload(jobId, artifactId);
+      } catch (error) {
+        throw toLibraryDownloadError('download', error);
+      }
+      if (!isUsableLibraryDownloadLink(link, Date.now())) {
+        throw new LibraryDownloadError(classifyLibraryDownloadFailure('download', { expired: true }));
+      }
+      return link;
+    },
   });
 }
