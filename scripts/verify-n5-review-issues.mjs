@@ -131,9 +131,29 @@ console.log('\n[겹침 확인 항목 — PM 12-01]');
   const withOverlap = buildN5ReviewIssues({ ...input, overlapWithById }).filter((i) => i.kind === 'overlap');
   check('같은 겹침 관계(11 ↔ 13)는 한 번만 — 앞 블록에 싣는다', withOverlap.length === 1 && withOverlap[0].blockId === 11);
   check('상대 위치를 문구에 남긴다(섹션 2 -3)', withOverlap[0].message.includes('섹션 2 -3'));
+  check('겹침 문구(PM 12-02) — 「겹친 채 결과물에 들어갑니다(겹친 곳: 섹션 2 -3).」', withOverlap[0].message === '겹친 채 결과물에 들어갑니다(겹친 곳: 섹션 2 -3).', withOverlap[0].message);
   check('제외 섹션 블록(14)과의 겹침은 세지 않는다', !withOverlap.some((i) => i.blockId === 14) && withOverlap.length === 1);
   check('겹침 묶음은 맨 뒤(확인창 구조 유지)', groupN5ReviewIssues(buildN5ReviewIssues({ ...input, overlapWithById })).at(-1).kind === 'overlap');
   check('겹침 정보가 없으면 항목도 없다', buildN5ReviewIssues(input).every((i) => i.kind !== 'overlap'));
+}
+
+console.log('\n[겹친 곳 표기 — PM 12-02 #54 리뷰 2번]');
+{
+  const ov = (overlapWithById, extra = {}) => buildN5ReviewIssues({ ...input, overlapWithById, ...extra }).filter((i) => i.kind === 'overlap');
+  // 다른 섹션 상대(10 은 섹션 1, 11 은 섹션 2) — 이전에는 「섹션 2 -0」/「섹션 1 -0」이 나올 수 있었다
+  const cross = ov(new Map([[11, [10]], [10, [11]]]));
+  check('다른 섹션 상대는 세지 않는다(-0 표기 없음)', cross.length === 0, JSON.stringify(cross.map((i) => i.message)));
+  check('자기 자신은 상대가 아니다', ov(new Map([[11, [11]]])).length === 0);
+  check('블록 목록에 없는 상대는 세지 않는다', ov(new Map([[11, [999]]])).length === 0);
+  // 화면 번호(blockOrderById)를 받으면 그 번호를 쓴다 — 번호가 없는 상대(화면에 없는 블록)는 세지 않는다
+  const orders = new Map([[11, 1], [12, 2]]);
+  const shown = ov(new Map([[11, [12, 13]]]), { blockOrderById: orders });
+  check('화면 번호로 적는다 · 번호 없는 상대(13)는 빠진다', shown.length === 1 && shown[0].message.includes('섹션 2 -2'), JSON.stringify(shown.map((i) => i.message)));
+  check('0 · 음수 · 정수 아닌 번호는 쓰지 않는다', ov(new Map([[11, [12]]]), { blockOrderById: new Map([[11, 1], [12, 0]]) }).length === 0 && ov(new Map([[11, [12]]]), { blockOrderById: new Map([[11, 1], [12, 1.5]]) }).length === 0);
+  check('어떤 표기에도 「-0」이 없다', [...cross, ...shown].every((i) => !/-0\b/.test(i.message)));
+  check('같은 관계 중복 방지 유지(A↔B 양쪽에 있어도 1건)', ov(new Map([[11, [12]], [12, [11]]]), { blockOrderById: orders }).length === 1);
+  const unsaved = buildN5ReviewIssues(input).find((i) => i.kind === 'unsaved-translation');
+  check('저장되지 않은 번역문 문구(PM 12-02) — 「이전에 저장된 문장으로 들어갑니다.」', unsaved?.message === '이전에 저장된 문장으로 들어갑니다.', unsaved?.message);
 }
 
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}\n`);
