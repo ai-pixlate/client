@@ -7,6 +7,8 @@
  * - 지원 산출물은 서버 응답(components[].isActive)으로만 정한다. HTML(이후) · PSD(비활성)는 정책상 끈다. manifest 는 서버 전용이라 목록에 없다.
  * - 완료 작업 재다운로드는 GET 링크만 쓴다 — 첫 다운로드 POST(완료 기록)와 섞지 않는다(최초 저장 시각을 바꾸지 않는다).
  * - presigned URL 은 누를 때마다 새로 받고 저장하지 않는다. 이미 만료된 링크는 쓰지 않는다.
+ * 한계(docs/m1-download-delete-integration-2026-12-02.md): BE 는 일부 이미지를 읽지 못해도 성공분만 ZIP 으로 묶고 실패 정보를 응답에 주지 않는다 —
+ * FE 는 받은 파일이 완전하다고 표시하거나 추정하지 않는다(부분 실패 · 무결성 계약 회신 대기).
  */
 
 export type LibraryOutputKey = 'images' | 'html' | 'csv' | 'psd';
