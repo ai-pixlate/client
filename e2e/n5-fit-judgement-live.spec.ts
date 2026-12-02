@@ -90,9 +90,11 @@ test('겹침 — 양쪽 셀에 「다른 요소와 겹칩니다」 · 확인창�
   await confirm.click();
   const dialog = page.getByTestId('n5-review-dialog');
   await expect(dialog).toBeVisible({ timeout: 30_000 });
-  // 같은 겹침 관계는 한 번만 — 항목마다 「섹션 N -M」(위치) · 「섹션 N -K와 겹칩니다」(상대)를 쌍으로 모아 중복이 없는지 본다
+  // 같은 겹침 관계는 한 번만 — 항목마다 「섹션 N -M」(위치) · 「겹친 곳: 섹션 N -K」(상대)를 쌍으로 모아 중복이 없는지 본다
   const groupText = await dialog.getByTestId('n5-review-group-overlap').innerText();
-  const pairs = [...groupText.matchAll(/섹션 (\d+) -(\d+)[\s\S]*?섹션 (\d+) -(\d+)와 겹칩니다/g)].map((m) =>
+  expect(groupText).toContain('겹친 채 결과물에 들어갑니다(겹친 곳: 섹션 ');
+  expect(groupText).not.toMatch(/-0\)/);
+  const pairs = [...groupText.matchAll(/섹션 (\d+) -(\d+)[\s\S]*?겹친 곳: 섹션 (\d+) -(\d+)\)/g)].map((m) =>
     [`${m[1]}-${m[2]}`, `${m[3]}-${m[4]}`].sort().join('|'),
   );
   const count = Number((await dialog.getByTestId('n5-review-count-overlap').innerText()).replace('건', ''));

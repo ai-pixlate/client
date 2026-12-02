@@ -207,7 +207,7 @@ test('[돌아가서 확인하기] 뒤 — 남은 항목이 [저장하러 가기]
   await expect(row).toBeVisible();
   await expect(row).toContainText('섹션 1 -1');
   await expect(row).toContainText('저장되지 않은 번역문');
-  await expect(row).toContainText('저장 이전 문장으로 들어갑니다');
+  await expect(row).toContainText('이전에 저장된 문장으로 들어갑니다.');
   // 안내는 버튼 바로 위(12)에 있고 버튼과 겹치지 않는다 · 버튼은 그대로 누를 수 있다(확인 후 진행할 수 있는 항목)
   const noticeBox = await box(page, 'n5-confirm-check-notice');
   const buttonBox = await box(page, 'n5-confirm-button');
