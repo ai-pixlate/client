@@ -1449,8 +1449,8 @@ console.log('\n[public entry probe]');
   check('이미 인증된 탭 → 요청 없이 authenticated', result === 'authenticated' && tab.navigations.length === 0);
 }
 {
-  // 로그아웃 상태로 랜딩(H0 경로)을 보던 탭 — 다른 탭 새 로그인 → 세대+1 · unknown(다시 확인 대상), 이동 없음
-  const tab = setupTab({ path: '/home' });
+  // 로그아웃 상태로 공개 랜딩(/ — 11-30 이동 정책 · 예전 /home)을 보던 탭 — 다른 탭 새 로그인 → 세대+1 · unknown(다시 확인 대상), 이동 없음
+  const tab = setupTab({ path: '/' });
   createServer({ 'POST /auth/refresh': [async () => authError(401, 'UNAUTHORIZED', 'refresh_invalid')] });
   await probeSessionForPublicEntry();
   const epoch = getAuthSnapshot().epoch;

@@ -23,8 +23,9 @@ test('M0 카드 본문 클릭 · 키보드 → 그 브랜드 M1, [정보 수정]
   await expect(link).toHaveAttribute('href', '/archive?brandId=102');
   await expect(link).toHaveAccessibleName('두 번째 브랜드 보관함으로 이동');
 
-  // 본문(이미지 칸) 클릭 — 카드 전체로 넓힌 링크가 받는다
-  await page.getByTestId('brand-card-slot-102').click();
+  // 본문(이미지 칸) 클릭 — 카드 전체로 넓힌 링크가 그 위를 덮어 받는다(사용자가 누르는 좌표 그대로)
+  const slot = (await page.getByTestId('brand-card-slot-102').boundingBox())!;
+  await page.mouse.click(slot.x + slot.width / 2, slot.y + slot.height / 2);
   await expect(page).toHaveURL(/\/archive\?brandId=102$/);
 
   // 키보드 — 카드 링크와 [정보 수정]이 따로 Tab 대상이다
