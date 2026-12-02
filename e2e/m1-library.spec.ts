@@ -1081,17 +1081,26 @@ test('다운로드 모달 접근성 — dialog 의미, 이름·설명, 열릴 �
   await expect(download).toBeFocused();
 });
 
-test('다운로드 모달 키보드 — 브라우저 기본 Tab과 무관하게 같은 순서로 순환(PSD·비활성 버튼 제외), 배경 inert, 반복 열기/닫기', async ({ page }) => {
+test('다운로드 모달 키보드 — 브라우저 기본 Tab과 무관하게 같은 순서로 순환(PSD·HTML 등 비활성 제외), 배경 inert, 반복 열기/닫기', async ({ page }) => {
   await page.getByTestId('library-card-select-9003').check();
   const download = page.getByTestId('library-download');
   const dialog = page.getByRole('dialog', { name: '해당 작업을 다운로드할까요?' });
   const active = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.testid ?? document.activeElement?.tagName);
-  // 활성 control = 체크 2개(images/·content.csv) + 취소. PSD·HTML·다운로드·개별 다운로드는 disabled라 빠진다.
-  const order = ['library-download-output-images', 'library-download-output-csv', 'library-download-cancel'];
+  // 활성 control = 서버가 활성이라 한 images/·content.csv 의 체크 · 개별 다운로드 + 취소 · 다운로드. PSD·HTML 은 disabled라 빠진다.
+  const order = [
+    'library-download-output-images',
+    'library-download-single-images',
+    'library-download-output-csv',
+    'library-download-single-csv',
+    'library-download-cancel',
+    'library-download-confirm',
+  ];
 
   for (let round = 0; round < 3; round += 1) {
     await download.click();
     await expect(dialog).toBeVisible();
+    // 산출물 상태(GET /deliverables)를 받은 뒤의 순서다
+    await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
 
     // 배경은 inert — 검색·필터·카드·전체선택이 inert 영역 안, 모달은 밖
     for (const id of ['library-search', 'library-country-filter', 'library-select-all', 'library-card-select-9003', 'library-download']) {
@@ -1107,7 +1116,7 @@ test('다운로드 모달 키보드 — 브라우저 기본 Tab과 무관하게 
     }
     expect(forward).toEqual([...order, ...order]);
 
-    // Shift+Tab: 처음(images/)에서 마지막(취소)으로, 역순
+    // Shift+Tab: 처음(images/)에서 마지막(다운로드)으로, 역순
     await page.getByTestId(order[0]).focus();
     const backward: (string | undefined)[] = [];
     for (let i = 0; i < order.length; i += 1) {

@@ -8,7 +8,7 @@ import { useModalDialog } from '../use-modal-dialog';
 
 // M1 보관함 - 삭제 모달 (Figma 2085:41396, Modal 2085:42411)
 //   Dim: viewport 전체 rgba(23,23,23,0.4) — 다운로드 모달과 같다
-//   Modal: 360×193, white, border #EAEAEA, radius 8, shadow 0 8 12 rgba(0,0,0,0.08), pt 33 / px 21 / pb 21, 세로 gap 24, viewport 중앙
+//   Modal: 360×193, white, border #EAEAEA(1 — Figma 안쪽 33/21 에 포함), radius 8, shadow 0 8 12 rgba(0,0,0,0.08), pt 32 / px 20 / pb 20 + 테두리, 세로 gap 24, viewport 중앙
 //   Header(Frame 481 318×70): 제목 20 SemiBold −0.4(24) / 설명 14 Regular −0.14 두 줄(17), gap 12, 가운데 정렬
 //   Footer(Frame 482): 취소(Secondary/LG) · 삭제(Danger — 흰 바탕 · #E5484D 테두리 · 글자) 153×45 둘, gap 12
 //
@@ -55,7 +55,7 @@ export function LibraryDeleteModal({
         aria-busy={pending || undefined}
         tabIndex={-1}
         data-testid="library-delete-modal"
-        className="flex w-[360px] max-w-[calc(100vw-32px)] flex-col items-center gap-6 rounded-[8px] border border-[#eaeaea] bg-white px-[21px] pt-[33px] pb-[21px] shadow-[0_8px_12px_rgba(0,0,0,0.08)] outline-none"
+        className="flex w-[360px] max-w-[calc(100vw-32px)] flex-col items-center gap-6 rounded-[8px] border border-[#eaeaea] bg-white px-5 pt-8 pb-5 shadow-[0_8px_12px_rgba(0,0,0,0.08)] outline-none"
       >
         <div className="flex w-full flex-col items-center gap-3 text-center leading-[normal]">
           <h2 id="library-delete-title" className="text-[20px] leading-[24px] font-semibold tracking-[-0.4px] text-[#171717]">
