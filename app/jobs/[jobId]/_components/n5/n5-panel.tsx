@@ -454,8 +454,10 @@ function TranslationEditor({
   // 「글자를 줄여 맞췄습니다」는 서버가 글자 크기를 실제로 줄였을 때(autoAdjust.fontScale < 1)만 — 줄바꿈만(lineBreakApplied)이나
   // 폭 확장(autoAdjust 에 값이 없음)으로 맞춘 경우에는 축소 근거가 없어 보이지 않는다. 다른 일반 안내 문구는 PM · Figma 확인 대상이다
   const autoAdjusted = !overflowing && block.autoAdjust.fontScale < 1;
+  // 일반 넘침(박스 안에서 글이 넘침)은 셀 상태로 보이지 않는다(팀 QA 결정 · 2961d7a · PM 12-02 #52 리뷰로 재확인 — PRD v3.6.7 에서 정리).
+  // 넘침 값(overflowing)은 그대로 둔다 — 서버 overflow 처리 · 글자 축소 안내 판단 · 확정 확인 정책은 바꾸지 않는다
   const hasFailureMessage =
-    translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || overflowing || imageBoundary || overlapping;
+    translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || imageBoundary || overlapping;
   const isReadOnly = editSession.isFinalizing || isSectionExcluded || recognitionFailed;
 
   async function handleSave() {
@@ -548,7 +550,6 @@ function TranslationEditor({
                     </p>
                   </>
                 )}
-                {overflowing && <CellFailureMessage kind="overflow" />}
                 {imageBoundary && <CellFailureMessage kind="imageBoundary" />}
                 {overlapping && <CellFailureMessage kind="overlap" />}
               </div>

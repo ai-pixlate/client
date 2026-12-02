@@ -1,12 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
-import { enableN5GeneralHistoryForTest } from './helpers/n5-general-history';
-
-// 보존한 일반 실행 취소·다시 실행 검증 — 12월 화면에서는 숨겼으므로 Mock 전용 스위치를 켠다(e2e/helpers/n5-general-history.ts)
-test.beforeEach(async ({ page }) => {
-  await enableN5GeneralHistoryForTest(page);
-});
 
 // ─────────────────────────────────────────────────────────────────
 // N5 [저장하러 가기] 저장 revision 정합 + 최종 저장 중 편집 잠금.
@@ -21,7 +15,7 @@ test.beforeEach(async ({ page }) => {
 //
 // 저장 대상(f078916 · PRD F-CFM-09): [저장하러 가기]는 [확인]하지 않은 번역문 초안을 저장하지 않는다 — 배치 초안만 저장한다.
 // 그래서 「이번 최종 저장의 revision 정합」(장벽 기대값 = 이번 저장 PATCH 응답)은 배치 초안(박스 이동)으로 검사하고,
-// 번역문은 필요할 때 [확인]으로 먼저 저장한다. 14(확인창 중 다른 탭 저장)는 미저장 초안의 다중 탭 충돌 정책 대기라 그대로 둔다.
+// 번역문은 필요할 때 [확인]으로 먼저 저장한다. 14(확인창 중 다른 탭 저장)는 결정 45(여러 탭의 확정 상태는 맞추지 않는다 — 다중 탭 기능은 범위 밖)를 따른다.
 // ─────────────────────────────────────────────────────────────────
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium 기준이다');
@@ -373,8 +367,8 @@ test('11 — inputError → 바로 멈춘다(confirm 0 · 무한 polling 없음)
   await expect(editor(page, A)).toHaveValue(saved); // 화면 값(서버 저장 문장)을 바꾸지 않는다
 });
 
-test('14 — 확인창이 열린 사이 다른 탭 저장 → [확인하고 저장]에서 다시 확인해 confirm 0', async ({ page }) => {
-  // 기본 fixture 는 확인 항목이 있어 장벽 통과 뒤 확인창이 열린다
+test('14 — 확인창이 열린 사이 다른 탭 저장(내 저장 대상 밖) → 결정 45: 여러 탭을 맞추지 않고 서버 정본으로 확정 · 내 미저장 초안은 저장하지 않는다', async ({ page }) => {
+  // 기본 fixture 는 확인 항목이 있어 장벽 통과 뒤 확인창이 열린다. A 의 「Dialog A」는 [확인]하지 않은 번역문 초안이다(확인창 항목 · 자동 저장 안 함)
   await open(page, { mockRender: 'supersede' }, null);
   await instrument(page);
   await editDraft(page, A, 'Dialog A');
@@ -383,12 +377,20 @@ test('14 — 확인창이 열린 사이 다른 탭 저장 → [확인하고 저�
   await expect(dialog).toBeVisible({ timeout: 30_000 });
   expect(await confirms(page)).toBe(0);
 
+  // 다른 탭이 같은 블록을 저장한다 — 이번 최종 저장의 PATCH 대상(배치 초안)이 아니라 revision 장벽의 기대값에 없다
   const other = await externalSave(page, A, 'Other tab during dialog');
   expect(other.status).toBe(200);
   await dialog.getByRole('button', { name: '저장하러 가기' }).click();
 
-  await expect(page.getByTestId('n5-confirm-error')).toContainText('다른 곳에서 내용이 바뀌어', { timeout: 20_000 });
-  await page.waitForTimeout(1_000);
-  expect(await confirms(page)).toBe(0);
-  await expect(page.getByTestId('n5-panel')).toBeVisible();
+  // 장벽은 그대로 돈다(다른 탭 저장으로 생긴 미리보기가 현재가 될 때까지 기다린 뒤) — 다른 탭 상태를 맞추는 별도 충돌 처리는 없다(결정 45)
+  await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
+  await expect(page.getByTestId('n5-confirm-error')).toHaveCount(0);
+  // 내 미저장 초안은 PATCH 하지 않았다 — 서버 정본은 다른 탭이 저장한 값이다
+  expect((await log(page)).some((entry) => entry.startsWith(`PATCH ok ${A}`))).toBe(false);
+  const serverText = await page.evaluate(async (id) => {
+    const base = location.pathname.replace(/\/$/, '');
+    const blocks = (await (await fetch(`${base}/blocks`)).json()) as { id: number; trans1: string | null }[];
+    return blocks.find((b) => b.id === id)?.trans1 ?? null;
+  }, A);
+  expect(serverText).toBe('Other tab during dialog');
 });

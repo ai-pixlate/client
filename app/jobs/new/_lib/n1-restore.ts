@@ -12,6 +12,7 @@
 
 import type { ApiJob, ApiRegulatoryClass } from '@/lib/api/job-schema';
 import type { ApiSourceImage } from '@/lib/api/n3-schema';
+import { type JobSalesSiteRead, readJobSalesSite } from './sales-site.ts';
 import { INITIAL_SIZE_SELECTION, type SizeSelectionState } from './size-selection.ts';
 
 export interface RestoredN1 {
@@ -29,6 +30,8 @@ export interface RestoredN1 {
   sizeSelection: SizeSelectionState;
   /** 서버 업로드 순서(uploadOrder) 오름차순 · id 가 있는 원본만 */
   sourceImages: ApiSourceImage[];
+  /** job.salesSite — 속성이 없으면 서버 미지원(null = 미선택과 다르다). 화면 표시는 목록을 받은 뒤 restoreSalesSite 가 정한다 */
+  salesSite: JobSalesSiteRead;
 }
 
 const REGULATORY_CLASSES: readonly ApiRegulatoryClass[] = ['cosmetic', 'otc', 'combination', 'unknown'];
@@ -61,6 +64,7 @@ export function buildRestoredN1(
     sourceImages: sourceImages
       .filter((image) => image.id != null)
       .sort((a, b) => (a.uploadOrder ?? 0) - (b.uploadOrder ?? 0)),
+    salesSite: readJobSalesSite(job),
   };
 }
 

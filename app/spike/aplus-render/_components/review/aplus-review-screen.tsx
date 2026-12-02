@@ -689,8 +689,22 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
     target?.scrollIntoView({ block: 'nearest' });
   };
 
+  // 모듈 선택(F-CFM-13 · 섹션↔모듈 연동) — 반대편의 같은 모듈(왼쪽 캔버스 모듈 ↔ 오른쪽 검수 묶음)을 보이는 자리로 옮긴다(포커스는 옮기지 않는다).
+  // 다른 모듈의 칸이 선택돼 있으면 푼다 — 선택 칸과 선택 모듈이 서로 다른 모듈을 가리키지 않게. 모듈은 slot(구성 자리)으로만 찾는다(표시 번호와 섞지 않는다)
+  const selectModule = (slot: number, from: 'left' | 'right') => {
+    setSelectedSlot(slot);
+    setSelectedKey((key) => (key && review.modules.find((m) => m.slot === slot)?.fields.some((f) => f.key === key) ? key : null));
+    const testId = from === 'left' ? `aplus-review-group-${slot}` : `aplus-review-module-${slot}`;
+    document.querySelector(`[data-testid="${testId}"]`)?.scrollIntoView({ block: 'nearest' });
+  };
+
+  // 작업(fixture)을 바꾸면 이전 작업의 편집 · 선택 · 측정과 함께 보기 위치(두 보기의 스크롤 — scrollEpoch 로 새로 그림) · 배율 · 보기도 처음으로 돌린다
+  const [scrollEpoch, setScrollEpoch] = useState(0);
   const changeFixture = (id: string) => {
     setFixtureId(id);
+    setScrollEpoch((n) => n + 1);
+    setZoom(1);
+    setViewMode('translated');
     setEdits(new Map());
     setAdjusts(new Map());
     setSelectedKey(null);
@@ -745,7 +759,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
               </div>
             </div>
             {/* 번역 후 · 번역 전 — 둘 다 그려 두고 하나만 보인다(보기마다 스크롤 위치를 기억 · 위치 동기화 없음) */}
-            <div data-testid="aplus-review-scroll-translated" hidden={viewMode !== 'translated'} className="pix-hover-scroll min-h-0 flex-1 overflow-auto px-12 pt-6 pb-24">
+            <div key={`translated-${scrollEpoch}`} data-testid="aplus-review-scroll-translated" hidden={viewMode !== 'translated'} className="pix-hover-scroll min-h-0 flex-1 overflow-auto px-12 pt-6 pb-24">
               <div className="flex flex-col gap-4">
                 {renders.map((r) => (
                   <ModuleCanvas
@@ -759,7 +773,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                     selectedSlot={selectedSlot}
                     onSelectField={(k) => selectField(k, 'left')}
                     onClearSelection={() => setSelectedKey(null)}
-                    onSelectModule={setSelectedSlot}
+                    onSelectModule={(slot) => selectModule(slot, 'left')}
                     onAdjust={onAdjust}
                     registerOverlay={(k, el) => (el ? overlayRefs.current.set(k, el) : overlayRefs.current.delete(k))}
                   />
@@ -786,7 +800,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                 ))}
               </div>
             </div>
-            <div data-testid="aplus-review-scroll-original" hidden={viewMode !== 'original'} className="pix-hover-scroll min-h-0 flex-1 overflow-auto px-12 pt-6 pb-24">
+            <div key={`original-${scrollEpoch}`} data-testid="aplus-review-scroll-original" hidden={viewMode !== 'original'} className="pix-hover-scroll min-h-0 flex-1 overflow-auto px-12 pt-6 pb-24">
               {/* 대조용 원본(PRD F-CFM-01 · F-CRP-01a) — N3 에서 제외되지 않은 원본 섹션을 원본 순서대로. A+ 모듈 위치와 맞추지 않는다.
                   이미지 칸의 크롭을 원본 전체 대신 쓰지 않는다 */}
               <div data-testid="aplus-review-original-viewer" className="flex w-fit flex-col gap-3 rounded-[6px] border border-dashed border-[#cfcfcf] bg-white px-8 py-10" style={{ width: 970 * zoom }}>
@@ -821,7 +835,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                     return (
                       <section key={r.review.slot} data-testid={`aplus-review-group-${r.review.slot}`} className="flex flex-col">
                         <div className="sticky top-0 z-10 flex items-center gap-3 bg-white pb-4">
-                          <ModuleTag n={r.review.moduleNumber} selected={selectedSlot === r.review.slot} onSelect={() => setSelectedSlot(r.review.slot)} testId={`aplus-review-group-tag-${r.review.slot}`} />
+                          <ModuleTag n={r.review.moduleNumber} selected={selectedSlot === r.review.slot} onSelect={() => selectModule(r.review.slot, 'right')} testId={`aplus-review-group-tag-${r.review.slot}`} />
                           {/* 모듈 유형명(우측 검수 UI 전용) — 고정 규격 slots[position].name_ko. 규격 판이 달라 이름을 정할 수 없으면 이름 대신 개발 안내 */}
                           {r.review.displayName ? (
                             <p data-testid={`aplus-review-group-name-${r.review.slot}`} className="text-[16px] leading-[normal] tracking-[-0.03em] text-[#171717]">

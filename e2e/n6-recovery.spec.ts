@@ -140,6 +140,13 @@ test('3. N6 실패 → [중단](요청 중 잠금·중복 클릭 1건) → N5 �
 
   const net = recordRequests(page);
   await page.getByTestId('n5-confirm-button').click();
+  // 수정한 제목이 아래 블록과 겹치면 확정 전 확인창이 열린다(PM 12-01 — 겹침은 확인 후 진행). 겹침을 숨기지 않고 확인한 뒤 진행한다
+  const review = page.getByTestId('n5-review-dialog');
+  await expect.poll(async () => (await review.isVisible()) || (await errorDialog(page).isVisible()), { timeout: 40_000 }).toBe(true);
+  if (await review.isVisible()) {
+    await expect(review.getByTestId('n5-review-group-overlap')).toBeVisible();
+    await review.getByTestId('n5-review-continue').click();
+  }
   await expect(errorDialog(page)).toBeVisible({ timeout: 15_000 });
 
   const mark = net.log.length;

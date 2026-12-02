@@ -69,8 +69,8 @@ for (const c of CASES) {
     await expect(page.getByTestId('n5-section-header-2').getByTestId('n5-canvas-section-status-render-retry')).toHaveCount(c.failedRow ? 1 : 0);
     // 넘침 — PRD v3.6.4 F-CFM-05 · Figma 1675:7501(f078916 · 이전 팀 QA 「보이지 않음」 결정을 대체): 서버 넘침은 셀 상태로 보인다.
     // 넘침 정본은 최신 결과(isCurrent)의 overflow 뿐이다 — 9104 는 Mock 서버 넘침이라 current 에서만 보이고, 이전 결과·결과 없음에서는 내지 않는다
-    if (c.render === 'current') await expect(overflow9104(page)).toHaveText('글자가 넘칩니다 — 수정이 필요합니다');
-    else await expect(overflow9104(page)).toHaveCount(0);
+    // 일반 넘침은 렌더 결과가 최신이든 아니든 셀 상태로 보이지 않는다(팀 QA 결정 · PM 12-02 재확인)
+    await expect(overflow9104(page)).toHaveCount(0);
   });
 }
 

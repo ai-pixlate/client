@@ -45,3 +45,25 @@ export function isN6FirstDownloadEnabled(): boolean {
   }
   return N6_FIRST_DOWNLOAD_SERVER_RELEASED;
 }
+
+/**
+ * N6 이미지 경계 이탈 오류 화면(errorCode IMAGE_BOUNDARY_EXCEEDED → 기존 boundary 모달) 릴리스 범위 — BE 제안 · 공개 OpenAPI 미반영 · 실서버 미배포.
+ * - 실제 API 모드: 상수(false)만 따른다 — 어떤 실패든 지금처럼 일반 실패 화면이다.
+ * - Mock 모드: 검증용 sessionStorage 스위치('enabled' 켬 · 'disabled' 끔)가 있을 때만 켠다.
+ * 정본 확정 · 배포를 확인하면 N6_BOUNDARY_ERROR_SERVER_RELEASED 만 true 로 바꾼다.
+ */
+export const N6_BOUNDARY_ERROR_SERVER_RELEASED = false;
+export const N6_BOUNDARY_ERROR_MOCK_FLAG_KEY = 'pixlate:test:n6-boundary-error';
+
+export function isN6BoundaryErrorEnabled(): boolean {
+  if (isApiMockingEnabled() && typeof window !== 'undefined') {
+    try {
+      const forced = window.sessionStorage.getItem(N6_BOUNDARY_ERROR_MOCK_FLAG_KEY);
+      if (forced === 'enabled') return true;
+      if (forced === 'disabled') return false;
+    } catch {
+      // sessionStorage 를 못 읽으면 상수를 따른다
+    }
+  }
+  return N6_BOUNDARY_ERROR_SERVER_RELEASED;
+}

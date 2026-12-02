@@ -9,7 +9,8 @@ import { useAuthSnapshot } from '@/app/_components/auth/use-auth-snapshot';
 import { BrandCard } from '@/app/_components/brand/brand-card';
 import { toLibraryCardViewModels } from '@/lib/library/adapter';
 import { getCodeLabel, toNameMap } from '@/lib/library/view';
-import { sortBrandsByNewest, toM0Brands, type M0Brand } from '@/lib/brand/m0-view';
+import { isBrandServerOrderEnabled } from '@/lib/brand/brand-order-release';
+import { orderBrandsForDisplay, toM0Brands, type M0Brand } from '@/lib/brand/m0-view';
 import { resolveHomeEntry, resolveHomeView, toHomeRecentRows, type HomeRecentRow, type HomeView as HomeViewKind } from '@/lib/home/view';
 import { getAuthMode } from '@/lib/auth/capability';
 import { probeSessionForPublicEntry } from '@/lib/auth/runtime';
@@ -31,7 +32,8 @@ import { HomeHeroMedia } from './home-hero-media';
 //   「for new」 프레임은 배너가 y159·높이 460 으로 28px 내려가 있지만 메인 문구 위치(y396)는 두 프레임이 같다 — 공통 배너는 scroll 프레임 값을 쓴다.
 //
 // 데이터 — Figma 의 브랜드·작업은 예시다:
-//   브랜드 목록: GET /brands(최신순 — updatedAt). 「최근 작업 순」 정렬 근거(브랜드별 최근 작업)는 계약에 없다.
+//   브랜드 목록: GET /brands. 지금 운영은 최신순(updatedAt). PM 12-02 — H0 · M0 를 서버의 최근 작업 변경 순(lastJobChangedAt)으로 통일한다.
+//     계약 배포 전이라 lib/brand/brand-order-release.ts 의 플래그가 false 이고, 켜지면 응답 순서를 그대로 쓴다(orderBrandsForDisplay).
 //   최근 작업: GET /library 의 저장 완료 카드(lib/home/view.ts). 상태는 모두 「완료」, 최근 변경 = savedAt.
 //     BE 회신(2026-11-30): H0 최근 작업(진행 중 포함)은 /library 가 아니라 신규 작업 목록 API 가 필요하다 — 계약 전이라 지금은 /library 를 그대로 쓴다.
 //   이동: 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=, 2026-11-30 확정). M1 목록은 브랜드별 조회 계약 전이라 「조회 준비 중」이다.
@@ -227,7 +229,9 @@ function SectionHeading({ id, overline, title }: { id: string; overline: string;
  *   오른쪽 [다음] Icon Button Circle/MD Hover(40, #F5F5F5, Chevron Right 16) — 목록이 넘칠 때만 보이고 끝에 닿으면 비활성
  * --------------------------------------------------------------------------------------------- */
 function HomeBrandList({ brands }: { brands: M0Brand[] }) {
-  const sorted = useMemo(() => sortBrandsByNewest(brands), [brands]);
+  // 순서 — 서버 정렬 계약(최근 작업 변경 순)이 켜지면 응답 순서 그대로, 아니면 기존 최신순(updatedAt). M0 와 같은 함수다
+  const [serverOrder] = useState(isBrandServerOrderEnabled);
+  const sorted = useMemo(() => orderBrandsForDisplay(brands, serverOrder), [brands, serverOrder]);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ overflow: false, atEnd: true });
 

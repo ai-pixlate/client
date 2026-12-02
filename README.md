@@ -107,14 +107,18 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:save-idempotency` | 블록·섹션 PATCH 멱등 저장(요청 기록 보존·새 조작 새 키·키 생성 불가 시 미전송·layoutAdjust 형식·재생 헤더·409/5xx/503 분류·no-op 구분)과 응답 유실 복구(같은 키·같은 본문 재전송·결과 불명 동안 잠금 유지·보관 기한·계정 전환·이력 중복 방지) 자동 검증 — 서버는 Mock 멱등 기록 (브라우저 불필요) |
 | `npm run verify:aplus-typeset-input` | A+ 조판 자동 조정(BE 개발용 v1)에 FE 가 줄 측정 입력(`lib/aplus/typeset-input.ts`) — 스타일 8키·사진/장식/1B 글 상자 구역·1A·3A 쌓는 칸 위치·상자 안 세로 가운데 (브라우저 불필요) |
 | `npm run verify:aplus-vcenter` | A+ 4A·7A vcenter 묶음 세로 가운데(`lib/aplus/vcenter.ts` · `typeset-measure.ts`, 개발 경로 전용 — 운영·내부 렌더 비활성) — 묶음 ink 위·아래끝, 가운데 150, 상하 여백 24, 252 초과 too_tall, 인증 마크는 묶음에서 제외(데이터가 있으면 규격 자리에 그대로 — 활성 시 정책 미결), 측정 실패 시 이동값 없음, default·mirror 유지 (가짜 측정기, 브라우저 불필요) |
+| `npm run verify:aplus-slot-save` | A+ 텍스트 슬롯 저장 전 검증(`lib/aplus/slot-save.ts`, 개발 화면 · 운영 PATCH 미연결) — 970×300 캔버스 경계(꼭 맞음 통과)·수/크기 오류, 부분 조정 합성·해제(자동값→기본값), 변경 없으면 요청 생략, fontScale 1.0≠해제 (브라우저 불필요) |
 | `npm run verify:aplus-overlap` | A+ 모듈 글 박스 겹침 판정(`lib/aplus/overlap.ts`, PM 12-02) — 같은 모듈 글끼리만 비교(다른 모듈·제외 모듈 제외), 확정 확인창 「다른 요소와 겹침」 항목(막지 않음), regions 밖이어도 970×300 안이면 이동 허용·캔버스 경계 제한, 모듈 경계 이탈과 구분 (개발 화면 전용 · 브라우저 불필요) |
 | `npm run verify:n6-interim-preview` | N6 최종 렌더 진행·실패 중 `/preview` 미리보기 변환(포함 섹션만·근거 없는 이미지 미사용·이전 미리보기 표시·null 빈 상태) 자동 검증 (브라우저 불필요) |
 | `npm run verify:processing-abort` | N2·N4 [중단](POST `/abort`) 결과 판단(복귀 여부는 재조회 `currentStep` 으로만 · 409·응답 유실·재조회 실패 구분)과 기존 작업 N1 복원 초기값(서버 값만 · 선택지 밖 값 비움) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n6-recovery` | N5 확정 200 응답(세 필드 · 전체 Job 호환 · 모르는 값 null)과 N6 최종 렌더 실패 [중단] → N5 복귀 판단(재조회 `currentStep` 으로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
+| `npm run verify:n6-render-error` | N6 최종 렌더 실패 화면 분기(`lib/n6/render-error.ts`) — `IMAGE_BOUNDARY_EXCEEDED`(BE 제안 · 운영 플래그 false)일 때만 경계 이탈 모달, `retryable:false` 만으로는 일반 실패, [다시 시도]는 일반 실패 · `retryable === true` 만 (브라우저 불필요) |
 | `npm run verify:n6-first-download` | N6 첫 다운로드(완료 기록 POST) 실패 분류·artifactId 재사용·재조회·안내 문구·실제 API 모드 비활성과 취소 사유(cancelReason) 안내 자동 검증 (브라우저 불필요) |
 | `npm run verify:n4-resume` | N4 오류 작업 단위 재시도(POST `/resume` · JOB-05 `jobRetry`) 판단(`jobRetry.available` 만 기준 · 모르는 차단 값 미표시 · 섹션은 순서로 표시 · 결과는 재조회로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-failed-drafts` | N5 번역문 미저장 초안(편집·저장 성공/실패 전이, 실패 칸 집계) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-review-issues` | N5 저장 전 확인 항목 집계(F-CFM-09)·겹침 진단 계산 자동 검증 (브라우저 불필요) |
+| `npm run verify:n5-signal-locations` | 규제 신호 문제 표현 위치(`lib/n5/signal-locations.ts` — BE 12-01 제안 계약 준비 · 운영 미연결) — 정상 · null · 잘못된 좌표 구분, UTF-16 범위와 실제 글자 일치, 좌표 없는 표현 검색 강조 없음, 미저장 초안 · 최신 아닌 검사 결과에 강조 없음, 응답 안 목록 키 (blockId, code, itemKey) (브라우저 불필요) |
+| `npm run verify:n5-final-render-boundary` | N6 최종 렌더 경계 실패 기록 → N5 현재 문제 블록 판정(`lib/n5/final-render-boundary.ts` — BE 제안 · 운영 미연결) — 필드 없음·null·형식 오류, 섹션 입력 지문 일치만 현재 문제, 제외 섹션·지문 모름 제외, 블록 중복 방지, FE 자체 판정과 출처 분리 (브라우저 불필요) |
 | `npm run verify:n5-typeset` | N5 HTML/CSS 조판 확정 규칙(역할별 기준 style·원본 폭 배율·사용자 글자 배율·박스 선택·ink overflow 경계와 방향·최종 이미지 경계 이탈 감지·CSS 계약) 순수 함수 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-final-output` | 조판 최종 출력 좌표(include 섹션만 `sectionOrder` 순서로 누적)·최종 이미지 경계 평가·블록 넘침과의 분리·렌더 모델 변환 순수 함수 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/n5-typeset-measurement.spec.ts --project=chromium` | N5 조판 브라우저 측정 엔진(`lib/n5/typeset-measurement.ts`) 검증 — dev 전용 harness `/spike/typeset-measure`에서 실제 줄바꿈·DOM baseline·Canvas ink·Pretendard 로딩을 확인하고 픽셀·clean 문서와 대조 (Chromium, dev 서버·Pretendard CDN 필요) |
@@ -129,17 +133,21 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npx playwright test e2e/processing-error.spec.ts --project=chromium` | N2·N4 전체 실패 화면 검증 — 표시 조건, 부분 실패 구분, 진행률 정지, 미연결 [다시 시도]·[중단], S0 취소 (Chromium, dev 서버 필요) |
 | `npm run verify:library-adapter` | M1 보관함 Adapter(LibraryCard → 카드 ViewModel) 자동 검증 (브라우저 불필요) |
 | `npm run verify:library-view` | M1 보관함 화면 로직(검색·국가 필터·최신순·선택·날짜 포맷) 자동 검증 (브라우저 불필요) |
-| `npm run verify:m0-view` | M0 브랜드 선택·H 브랜드 목록 화면 로직(검색·최신순(updatedAt)·대표 로고·워드마크·선택/전체선택) 자동 검증 (브라우저 불필요) |
+| `npm run verify:library-download` | M1 보관함 다운로드 판단(`lib/library/download.ts`) — 작업 하나만(여러 작업 묶음 계약 없음), 서버 활성 구성요소만 · HTML·PSD 정책 비활성, 만료 링크 거부, 실패 분류(서버 retryable 따름)·안내 (브라우저 불필요) |
+| `npm run verify:library-delete` | M1 결과물 카드 삭제 판단(`lib/library/delete.ts`) — 운영 플래그 false(서버 계약·구현 없음), 성공한 카드만 선택에서 빼고 실패는 남김, 확인창 제목 (브라우저 불필요) |
+| `npm run verify:m0-view` | M0 브랜드 관리·H 브랜드 목록 화면 로직(검색·최신순(updatedAt)·대표 로고·워드마크) 자동 검증. M0 선택/전체선택·국가 필터는 PM 12-02 로 뺐다. 새 브랜드 등록 뒤 이동(브랜드별 보관함 켜짐 → M1 · 꺼짐 → M2 · next=n1 → N1) 검증. 서버 정렬 계약 준비(PM 12-02 — H0·M0 최근 작업 변경 순 · `lastJobChangedAt` · 운영 플래그 false): 새 형식이면 응답 순서 그대로, 구형·일부·형식 밖 응답은 기존 정렬 (브라우저 불필요) |
 | `npm run verify:home-view` | H 홈 사용자 상태별 뷰 판정(랜딩·로그인 후·신규)과 최근 작업 행(GET /library 최신 변경순 4건·「YYYY.MM.DD  HH:mm」) 자동 검증 (브라우저 불필요) |
 | `npm run verify:m2-form` | M2 브랜드 정보 화면 로직(dirty 판정·필수값·변경 항목 열거·로고 파일 형식)과 Brand API Adapter(DTO→ViewModel·바뀐 항목만 PATCH·로고 추가/삭제 계획·저장 뒤 정합·brandId 결정) 자동 검증 (브라우저 불필요) |
 | `npm run verify:m2-errors` | M2 브랜드 이름 검증(빈 값·공백·기호/이모지만 거절)과 서버 오류 해석(새 409 DUPLICATE 필드별 충돌 · 400/422 `details.fields[].loc` · 기존 409 CONFLICT) 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/m2-brand.spec.ts --project=chromium` | M2 브랜드 정보 화면(`/brand`) 화면·항상 편집 상태·dirty·이탈 확인(헤더 이동·로그아웃·뒤로가기) 검증 (MSW Mock, Chromium, dev 서버 필요) |
 | `npx playwright test e2e/m0-brand-select.spec.ts e2e/home.spec.ts e2e/app-header.spec.ts --project=chromium` | M0 브랜드 선택(`/brand/select`)·H 홈(`/home` 랜딩·로그인 후·신규 사용자)·M/H 공통 헤더 Figma 좌표·데이터·대체 표시·반응형 검증 (MSW Mock, Chromium, dev 서버 필요) |
+| `npx playwright test e2e/brand-archive-navigation.spec.ts --project=chromium` | M0 카드 본문 → 그 브랜드 M1(카드 전체로 넓힌 링크 · [정보 수정]은 M2) · 새 브랜드 등록 완료 → 그 브랜드 M1 — 브랜드별 보관함 조회 배포 전이라 Mock 검증 스위치(`pixlate:test:brand-archive`)로만 켠다 (MSW Mock, Chromium) |
 | `npx playwright test e2e/m2-brand-api.spec.ts --project=chromium` | M2 Brand API 연결(조회·바뀐 항목만 PATCH·로고 POST/DELETE·저장 실패 시 입력 유지·중복 저장 방지·404/없음/여러 브랜드) 검증 — MSW Mock이 실제 계약 모양으로 응답하며 실서버 검증이 아니다 (Chromium, dev 서버 필요) |
 | `npm run verify:msw-flag` | `isApiMockingEnabled()`(MSW on/off SSOT)가 `NEXT_PUBLIC_API_MOCKING` 값 조합에서 `NODE_ENV`와 무관하게 정확히 동작하는지 자동 검증 (브라우저 불필요) |
 | `npm run verify:displayed-progress` | N2·N4 처리 화면 표시 %(관측 단계는 상한만 염·점프·감소 없음·처리 중 100 없음·실패 시 멈춤·완료 응답 뒤 100 표시) 순수 계산 자동 검증 (브라우저 불필요) |
 | `npm run verify:n1-category` | N1 카테고리 트리(GET /master/categories → 트리, 하위 없는 항목만 leaf)와 [다음] 진행 조건 순수 함수 자동 검증 (브라우저 불필요) |
 | `npm run verify:n1-sales-site` | N1 판매 사이트 저장 계약 준비(BE 제안 · OpenAPI 미확정 · 운영 전송 없음) — 목록 조회 실패≠빈 목록·서버 미지원, `salesSite` 속성 없음≠null, 생성 생략·수정 생략(유지)/null(해제), N2 중단 뒤 복원·목록에 없는 값, `details.fields[].loc` 오류 판별 (브라우저 불필요) |
+| `npm run verify:api-field-errors` | 공통 필드 오류 파서(`lib/api/field-errors.ts`) — status·`error.code` 로만 유효성 오류 판별, `details.fields[].loc` 위치 접두어(body 등) 분리·접두어 없음 구분, 형식이 틀린 응답·항목 구분 (브라우저 불필요) |
 | `npm run verify:login-form` | G1 로그인 보조 문구 GIF 대비 판별(주황 판별·글자 전환 기준·cover 좌표), 개발용 자동 로그인 제외 경로 순수 함수 자동 검증 (브라우저 불필요) |
 | `npm run verify:auth-session` | 인증 세션 FE 로직 자동 검증 — refresh single-flight·`/auth/me` 계정 확인·`refresh_rotated` 복구 상한·503과 세션 종료 구분·탭 사이 알림(토큰 미포함)·소셜 시작/콜백 중복 방어·로그아웃 전용 처리와 logout pending (브라우저 불필요) |
 | `npm run verify:auth-n5-switch` | N5 섹션 제외/복원 저장 중 계정 전환 검증 — 이전 계정의 늦은 응답·rollback·invalidate 가 새 계정 캐시에 반영되지 않음, 401 뒤 계정이 바뀌면 원 요청을 새 토큰으로 다시 보내지 않음, 같은 계정으로 다시 들어오면 서버 정본을 조회 (실제 QueryClient·인증 실행부, 서버는 fetch 대역, 브라우저 불필요) |

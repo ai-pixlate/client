@@ -181,6 +181,41 @@ test('5. 로컬 번역문 수정과 렌더 반영 · 번역 전 대조용 원본
   expect(await translated.evaluate((el) => el.scrollTop)).toBe(600);
 });
 
+test('6. 모듈 선택 연동 — 왼쪽 모듈 ↔ 오른쪽 검수 묶음으로 옮기고, 다른 모듈의 칸 선택은 푼다 · 작업을 바꾸면 보기 위치 · 배율이 처음으로', async ({ page }) => {
+  await open(page, 'GS-01');
+  // 왼쪽 마지막 모듈 태그 → 오른쪽 그 묶음이 보인다
+  await page.getByTestId('aplus-review-module-tag-7').scrollIntoViewIfNeeded();
+  await page.getByTestId('aplus-review-module-tag-7').click();
+  await expect(page.getByTestId('aplus-review-group-tag-7')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('aplus-review-group-7')).toBeInViewport();
+  // 오른쪽 첫 묶음 태그 → 왼쪽 그 모듈이 보인다
+  const firstSlot = await page.locator('[data-testid^="aplus-review-group-tag-"]').first().getAttribute('data-testid');
+  const slot = Number(firstSlot!.replace('aplus-review-group-tag-', ''));
+  await page.getByTestId(`aplus-review-group-tag-${slot}`).click();
+  await expect(page.getByTestId(`aplus-review-module-${slot}`)).toBeInViewport();
+
+  // 칸을 고른 뒤 다른 모듈을 고르면 칸 선택이 풀린다(같은 모듈이면 그대로)
+  const key = 'aplus-dev:slot2/items[1].title';
+  await hit(page, key).scrollIntoViewIfNeeded();
+  await hit(page, key).click();
+  await expect(row(page, key)).toHaveAttribute('data-selected', 'true');
+  await page.getByTestId('aplus-review-group-tag-2').click();
+  await expect(row(page, key)).toHaveAttribute('data-selected', 'true');
+  await page.getByTestId('aplus-review-group-tag-7').click();
+  await expect(row(page, key)).not.toHaveAttribute('data-selected', 'true');
+  await expect(page.getByTestId('aplus-review-selection-frame')).toHaveCount(0);
+
+  // 작업 변경 — 두 보기의 스크롤 · 배율이 이전 작업 값으로 남지 않는다
+  const translated = page.getByTestId('aplus-review-scroll-translated');
+  await translated.evaluate((el) => (el.scrollTop = 600));
+  await page.getByTestId('n5-zoom-out').click();
+  await expect(page.getByTestId('n5-zoom-value')).not.toHaveValue('100');
+  const other = await page.getByTestId('aplus-review-fixture').locator('option').nth(1).getAttribute('value');
+  await page.getByTestId('aplus-review-fixture').selectOption(other!);
+  await expect(page.getByTestId('n5-zoom-value')).toHaveValue('100');
+  expect(await page.getByTestId('aplus-review-scroll-translated').evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 test('A+ 겹침(PM 12-02) — 같은 모듈 글 위로 옮기면 두 칸에 「다른 글자와 겹칩니다」, 다른 모듈 칸은 판정하지 않는다', async ({ page }) => {
   const writes = recordWrites(page);
   await open(page, 'GS-01');

@@ -19,6 +19,7 @@ import type { ApiBrand, ApiBrandLogo } from '@/lib/api/brand-schema';
 import { ApiRequestError } from '@/lib/api/pixlate';
 import { M2_EMPTY_FORM, resolveM2BrandTarget, toM2BrandFormValue } from '@/lib/brand/m2-adapter';
 import { M2_SERVER_NAME_ERROR, conflictFieldMessage, type M2BrandNameField, type M2BrandServerError } from '@/lib/brand/m2-errors';
+import { createdBrandDestination, isBrandArchiveEnabled } from '@/lib/library/brand-archive-release';
 import { useBrandLogosQuery, useBrandQuery, useBrandsQuery } from '@/lib/queries/pixlate';
 
 import { M2Button } from './m2-button';
@@ -371,10 +372,13 @@ function M2BrandEditor({ existing, create }: M2EditorProps) {
     }
   };
 
-  /** 등록이 끝난 새 브랜드로 — next=n1 이면 그 브랜드의 N1, 아니면 그 브랜드의 M2(브랜드별 M1 은 계약 대기) */
+  /**
+   * 등록이 끝난 새 브랜드로(서버 응답 brandId) — next=n1 이면 그 브랜드의 N1. 그 밖은 PM 12-02 로 그 브랜드의 M1 이고,
+   * 브랜드별 보관함 조회가 켜지기 전(lib/library/brand-archive-release.ts)에는 지금처럼 그 브랜드의 M2 다. 등록 실패면 여기까지 오지 않는다
+   */
   const leaveTo = (id: number) => {
     guard.release();
-    router.replace(create?.next === 'n1' ? `/jobs/new?brandId=${id}` : `/brand?brandId=${id}`);
+    router.replace(createdBrandDestination(id, create?.next, isBrandArchiveEnabled()));
   };
 
   /** [다시 확인] — 목록 재조회만 한다. POST /brands 를 보내지 않는다 */

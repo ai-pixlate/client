@@ -17,7 +17,7 @@ import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
 import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
-// N4 — "번역 중" 단계 묶음 표시 회귀 검증 (Figma 1821:48003 · 1821:48808).
+// N4 — "번역 진행 중" 화면(단계 표시는 「번역 중」) 묶음 표시 회귀 검증 (Figma 1821:48003 · 1821:48808).
 //
 // 세 가지를 따로 본다.
 // - 서버에서 관측한 N4 상태(stages: inpaint→translate→verify→render) → 이번 poll 의 묶음·caption.
@@ -43,7 +43,7 @@ async function selectFirstValidOption(page: Page, index: number) {
 const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-/** N1 진입부터 N4("번역 중") 화면 도달까지 이동한다. */
+/** N1 진입부터 N4(「번역 진행 중」) 화면 도달까지 이동한다. */
 async function reachN4(page: Page): Promise<void> {
   await page.goto(`/jobs/new?brandId=${MOCK_BRAND_ID}`);
   await page.getByPlaceholder('상품 이름을 입력해주세요').fill('N4 stage mapping 검증');
@@ -90,7 +90,7 @@ async function recordN4Snapshots(page: Page) {
       const w = window as unknown as { __n4Log: N4Snapshot[] };
       w.__n4Log = [];
       const snapshot = () => {
-        const onN4 = Array.from(document.querySelectorAll('h1, h2, h3')).some((h) => h.textContent?.trim() === '번역 중');
+        const onN4 = Array.from(document.querySelectorAll('h1, h2, h3')).some((h) => h.textContent?.trim() === '번역 진행 중');
         const bar = document.querySelector('[role="progressbar"]');
         const groups = Array.from(document.querySelectorAll('[data-testid="processing-step"]'));
         if (!onN4 || !bar || groups.length !== 4) return;
@@ -159,7 +159,7 @@ test('N4 — stage 실패를 받으면 기존 실패 안내가 뜨고 표시 pro
   test.setTimeout(60_000);
   await page.clock.install();
   await reachN4(page);
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible({ timeout: 5_000 });
 
   await page.evaluate(() => {
     (globalThis as Record<string, unknown>).__pixlateMockN4Fail = true;
@@ -173,7 +173,7 @@ test('N4 — stage 실패를 받으면 기존 실패 안내가 뜨고 표시 pro
   await page.clock.fastForward('00:05');
   expect(await readProgress(page)).toBe(atFailure);
   // 실패를 완료처럼 처리하지 않는다 — N4 화면에 그대로 남는다
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible();
   expect(atFailure).toBeLessThan(100);
 });
 
@@ -184,7 +184,7 @@ test('N4 A — 일부 섹션 render=done 이어도 translate 가 running 이면 
   await setN4Script(page, [PARTIAL_RENDER_DONE, PARTIAL_RENDER_DONE, LATER_RENDER_RUNNING]);
   await recordN4Snapshots(page);
   await reachN4(page);
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible({ timeout: 5_000 });
 
   // tick 1: 현재 관측 가능한 running 은 translate(01 묶음) — render=done 을 우선하지 않는다. 응답에 없는 inpaint 를 완료로
   // 보지 않으므로 01 묶음은 진행 중 그대로다
@@ -196,7 +196,7 @@ test('N4 A — 일부 섹션 render=done 이어도 translate 가 running 이면 
   // tick 2: render running(서버 progress 0.65 → 0.60) — 여전히 N4, 100% 아님, render 표시(03 진행 중 · 04 대기)
   await expect.poll(async () => (await n4Log(page)).at(-1)?.rows, { timeout: 10_000 }).toEqual(rowsOf(D, D, A, P));
   await expect(page.getByTestId('processing-log-status')).toHaveText(RENDER_CAPTION);
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible();
   const atRender = await readProgress(page);
   expect(atRender).toBeLessThan(100);
   // 숫자는 서버 progress 가 내려가도 tick 1 보다 내려가지 않는다(행 상태와 별개인 UX 규칙)
@@ -218,18 +218,18 @@ test('N4 B — render=done 이 아니라 서버 currentStep=N5 가 와야 N5 로
     { progress: 1, stages: [n4Stage('render', 'done')], advance: true },
   ]);
   await reachN4(page);
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible({ timeout: 5_000 });
 
   await expect(page.locator('[data-testid="n5-panel"]')).toBeVisible({ timeout: 20_000 });
   // N5 응답 전까지 N4 화면은 100%·전부 완료를 그리지 않았다 — 그 뒤에만 완료 표시를 하고 넘어간다
   const timeline = formatTimeline(rec);
-  const snaps = processingSnaps(rec, '번역 중', 'N5');
+  const snaps = processingSnaps(rec, '번역 진행 중', 'N5');
   expectSmoothProcessing(snaps, timeline);
   expect(snaps.some((s) => s.rows === 'DDDD'), timeline).toBe(false);
   expect(snaps.some((s) => s.rows === 'APPP'), timeline).toBe(true);
   expect(snaps.some((s) => s.rows === 'DDAP'), timeline).toBe(true);
   rowSequence(snaps);
-  expectCompletionPresentation(rec, '번역 중', 'N5', timeline);
+  expectCompletionPresentation(rec, '번역 진행 중', 'N5', timeline);
   const steps = rec.polls.map((p) => p.currentStep);
   expect(steps.filter((s) => s === 'N4').length, steps.join(',')).toBeGreaterThanOrEqual(4);
   expect(steps.at(-1)).toBe('N5');
@@ -243,7 +243,7 @@ test('N4 C — 첫 render 관측이 progress=0.9 여도 render 는 03 진행 중
   await setN4Script(page, [{ progress: 0.9, stages: [n4Stage('render', 'running')] }]);
   await recordN4Snapshots(page);
   await reachN4(page);
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible({ timeout: 5_000 });
 
   await expect.poll(async () => (await n4Log(page)).at(-1)?.rows, { timeout: 10_000 }).toEqual(rowsOf(D, D, A, P));
   await expect(page.getByTestId('processing-log-status')).toHaveText(RENDER_CAPTION);
@@ -284,7 +284,7 @@ test('N4 D — jobStatus=failed·render=done·progress=1 이어도 완료가 아
     },
   ]);
   await reachN4(page);
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible({ timeout: 5_000 });
 
   await expect(page.getByTestId('processing-error')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText('번역을 완료하지 못했습니다')).toBeVisible();
@@ -294,12 +294,12 @@ test('N4 D — jobStatus=failed·render=done·progress=1 이어도 완료가 아
   await page.clock.fastForward('05:00');
   await page.clock.fastForward('00:05');
   expect(await readProgress(page)).toBe(atFailure);
-  await expect(page.getByRole('heading', { name: '번역 중' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '번역 진행 중' })).toBeVisible();
   await expect(page.locator('[data-testid="n5-panel"]')).toHaveCount(0);
 });
 
 // ── 로딩 표현 안정화: 서버 관측 단계 · 표시 % · 실제 완료(N5) 를 분리 ──
-const N4_TITLE = '번역 중';
+const N4_TITLE = '번역 진행 중';
 const INPAINT_CAPTION = '원문 제거·배경 복원 중';
 const N4_COMPLETION_COPY = {
   heading: '번역 완료',

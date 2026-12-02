@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { reachN5 } from './helpers/reach-n5';
 
 // ─────────────────────────────────────────────────────────────────
-// 3차 FE — 저장 계약 정합(blockPatch · sectionPatch 「저장 공통」) · 일반 Undo/Redo 12월 비노출 · N6 렌더 중 미리보기.
+// 3차 FE — 저장 계약 정합(blockPatch · sectionPatch 「저장 공통」) · 일반 실행 취소 · 다시 실행(12월 범위 · PM 12-02) · N6 렌더 중 미리보기.
 // Mock(MSW) 검증이다 — 실서버 dev 배포 동작은 따로 확인해야 한다. 판정 로직 전체는 scripts/verify-save-idempotency.mjs ·
 // scripts/verify-n6-interim-preview.mjs 가 본다.
 // ─────────────────────────────────────────────────────────────────
@@ -87,31 +87,45 @@ test('섹션 제외·되돌리기 PATCH 는 서버 revision 과 새 멱등 키�
   expect(patches[0].key).not.toBe(patches[1].key); // 새 사용자 조작 = 새 키
 });
 
-test('12월 화면 — 일반 Undo/Redo 버튼과 캔버스 단축키가 없고, 섹션 제외 뒤 [되돌리기]는 그대로다', async ({ page }) => {
+test('12월 화면 — 일반 실행 취소 · 다시 실행(버튼 · 캔버스 단축키)이 켜져 있고 섹션 제외 · [되돌리기]가 각각 한 단계다 · 입력칸 글자 실행 취소는 가로채지 않는다', async ({ page }) => {
   await reachN5(page);
   await page.getByTestId('n5-fit-height').click();
-  await expect(page.getByTestId('n5-undo-redo')).toHaveCount(0);
-  await expect(page.getByTestId('n5-undo')).toHaveCount(0);
+  // 기본 경로(Mock 전용 스위치 없음)에서 보인다 — F-CFM-03 12월 범위(PM 12-02)
+  await expect(page.getByTestId('n5-undo-redo')).toBeVisible();
 
   const patches = trackPatches(page, /\/(sections|blocks)\/\d+$/);
-  await page.getByTestId('n5-section-exclude-501').click();
-  await expect(page.getByTestId('n5-section-excluded-501')).toBeVisible();
-  expect(patches).toHaveLength(1);
+  const actions = () => patches.map((p) => JSON.parse(p.body).action as string);
+  const excluded = page.getByTestId('n5-section-excluded-501');
 
-  // 캔버스 단축키 — 이력이 있어도 실행 취소 저장을 보내지 않는다
+  await page.getByTestId('n5-section-exclude-501').click();
+  await expect(excluded).toBeVisible();
+  await expect.poll(actions).toEqual(['exclude']);
+
+  // 캔버스 단축키 — 제외를 되돌리면 restore 저장(새 사용자 조작 = 새 키), 다시 실행하면 exclude
   await page.getByTestId('n5-canvas').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('ControlOrMeta+z');
+  await expect(excluded).toHaveCount(0);
+  await expect.poll(actions).toEqual(['exclude', 'restore']);
+  await expect(page.getByTestId('n5-redo')).toBeEnabled();
   await page.keyboard.press('ControlOrMeta+Shift+z');
-  await page.waitForTimeout(500);
-  expect(patches).toHaveLength(1);
-  await expect(page.getByTestId('n5-section-excluded-501')).toBeVisible();
+  await expect(excluded).toBeVisible();
+  await expect.poll(actions).toEqual(['exclude', 'restore', 'exclude']);
 
-  // [되돌리기](F-CFM-14)는 유지
+  // [되돌리기](F-CFM-14)도 한 단계 — 실행 취소하면 다시 제외된다
+  await expect(page.getByTestId('n5-undo')).toBeEnabled();
   await page.getByTestId('n5-section-restore-501').click();
-  await expect(page.getByTestId('n5-section-excluded-501')).toHaveCount(0);
-  expect(JSON.parse(patches.at(-1)!.body).action).toBe('restore');
+  await expect(excluded).toHaveCount(0);
+  await expect.poll(actions).toEqual(['exclude', 'restore', 'exclude', 'restore']);
+  await expect(page.getByTestId('n5-undo')).toBeEnabled();
+  await page.getByTestId('n5-undo').click();
+  await expect(excluded).toBeVisible();
+  await expect.poll(actions).toEqual(['exclude', 'restore', 'exclude', 'restore', 'exclude']);
+  expect(new Set(patches.map((p) => p.key)).size).toBe(patches.length);
 
-  // 번역문 입력칸의 글자 실행 취소는 브라우저 기본 동작 그대로
+  // 번역문 입력칸의 글자 실행 취소는 브라우저 기본 동작 그대로 — 캔버스 이력을 움직이지 않는다
+  await page.getByTestId('n5-section-restore-501').click();
+  await expect(excluded).toHaveCount(0);
+  await expect.poll(() => patches.length).toBe(6);
   const editor = page.getByTestId(`n5-block-editor-${BLOCK}`);
   await editor.scrollIntoViewIfNeeded();
   const original = await editor.inputValue();
@@ -121,6 +135,9 @@ test('12월 화면 — 일반 Undo/Redo 버튼과 캔버스 단축키가 없고,
   await expect(editor).toHaveValue(`${original}X`);
   await editor.press('ControlOrMeta+z');
   await expect(editor).toHaveValue(original);
+  await page.waitForTimeout(500);
+  expect(patches).toHaveLength(6);
+  await expect(excluded).toHaveCount(0);
 });
 
 test('N6 최종 렌더 중 — 좌측 뷰어에 /preview 미리보기(포함 섹션)를 보이고 최종 산출물로 표시하지 않는다', async ({ page }) => {

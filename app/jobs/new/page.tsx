@@ -8,13 +8,14 @@ import {
   useCreateJobMutation,
   useAnalyzeJobMutation,
   useMasterCategoriesQuery,
+  useMasterSalesSitesQuery,
   usePatchJobMutation,
   useJobCancellationRecheck,
   useN1RestoreQueries,
 } from '@/lib/queries/pixlate';
-import { isJobNotFoundError } from '@/lib/api/pixlate';
+import { ApiRequestError, isJobNotFoundError } from '@/lib/api/pixlate';
 import { isCancelledJob } from '@/lib/api/job-status';
-import type { ApiRegulatoryClass } from '@/lib/api/job-schema';
+import type { ApiJobPatch, ApiRegulatoryClass } from '@/lib/api/job-schema';
 import { isApiMockingEnabled } from '@/lib/api/session';
 import { ARCHIVE_PATH } from '@/lib/routes';
 import { REGULATORY_CLASS_LABELS } from '@/lib/job/regulatory-class-labels';
@@ -37,12 +38,20 @@ import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, resolv
 import { buildRestoredN1, parseRestoreJobId, type RestoredN1 } from './_lib/n1-restore';
 import {
   SALES_SITE_OPTIONS,
-  buildSalesSitePatchFields,
-  isSalesSiteSaved,
+  buildSalesSiteCreateFields,
+  buildSalesSiteUpdateFields,
+  isSalesSiteFieldError,
   needsSalesSiteConfirm,
   parseSalesSite,
-  type SalesSite,
+  readJobSalesSite,
+  restoreSalesSite,
+  salesSiteNoteOf,
+  salesSiteSelectOptions,
+  toSalesSiteListState,
+  type JobSalesSiteRead,
+  type SalesSiteListState,
 } from './_lib/sales-site';
+import { isSalesSiteServerEnabled } from './_lib/sales-site-release';
 import { INITIAL_SIZE_SELECTION, sizeSelectionReducer } from './_lib/size-selection';
 import { useSourceImageUploads } from './_lib/use-source-image-uploads';
 import { JobHeader } from '../_components/job-header';
@@ -597,8 +606,35 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
   // 사이즈 선택 — 화면 상태만 둔다. 서버로는 보내지 않는다(_lib/size-selection.ts)
   const [sizeSelection, dispatchSizeSelection] = useReducer(sizeSelectionReducer, restored?.sizeSelection ?? INITIAL_SIZE_SELECTION);
   const sizeSectionRef = useRef<HTMLDivElement>(null);
-  // 판매 사이트(F-CH-12) — 규격과 독립, 처음은 미선택. 서버 저장 계약이 없어 화면 상태만 둔다(_lib/sales-site.ts)
-  const [salesSite, setSalesSite] = useState<SalesSite | null>(null);
+  // 판매 사이트(F-CH-12) — 규격과 독립, 처음은 미선택. 서버 저장 연결은 릴리스 범위(_lib/sales-site-release.ts)가 켜졌을 때만이다.
+  // 꺼져 있으면 화면 상태만 두고(목록 고정 · 저장 안 함) 서버 값도 읽지 않는다. 켜져 있으면 목록은 GET /master/sales-sites,
+  // 복원은 job.salesSite(N2 중단 뒤 N1), 저장은 PATCH 의 salesSite(바뀌지 않으면 생략 = 유지 · 해제 = null)다.
+  const [salesSiteServer] = useState(isSalesSiteServerEnabled);
+  const salesSitesQuery = useMasterSalesSitesQuery(salesSiteServer);
+  const salesSiteList: SalesSiteListState = !salesSiteServer
+    ? { kind: 'unsupported' }
+    : salesSitesQuery.data
+      ? toSalesSiteListState(salesSitesQuery.data)
+      : { kind: 'loading' };
+  // 서버에 저장돼 있는 값 — 복원한 작업은 job.salesSite, 새 작업은 POST /jobs 응답의 salesSite(속성이 없으면 구형 서버 — 이후 PATCH 에도 싣지 않는다).
+  // 저장에 성공하면 그 값으로 바꾼다
+  const savedSalesSiteRef = useRef<JobSalesSiteRead>(
+    !salesSiteServer ? { kind: 'unsupported' } : (restored?.salesSite ?? { kind: 'none' }),
+  );
+  const [salesSite, setSalesSite] = useState<string | null>(() =>
+    salesSiteServer && restored?.salesSite.kind === 'value' ? restored.salesSite.code : null,
+  );
+  // 목록 밖 저장값 · 목록을 못 받은 저장값은 코드 그대로 보이되 다시 고를 수 없다(이름을 짐작하지 않는다)
+  const restoredSalesSite = restoreSalesSite(salesSiteServer ? (restored?.salesSite ?? { kind: 'none' }) : { kind: 'none' }, salesSiteList);
+  const salesSiteOptions = salesSiteServer
+    ? salesSiteSelectOptions(salesSiteList, restoredSalesSite)
+    : [{ value: '', label: '선택 안 함', disabled: false }, ...SALES_SITE_OPTIONS.map((o) => ({ value: o.value, label: o.label, disabled: false }))];
+  const [salesSiteFieldError, setSalesSiteFieldError] = useState(false);
+  const salesSiteNote = salesSiteServer ? salesSiteNoteOf(salesSiteList, restoredSalesSite, salesSite) : null;
+  const salesSiteDescribedBy =
+    [salesSite && !salesSiteServer ? 'n1-sales-site-unsaved' : null, salesSiteFieldError ? 'n1-sales-site-error' : null, salesSiteNote ? 'n1-sales-site-note' : null]
+      .filter(Boolean)
+      .join(' ') || undefined;
   const salesSiteSelectRef = useRef<HTMLSelectElement>(null);
   const [salesSiteConfirmOpen, setSalesSiteConfirmOpen] = useState(false);
   const [keywords, setKeywords] = useState<string[]>(restored?.keywords ?? []);
@@ -744,6 +780,8 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
   const [draftJobId, setDraftJobId] = useState<string | null>(restored?.jobId ?? null);
   // POST /jobs 네트워크 중복 방지용. 같은 draft 생성 시도(성공 전 재요청)에서만 재사용한다.
   const idempotencyKeyRef = useRef<string | null>(null);
+  // 같은 키의 재요청은 본문도 같아야 한다 — 첫 생성 시도에 실은 판매 사이트를 키와 함께 고정한다. 그 뒤 바꾼 값은 이어지는 PATCH 가 맞춘다
+  const createSalesSiteRef = useRef<{ salesSite?: string } | null>(null);
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -795,10 +833,10 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
   };
 
   const handleSalesSiteChange = (value: string) => {
-    const next = parseSalesSite(value);
-    setSalesSite(next);
-    // 고르면 판매처 맞춤의 사이트 칸이 그 사이트로 맞춰진다(F-CH-02 ④). 규격 → 판매 사이트 방향은 없다
-    dispatchSizeSelection({ type: 'applySalesSite', salesSite: next });
+    setSalesSite(value === '' ? null : value);
+    setSalesSiteFieldError(false);
+    // 고르면 판매처 맞춤의 사이트 칸이 그 사이트로 맞춰진다(F-CH-02 ④ — 규격 화면에 있는 사이트만). 규격 → 판매 사이트 방향은 없다
+    dispatchSizeSelection({ type: 'applySalesSite', salesSite: parseSalesSite(value) });
   };
 
   const submitJob = async () => {
@@ -811,7 +849,15 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
       let jobId = draftJobId;
       if (!jobId) {
         idempotencyKeyRef.current ??= createIdempotencyKey();
-        ({ jobId } = await createMutation.mutateAsync({ brandId, idempotencyKey: idempotencyKeyRef.current ?? undefined }));
+        // 판매 사이트 — 서버 지원(릴리스 범위)이고 골랐을 때만 생성 본문에 싣는다. 미선택은 생략(= 미선택) · 구형 서버에는 보내지 않는다
+        createSalesSiteRef.current ??= buildSalesSiteCreateFields(salesSite, salesSiteServer);
+        const created = await createMutation.mutateAsync({
+          brandId,
+          idempotencyKey: idempotencyKeyRef.current ?? undefined,
+          extraBody: createSalesSiteRef.current,
+        });
+        jobId = created.jobId;
+        if (salesSiteServer) savedSalesSiteRef.current = readJobSalesSite(created.job);
         setDraftJobId(jobId);
       }
 
@@ -835,16 +881,20 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
           // consentId/channelSpecId는 보내지 않는다(동의는 FE 진행 조건만 · 원본 규격은 채널 규격 없음).
           // OTC 종류도 JobPatch에 필드가 없어 보내지 않는다(BLOCKED — DATA CONTRACT, 화면에 안내).
           keywords,
-          // 판매 사이트 — 저장 계약 확정 전에는 빈 값이다(필드 이름을 짐작해 보내지 않는다 · channelSpecId로 대신하지 않는다)
-          ...buildSalesSitePatchFields(salesSite),
+          // 판매 사이트 — 서버 지원(릴리스 범위)일 때만 보낸다. 바뀌지 않았으면 생략(= 유지), 해제는 null. channelSpecId로 대신하지 않는다.
+          // JobPatch 생성 타입에는 아직 필드가 없다(OpenAPI 미반영) — 생성 타입을 손으로 고치지 않고 이 한 곳에서만 넓힌다
+          ...(buildSalesSiteUpdateFields(savedSalesSiteRef.current, salesSite, salesSiteServer) as Partial<ApiJobPatch>),
         },
       });
+      if (salesSiteServer) savedSalesSiteRef.current = salesSite === null ? { kind: 'none' } : { kind: 'value', code: salesSite };
       await syncServerOrder(jobId);
       await analyzeMutation.mutateAsync(jobId);
       // analyze가 접수된 뒤에는 이 draft를 다시 고칠 수 없다(PATCH 409). 화면이 바뀔 때까지 [다음]을 막아 둔다
       isLeaving = true;
       router.push(`/jobs/${jobId}`);
     } catch (error) {
+      // 판매 사이트 입력 오류(400 VALIDATION_ERROR · details.fields[].loc = body.salesSite)는 그 칸에 알린다 — 문구로 분기하지 않는다
+      if (error instanceof ApiRequestError && isSalesSiteFieldError(error.status, error.body)) setSalesSiteFieldError(true);
       setSubmitError(error);
     } finally {
       if (!isLeaving) {
@@ -1347,12 +1397,12 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                     ref={salesSiteSelectRef}
                     value={salesSite ?? ''}
                     onChange={(e) => handleSalesSiteChange(e.target.value)}
-                    aria-describedby={salesSite && !isSalesSiteSaved() ? 'n1-sales-site-unsaved' : undefined}
+                    aria-describedby={salesSiteDescribedBy}
+                    aria-invalid={salesSiteFieldError || undefined}
                     className="h-[39px] w-full appearance-none truncate rounded-[6px] border border-[#eaeaea] bg-white pr-9 pl-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
                   >
-                    <option value="">선택 안 함</option>
-                    {SALES_SITE_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>{o.label}</option>
+                    {salesSiteOptions.map((o) => (
+                      <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
                     ))}
                   </select>
                   <div className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2">
@@ -1360,9 +1410,21 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                   </div>
                 </div>
                 {/* 서버에 저장되지 않는 동안에는 사이트 규칙 검사를 한 것처럼 보이지 않게 알린다(Figma 없음 — 보완 문구) */}
-                {salesSite && !isSalesSiteSaved() && (
+                {salesSite && !salesSiteServer && (
                   <p id="n1-sales-site-unsaved" data-testid="n1-sales-site-unsaved" className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
                     판매 사이트는 아직 작업에 저장되지 않아 이번 작업에서는 사이트 규칙을 검사하지 않아요.
+                  </p>
+                )}
+                {/* 목록 상태 · 목록 밖 저장값 · 입력 오류(Figma 없음 — 같은 보조 문구 모양으로 보완). 채널 정책 판정 완료를 뜻하지 않는다 */}
+                {salesSiteFieldError && <FieldError id="n1-sales-site-error">선택한 판매 사이트를 저장할 수 없어요. 다시 골라 주세요.</FieldError>}
+                {salesSiteNote && (
+                  <p id="n1-sales-site-note" data-testid={`n1-sales-site-note-${salesSiteNote.kind}`} className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
+                    {salesSiteNote.text}
+                    {salesSiteNote.kind === 'list-failed' && (
+                      <button type="button" data-testid="n1-sales-site-retry" onClick={() => void salesSitesQuery.refetch()} className="ml-2 underline underline-offset-2 text-[#707070]">
+                        다시 불러오기
+                      </button>
+                    )}
                   </p>
                 )}
               </div>
