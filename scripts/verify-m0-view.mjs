@@ -1,5 +1,5 @@
 /**
- * M0 브랜드 선택 화면 로직(lib/brand/m0-view.ts) 자동 검증 — 검색 · 최신순 · 대표 로고 · 워드마크 · 선택.
+ * M0 브랜드 관리 화면 로직(lib/brand/m0-view.ts) 자동 검증 — 검색 · 최신순 · 대표 로고 · 워드마크 · 서버 정렬 준비 · 등록 뒤 이동.
  *
  * 실행:  npm run verify:m0-view
  */
@@ -10,14 +10,12 @@ import {
   BRANDS_SERVER_ORDER_RELEASED,
   getBrandWordmark,
   hasServerBrandOrder,
-  isAllBrandsSelected,
   orderBrandsForDisplay,
   pickBrandLogoUrl,
   sortBrandsByNewest,
-  toggleBrandSelection,
-  toggleSelectAllBrands,
   toM0Brands,
 } from '../lib/brand/m0-view.ts';
+import { BRAND_ARCHIVE_SERVER_RELEASED, createdBrandDestination } from '../lib/library/brand-archive-release.ts';
 
 let pass = 0;
 let fail = 0;
@@ -77,21 +75,6 @@ console.log('\n[5] 표시 이름 · 워드마크');
   check('영문명 비면 한글명', getBrandWordmark(brand(1, { nameKo: '루메네', nameEn: '' })) === '루메네');
 }
 
-console.log('\n[6] 선택 — 개별 토글 · 전체선택은 현재 결과에만');
-{
-  let selected = toggleBrandSelection(new Set(), 1);
-  check('토글 추가', selected.has(1));
-  selected = toggleBrandSelection(selected, 1);
-  check('토글 해제', !selected.has(1));
-  const outside = new Set([9]);
-  const all = toggleSelectAllBrands(outside, [1, 2]);
-  check('전체선택 — 결과 전부 + 결과 밖 유지', all.has(1) && all.has(2) && all.has(9));
-  check('isAllBrandsSelected', isAllBrandsSelected(all, [1, 2]));
-  const cleared = toggleSelectAllBrands(all, [1, 2]);
-  check('전체해제 — 결과만 해제, 결과 밖 유지', !cleared.has(1) && !cleared.has(2) && cleared.has(9));
-  check('결과 0건이면 전체선택 아님', !isAllBrandsSelected(new Set([1]), []));
-}
-
 console.log('\n[서버 정렬 계약 준비 — PM 12-02 H0 · M0 최근 작업 변경 순]');
 {
   const ids = (list) => list.map((b) => b.id).join(',');
@@ -118,6 +101,12 @@ console.log('\n[서버 정렬 계약 준비 — PM 12-02 H0 · M0 최근 작업 
   check('입력 배열을 바꾸지 않는다', ids(input) === '1,2,3');
   check('검색은 서버 순서를 지킨다', ids(filterBrands(orderBrandsForDisplay(server, true), 'brand')) === '1,2,3');
 }
+
+console.log('\n[새 브랜드 등록 뒤 이동 — PM 12-02 · 브랜드별 보관함과 함께 켬]');
+check('운영 플래그 false 유지', BRAND_ARCHIVE_SERVER_RELEASED === false);
+check('켜짐 → 서버가 준 brandId 의 M1', createdBrandDestination(42, null, true) === '/archive?brandId=42');
+check('꺼짐 → 지금처럼 그 브랜드 M2', createdBrandDestination(42, undefined, false) === '/brand?brandId=42');
+check('next=n1(M1 작업 시작) → 그 브랜드 N1 (켜짐 · 꺼짐 같음)', createdBrandDestination(42, 'n1', true) === '/jobs/new?brandId=42' && createdBrandDestination(42, 'n1', false) === '/jobs/new?brandId=42');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

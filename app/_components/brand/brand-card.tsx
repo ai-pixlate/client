@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 
-import { CompactCheckbox, PlusGlyph16, SELECTED_BORDER_CLASS, UNSELECTED_BORDER_CLASS } from '@/app/_components/library/library-controls';
+import { PlusGlyph16, UNSELECTED_BORDER_CLASS } from '@/app/_components/library/library-controls';
 import { getBrandDisplayName, getBrandWordmark, pickBrandLogoUrl, type M0Brand } from '@/lib/brand/m0-view';
 import { useBrandLogosQuery } from '@/lib/queries/pixlate';
 
@@ -12,7 +12,7 @@ import { useBrandLogosQuery } from '@/lib/queries/pixlate';
 //
 //   frame: border #EAEAEA(선택 #FF6A38), radius 8, padding 16, 세로 gap 12, 400×264(폭은 grid 칸을 채운다)
 //   이미지 칸(Group 10): #F5F5F5, radius 4, 남은 높이(1920에서 366×199) — Brand Image Slot 이 같은 자리 위에 겹친다
-//   하단 행(px 4): [Checkbox/Compact 20 + gap 8] 브랜드명(16 Regular −0.48 #171717) ↔ 정보 수정(12 Light −0.48 #171717)
+//   하단 행(px 4): 브랜드명(16 Regular −0.48 #171717) ↔ 정보 수정(12 Light −0.48 #171717). 선택 checkbox 는 없다(PM 12-02 — 브랜드 삭제는 이후)
 //   로고 없음: 「워드마크」 변형(1839:36610) — #F9F9F9 바탕에 영문명(Inter Medium 42 −0.84 #141414) 가운데
 //
 // 로고는 GET /brands/{brandId}/logos 의 첫 로고(서버 순서)를 비율 그대로(contain) 보인다. Figma 표본 로고 칸 최대치(269×84)를 상자로 쓴다.
@@ -20,35 +20,33 @@ import { useBrandLogosQuery } from '@/lib/queries/pixlate';
 //
 // H0 카드는 카드 전체가 그 브랜드의 M1(/archive?brandId=)로 가는 링크다(F-ACC-02 브랜드 선택 — 2026-11-30 사용자 확정, href 를 넘길 때만).
 //   M1 은 브랜드별 보관함 조회 계약(GET /library 브랜드 조건) 전이라 그 브랜드 맥락·새 작업만 이어받고 목록은 「조회 준비 중」이다.
-// M0 카드 본문은 이동하지 않는다(선택 checkbox · [정보 수정]과 클릭이 섞이지 않게). N1 로도 보내지 않는다(작업 생성은 M1 새 작업에서만).
-// 선택(시각 상태)은 checkbox 로만 바뀌고 진입 동작과 섞지 않는다. [정보 수정]은 그 브랜드의 M2(/brand?brandId=)다.
+// M0 카드(PM 12-02): 본문을 누르면 그 브랜드의 M1 — [정보 수정]이 있어 카드 전체를 링크로 감싸지 않고(링크 중첩 금지) 브랜드명 링크를
+// 카드 전체로 넓힌다. [정보 수정](그 브랜드 M2 · /brand?brandId=)은 그 위에 따로 놓여 누르거나 Tab 으로 갈 때 카드 이동이 섞이지 않는다.
+// M0 이동은 브랜드별 보관함 조회가 배포될 때 켠다(lib/library/brand-archive-release.ts) — 꺼져 있으면 href 를 넘기지 않아 본문은 이동하지 않는다.
+// N1 로는 보내지 않는다(작업 생성은 M1 새 작업에서만).
 // ─────────────────────────────────────────────────────────────────
 
 export function BrandCard({
   brand,
-  selection,
   showEdit = true,
   href,
 }: {
   brand: M0Brand;
-  /** M0 — 선택 checkbox. H 홈 카드는 넘기지 않는다(Figma H 카드에는 선택이 없다) */
-  selection?: { selected: boolean; onToggle: () => void };
   /** H 홈 카드는 [정보 수정]을 숨긴다(Figma hidden) */
   showEdit?: boolean;
-  /** 카드 전체 이동 목적지(H0 → 그 브랜드 M1). 선택·정보 수정이 있는 카드에는 쓰지 않는다(링크 안 컨트롤 중첩 금지) */
+  /** 본문 이동 목적지(그 브랜드 M1). [정보 수정]이 없으면 카드 전체 링크(H0), 있으면 브랜드명 링크를 카드 전체로 넓힌다(M0) */
   href?: string;
 }) {
   const name = getBrandDisplayName(brand);
   const logosQuery = useBrandLogosQuery(brand.id);
   const logoUrl = pickBrandLogoUrl(logosQuery.data);
-  const selected = selection?.selected ?? false;
-  const linked = href != null && !selection && !showEdit;
+  const wrapped = href != null && !showEdit;
+  const stretched = href != null && showEdit;
 
   const card = (
     <article
       data-testid={`brand-card-${brand.id}`}
-      data-selected={selected}
-      className={`flex h-[264px] w-full max-w-[400px] min-w-0 shrink-0 flex-col gap-3 rounded-[8px] border bg-white p-4 ${selected ? SELECTED_BORDER_CLASS : UNSELECTED_BORDER_CLASS}`}
+      className={`relative flex h-[264px] w-full max-w-[400px] min-w-0 shrink-0 flex-col gap-3 rounded-[8px] border bg-white p-4 ${UNSELECTED_BORDER_CLASS}`}
     >
       <div data-testid={`brand-card-slot-${brand.id}`} className="relative min-h-0 w-full flex-1 overflow-hidden rounded-[4px] bg-[#f5f5f5]">
         <BrandImage key={logoUrl ?? 'none'} brandId={brand.id} logoUrl={logoUrl} loading={logosQuery.isPending} wordmark={getBrandWordmark(brand)} name={name} />
@@ -56,25 +54,30 @@ export function BrandCard({
 
       <div className="flex w-full min-w-0 items-center justify-between gap-3 px-1 leading-[normal] text-[#171717]">
         <div className="flex min-w-0 items-center gap-2">
-          {selection && (
-            <CompactCheckbox
-              id={`brand-card-select-${brand.id}`}
-              checked={selected}
-              onChange={selection.onToggle}
-              label={`${name} 선택`}
-              testId={`brand-card-select-${brand.id}`}
-            />
+          {stretched ? (
+            <Link
+              href={href}
+              title={name}
+              aria-label={`${name} 보관함으로 이동`}
+              data-testid={`brand-card-link-${brand.id}`}
+              className="min-w-0 outline-none after:absolute after:inset-0 after:rounded-[8px] focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-[#ff6a38]"
+            >
+              <p data-testid={`brand-card-name-${brand.id}`} className="min-w-0 truncate text-[16px] tracking-[-0.48px]">
+                {name}
+              </p>
+            </Link>
+          ) : (
+            <p title={name} data-testid={`brand-card-name-${brand.id}`} className="min-w-0 truncate text-[16px] tracking-[-0.48px]">
+              {name}
+            </p>
           )}
-          <p title={name} data-testid={`brand-card-name-${brand.id}`} className="min-w-0 truncate text-[16px] tracking-[-0.48px]">
-            {name}
-          </p>
         </div>
         {showEdit && (
           <Link
             href={`/brand?brandId=${brand.id}`}
             aria-label={`${name} 정보 수정`}
             data-testid={`brand-card-edit-${brand.id}`}
-            className="shrink-0 rounded-[4px] text-[12px] font-light tracking-[-0.48px] whitespace-nowrap hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
+            className="relative z-10 shrink-0 rounded-[4px] text-[12px] font-light tracking-[-0.48px] whitespace-nowrap hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
           >
             정보 수정
           </Link>
@@ -82,7 +85,7 @@ export function BrandCard({
       </div>
     </article>
   );
-  if (!linked) return card;
+  if (!wrapped) return card;
   return (
     <Link
       href={href}

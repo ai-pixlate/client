@@ -1,5 +1,5 @@
 /**
- * M0 브랜드 선택 · H 홈 브랜드 목록 화면 로직 — 검색 · 최신순 · 대표 로고 · 선택.
+ * M0 브랜드 관리 · H 홈 브랜드 목록 화면 로직 — 검색 · 최신순 · 대표 로고(선택 · 전체선택은 PM 12-02 로 뺐다 — 브랜드 삭제는 이후).
  *
  * React 없이 Node 에서 검증할 수 있는 순수 함수만 둔다(scripts/verify-m0-view.mjs).
  * 입력은 GET /brands(Brand) · GET /brands/{brandId}/logos(BrandLogo) 응답 그대로다(OpenAPI v3.5.10).
@@ -8,7 +8,7 @@
  *   - Brand 에 국가 필드가 없다 — 국가 필터는 거를 기준이 없어 여기서 만들지 않는다(가짜 필터 금지).
  *   - 정렬은 Figma 「최신순」 하나다. 지금 운영은 Brand.updatedAt(없으면 createdAt) 내림차순이고, 둘 다 없거나 읽을 수 없으면 뒤로 보낸다.
  *     서버 정렬 계약(최근 작업 변경 순 · PM 12-02)이 배포되면 응답 순서를 그대로 쓴다(orderBrandsForDisplay).
- *   - 브랜드별 보관함(M1) 조회 계약이 없어 「브랜드 진입」은 여기서 다루지 않는다. 선택은 화면 안 시각 상태일 뿐이다.
+ *   - 브랜드 카드 → 그 브랜드 M1 이동은 lib/library/brand-archive-release.ts 가 켠다(브랜드별 보관함 조회 배포 전 false).
  */
 
 import type { ApiBrand, ApiBrandLogo } from '../api/brand-schema.ts';
@@ -100,27 +100,4 @@ export function getBrandWordmark(brand: ApiBrand): string {
   const en = brand.nameEn?.trim();
   if (en) return en;
   return brand.nameKo?.trim() ?? '';
-}
-
-/* ------------------------------------------------------------------ *
- * 선택 — 브랜드 id Set. 전체선택은 현재 검색 결과에만 적용한다(M1 과 같은 규칙).
- * ------------------------------------------------------------------ */
-
-export function toggleBrandSelection(selected: ReadonlySet<number>, id: number): Set<number> {
-  const next = new Set(selected);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  return next;
-}
-
-export function isAllBrandsSelected(selected: ReadonlySet<number>, ids: readonly number[]): boolean {
-  return ids.length > 0 && ids.every((id) => selected.has(id));
-}
-
-/** 현재 결과가 모두 선택돼 있으면 그 결과만 해제, 아니면 결과 전부 선택. 결과 밖 선택은 그대로 둔다 */
-export function toggleSelectAllBrands(selected: ReadonlySet<number>, ids: readonly number[]): Set<number> {
-  const next = new Set(selected);
-  if (isAllBrandsSelected(selected, ids)) ids.forEach((id) => next.delete(id));
-  else ids.forEach((id) => next.add(id));
-  return next;
 }

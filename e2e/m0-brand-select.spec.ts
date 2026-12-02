@@ -6,12 +6,12 @@ import { test, expect, type Page } from '@playwright/test';
 //   m2-multi-brand: 101 픽슬레이트(Pixlate, 로고 2개) · 102 두 번째 브랜드(Second, 로고 조회 404 → 워드마크)
 //   m2-no-brand:    브랜드 0개
 //
-// 계약이 없어 연결하지 않은 것: 카드 본문 → 그 브랜드의 M1(브랜드별 보관함 조회 없음), 국가 필터(Brand 에 국가 없음),
-// 브랜드 삭제·삭제 모달(DELETE /brands/{id} 없음). 화면 안 조작은 쓰기 요청을 만들지 않아야 한다.
+// PM 12-02: 국가 필터 · 전체선택 · 카드 checkbox 없음(M1 은 그대로). 카드 본문 → 그 브랜드 M1 은 브랜드별 보관함 조회 배포와 함께 켠다 —
+// 기본(실서버와 같음)은 꺼짐이고, 켠 흐름은 e2e/brand-archive-navigation.spec.ts(Mock 스위치). 브랜드 삭제·삭제 모달(DELETE 없음)은 없다.
+// 화면 안 조작은 쓰기 요청을 만들지 않아야 한다.
 // ─────────────────────────────────────────────────────────────────
 
 const MULTI = '/brand/select?mockScenario=m2-multi-brand';
-const ORANGE = 'rgb(255, 106, 56)';
 const GRAY = 'rgb(234, 234, 234)';
 const MUTATING = /^(POST|PUT|PATCH|DELETE)$/;
 
@@ -42,9 +42,11 @@ test('Figma 1792:20008 — 1920×1080 헤더 · 필터 · 첫 칸 브랜드 추�
 
   const search = await box(page, 'm0-search');
   expect([search.x, search.y, search.width, search.height]).toEqual([120, 96, 404, 39]);
-  const country = await box(page, 'm0-country-filter');
+  // 국가 필터 · 전체선택은 두지 않는다(PM 12-02) — 정렬이 검색 바로 옆(gap 16)
+  await expect(page.getByTestId('m0-country-filter')).toHaveCount(0);
+  await expect(page.getByTestId('m0-select-all')).toHaveCount(0);
   const sort = await box(page, 'm0-sort');
-  expect([country.x, country.width, sort.x, sort.width]).toEqual([540, 124, 680, 124]);
+  expect([sort.x, sort.width]).toEqual([540, 124]);
   await expect(page.getByTestId('m0-sort')).toHaveValue('newest');
 
   const grid = await box(page, 'm0-grid');
@@ -98,46 +100,27 @@ test('검색 — 한글·영문명, 0건이면 Empty State · 조건을 지우�
   await page.getByTestId('m0-search').fill('없는 브랜드');
   await expect(page.getByTestId('m0-filtered-empty')).toBeVisible();
   await expect(page.getByTestId('brand-add-card')).toHaveCount(0);
-  await expect(page.getByTestId('m0-select-all')).toBeDisabled();
   await page.getByTestId('m0-search').fill('');
   await expect(card(page, 101)).toBeVisible();
   await expect(card(page, 102)).toBeVisible();
 });
 
-test('국가 필터는 Brand 계약에 국가가 없어 비활성이고 가짜 옵션이 없다', async ({ page }) => {
-  await page.goto(MULTI);
-  const country = page.getByTestId('m0-country-filter');
-  await expect(country).toBeDisabled();
-  await expect(country.locator('option')).toHaveText(['국가']);
-});
-
-test('선택 — checkbox 로만 바뀌고(주황 테두리), 전체선택은 현재 검색 결과에만 · 카드 본문은 이동하지 않는다', async ({ page }) => {
+test('국가 필터 · 전체선택 · 카드 checkbox 가 없다(PM 12-02) · 실서버와 같은 기본 상태에서는 카드 본문이 이동하지 않고 삭제도 없다', async ({ page }) => {
   const writes = recordWrites(page);
   await page.goto(MULTI);
+  await expect(card(page, 101)).toBeVisible();
+  for (const id of ['m0-country-filter', 'm0-select-all', 'brand-card-select-101', 'brand-card-select-102']) await expect(page.getByTestId(id)).toHaveCount(0);
+  await expect(page.getByTestId('m0-brand-select').getByRole('checkbox')).toHaveCount(0);
   await expect(card(page, 101)).toHaveCSS('border-top-color', GRAY);
+  // 검색 · 최신순은 그대로
+  await expect(page.getByTestId('m0-search')).toBeVisible();
+  await expect(page.getByTestId('m0-sort')).toHaveValue('newest');
 
-  // 카드 본문 클릭 — 그 브랜드의 M1 이동은 계약 대기라 아무 일도 없다(선택도 바뀌지 않는다)
+  // 브랜드별 보관함 조회 배포 전(BRAND_ARCHIVE_SERVER_RELEASED=false) — 본문 링크를 만들지 않는다
+  await expect(page.getByTestId('brand-card-link-101')).toHaveCount(0);
   await page.getByTestId('brand-card-slot-101').click();
   await expect(page).toHaveURL(/\/brand\/select/);
-  await expect(card(page, 101)).toHaveAttribute('data-selected', 'false');
 
-  await page.getByTestId('brand-card-select-101').check();
-  await expect(card(page, 101)).toHaveCSS('border-top-color', ORANGE);
-  await expect(card(page, 101)).toHaveAttribute('data-selected', 'true');
-  await page.getByTestId('brand-card-select-101').uncheck();
-  await expect(card(page, 101)).toHaveCSS('border-top-color', GRAY);
-
-  // 검색으로 102 만 남긴 뒤 전체선택 → 102 만 선택, 검색을 풀면 101 은 그대로 미선택
-  await page.getByTestId('m0-search').fill('second');
-  await page.getByTestId('m0-select-all').check();
-  await page.getByTestId('m0-search').fill('');
-  await expect(card(page, 102)).toHaveAttribute('data-selected', 'true');
-  await expect(card(page, 101)).toHaveAttribute('data-selected', 'false');
-  await expect(page.getByTestId('m0-select-all')).not.toBeChecked();
-  await page.getByTestId('m0-select-all').check();
-  await expect(card(page, 101)).toHaveAttribute('data-selected', 'true');
-
-  // 삭제 진입점·삭제 모달은 만들지 않는다
   await expect(page.getByRole('button', { name: /삭제/ })).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(writes).toEqual([]);
@@ -159,7 +142,6 @@ test('브랜드 추가 — 브랜드가 있어도 없어도 M2 신규 등록으�
   const link = page.getByTestId('brand-add-card-link');
   await expect(link).toHaveAttribute('href', '/brand?mode=create&from=brands');
   await expect(page.getByTestId('brand-add-card-help')).toHaveText('추가하러 가기');
-  await expect(page.getByTestId('m0-select-all')).toBeDisabled();
   await link.click();
   await expect(page).toHaveURL(/\/brand\?mode=create&from=brands$/);
   await expect(page.getByTestId('m2-brand')).toHaveAttribute('data-m2-status', 'create');
@@ -193,7 +175,7 @@ for (const [width, height] of [[1728, 885], [1512, 860], [1440, 900], [1280, 720
       return Math.abs(r.width / r.height - el.naturalWidth / el.naturalHeight);
     });
     expect(ratio).toBeLessThan(0.05);
-    const right = await box(page, 'm0-select-all');
+    const right = await box(page, 'm0-sort');
     expect(right.x + right.width).toBeLessThanOrEqual(width);
   });
 }
