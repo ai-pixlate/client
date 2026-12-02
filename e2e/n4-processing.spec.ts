@@ -14,6 +14,7 @@ import {
   type DomSnap,
 } from './helpers/processing-recorder';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // N4 — "번역 중" 단계 묶음 표시 회귀 검증 (Figma 1821:48003 · 1821:48808).
@@ -59,7 +60,7 @@ async function reachN4(page: Page): Promise<void> {
     mimeType: 'image/png',
     buffer: Buffer.from(TINY_PNG_BASE64, 'base64'),
   });
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await page.waitForURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   // 기본 mock N2 는 analyze → finalize → judge 를 poll 마다 보여 준 뒤 N3 로 간다(약 11초)
   await page.getByRole('button', { name: '이대로 진행' }).waitFor({ state: 'visible', timeout: 30_000 });

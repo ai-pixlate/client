@@ -9,6 +9,7 @@ import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
 import { reachN5 } from './helpers/reach-n5';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // 작업 상태 호환 — 배포된 서버(3.5.10)와 server PR #157(README 7.8 · 미배포)의 응답을 함께 받는다.
@@ -349,7 +350,7 @@ async function fillN1AndSubmit(page: Page) {
   );
   await page.locator('#image-upload').setInputFiles([{ name: 'compat.png', mimeType: 'image/png', buffer: png }]);
   await expect(page.locator('img[alt="compat.png"]').first()).toBeVisible();
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
 }
 
 // ── 7~12 N6 ─────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ import { type Page, test, expect } from '@playwright/test';
 import { reachN5 } from './helpers/reach-n5';
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // N3/N5 표시 정렬 회귀 — Figma N3 1422:10176 · N5 544:3168, PRD v3.5.10.
@@ -41,7 +42,7 @@ async function reachN3(page: Page) {
     buffer: Buffer.from(TINY_PNG_BASE64, 'base64'),
   });
   await expect(page.locator('img[alt="e2e-test.png"]')).toBeVisible();
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   await expect(page.getByRole('button', { name: '이대로 진행' })).toBeVisible({ timeout: 30_000 });
 }
