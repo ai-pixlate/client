@@ -293,6 +293,8 @@ const CELL_STATUS_TEXT = {
   imageBoundary: '섹션 밖으로 잘렸습니다',
   // 겹침(자리 맞춤 판정) — PM 12-01 확정 문구 「⚠ 다른 요소와 겹칩니다」(⚠ 는 CellFailureMessage 의 AlertGlyph 하나). 확정을 막지 않고 확인창에서 확인한다
   overlap: '다른 요소와 겹칩니다',
+  // A+ 모듈 글끼리 겹침(PM 12-02 · lib/aplus/overlap.ts APLUS_TEXT_OVERLAP_MESSAGE) — 원본 규격 겹침 문구와 따로 둔다. 개발 검수 화면만 쓴다
+  textOverlap: '다른 글자와 겹칩니다',
 } as const;
 
 export function CellFailureMessage({ kind }: { kind: keyof typeof CELL_STATUS_TEXT }) {

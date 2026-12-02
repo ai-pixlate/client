@@ -9,6 +9,7 @@ import { BlockFontScaleToolbar, ViewModeToggle, ZoomControls } from '@/app/jobs/
 import { JobHeader } from '@/app/jobs/_components/job-header';
 import { S0Rail } from '@/app/jobs/_components/s0-rail';
 import { type AplusDiagnostic, aplusCharCounts, aplusVisualDiagnostics } from '@/lib/aplus/diagnostics';
+import { aplusTextOverlaps } from '@/lib/aplus/overlap';
 import { type AplusBox, type AplusRenderModel, buildAplusModule } from '@/lib/aplus/layout';
 import { adaptAplusPlan } from '@/lib/aplus/plan-adapter';
 import {
@@ -432,6 +433,7 @@ function FieldRow({
   annotation,
   devNotice,
   adjusted,
+  textOverlap,
   selected,
   renderIsCurrent,
   onSelect,
@@ -445,6 +447,8 @@ function FieldRow({
   annotation: AplusDevFieldAnnotation | undefined;
   devNotice: string | null;
   adjusted: boolean;
+  /** 같은 모듈의 다른 글과 겹침(lib/aplus/overlap.ts — 잰 글 상자 기준). 저장을 막지 않는다 */
+  textOverlap: boolean;
   selected: boolean;
   /** 공개 응답 — 모듈 render.isCurrent(서버 값 그대로) */
   renderIsCurrent?: boolean | null;
@@ -503,6 +507,11 @@ function FieldRow({
             {overflow && (
               <span data-testid={`aplus-review-overflow-${field.key}`}>
                 <CellFailureMessage kind="overflow" />
+              </span>
+            )}
+            {textOverlap && (
+              <span data-testid={`aplus-review-overlap-${field.key}`}>
+                <CellFailureMessage kind="textOverlap" />
               </span>
             )}
             {server && overflow && (renderIsCurrent !== true || dirty) && (
@@ -647,6 +656,26 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
         return { review: m, baseModel: r.model, model: applyAplusLayoutAdjusts(m.slot, r.model, adjusts, keyOf), reason: null };
       }),
     [review, edits, adjusts],
+  );
+
+  // 같은 모듈 글끼리 겹침(PM 12-02) — 그린 모듈의 잰 글 상자만 본다. 다른 모듈끼리는 비교하지 않는다.
+  // 개발 화면에는 모듈 제외 상태(계약)가 없어 excluded=false 로 둔다(추정하지 않음)
+  const textOverlaps = useMemo(
+    () =>
+      aplusTextOverlaps(
+        renders.flatMap((r) =>
+          r.model
+            ? [
+                {
+                  moduleNumber: r.review.moduleNumber,
+                  excluded: false,
+                  texts: r.review.fields.map((f) => ({ key: f.key, number: f.number, box: measuredBySlot[r.review.slot]?.[`text:${f.fieldPath}`] ?? null })),
+                },
+              ]
+            : [],
+        ),
+      ),
+    [renders, measuredBySlot],
   );
 
   const onMeasured = useCallback((slot: number, m: Record<string, AplusBox | null>) => setMeasuredBySlot((prev) => ({ ...prev, [slot]: m })), []);
@@ -815,6 +844,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                               annotation={annotations?.fields.get(f.key)}
                               devNotice={annotations?.notice ?? null}
                               adjusted={adjusts.has(f.key)}
+                              textOverlap={textOverlaps.has(f.key)}
                               selected={selectedKey === f.key}
                               renderIsCurrent={r.review.server?.renderIsCurrent}
                               onSelect={() => selectField(f.key, 'right')}
