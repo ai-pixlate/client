@@ -324,7 +324,7 @@ test.describe('N3 — ALL_SECTIONS_EXCLUDED 경쟁 상태', () => {
 
     // 화면 유지 + 안내 + 목록 재조회(서버 정본으로 CTA가 다시 막힌다)
     await expect(page.getByRole('heading', { level: 1, name: '섹션 확인' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: '번역 중' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '번역 진행 중' })).toHaveCount(0);
     await expect(page.getByTestId('n3-proceed-notice')).toHaveText('번역 가능한 섹션이 있어야 진행 가능합니다');
     await expect.poll(() => sectionListGets).toBeGreaterThan(0);
     for (const id of includeIds) await expect(card(page, id)).toHaveAttribute('data-bucket', 'exclude');

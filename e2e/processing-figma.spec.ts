@@ -35,15 +35,15 @@ const nearBox = (box: { x: number; y: number; width: number; height: number }, e
 for (const c of [
   // Figma x/y/w/h. 로그(「Frame 300」)는 두 화면 모두 패널 세로 가운데(중심 y 558.5)라 높이만 다르다.
   // groupHeights: 「N2 / Step List」 Step 칸 높이(위아래 12 + 번호·label·상태 줄, 세로 gap 4)
-  { step: 'N2', title: '이미지 분석', heading: '이미지 분석', logLabel: 'ANALYSIS LOG', log: [1397, 261, 403, 571], groupHeights: [122, 80, 80] },
-  // N4 공통 헤더는 「번역 진행 중」(Figma 2062:54098 · PM 확정). 화면 읽기용 h1 은 이 단계 레이아웃의 제목(「번역 중」) 그대로다
-  { step: 'N4', title: '번역 진행 중', heading: '번역 중', logLabel: 'TRANSLATION LOG', log: [1397, 231.5, 403, 630], groupHeights: [101, 80, 80, 80] },
+  { step: 'N2', title: '이미지 분석', logLabel: 'ANALYSIS LOG', log: [1397, 261, 403, 571], groupHeights: [122, 80, 80] },
+  // N4 공통 헤더 · 화면 읽기용 h1 모두 「번역 진행 중」(Figma 2062:54098 · PM 확정)
+  { step: 'N4', title: '번역 진행 중', logLabel: 'TRANSLATION LOG', log: [1397, 231.5, 403, 630], groupHeights: [101, 80, 80, 80] },
 ] as const) {
   test(`${c.step} — Pretendard 굵기와 패널·비주얼·구분선·로그 위치가 Figma와 같다`, async ({ page }) => {
     await openStep(page, c.step);
     // 화면별 제목 행은 최신 Figma 에서 빠졌다 — 화면명은 작업용 공통 헤더가 보이고, h1 은 화면 읽기용으로만 남는다
     await expect(page.getByTestId('job-header-title')).toHaveText(c.title);
-    await expect(page.getByRole('heading', { name: c.heading, exact: true })).toHaveClass(/sr-only/);
+    await expect(page.getByRole('heading', { name: c.title, exact: true })).toHaveClass(/sr-only/);
     const log = page.getByRole('heading', { name: '지금 처리하는 일' });
     await expect(log).toBeVisible();
     const font = await log.evaluate((el) => ({ family: getComputedStyle(el).fontFamily, weight: getComputedStyle(el).fontWeight }));
