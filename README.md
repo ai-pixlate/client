@@ -107,6 +107,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:save-idempotency` | 블록·섹션 PATCH 멱등 저장(요청 기록 보존·새 조작 새 키·키 생성 불가 시 미전송·layoutAdjust 형식·재생 헤더·409/5xx/503 분류·no-op 구분)과 응답 유실 복구(같은 키·같은 본문 재전송·결과 불명 동안 잠금 유지·보관 기한·계정 전환·이력 중복 방지) 자동 검증 — 서버는 Mock 멱등 기록 (브라우저 불필요) |
 | `npm run verify:aplus-typeset-input` | A+ 조판 자동 조정(BE 개발용 v1)에 FE 가 줄 측정 입력(`lib/aplus/typeset-input.ts`) — 스타일 8키·사진/장식/1B 글 상자 구역·1A·3A 쌓는 칸 위치·상자 안 세로 가운데 (브라우저 불필요) |
 | `npm run verify:aplus-vcenter` | A+ 4A·7A vcenter 묶음 세로 가운데(`lib/aplus/vcenter.ts` · `typeset-measure.ts`, 개발 경로 전용 — 운영·내부 렌더 비활성) — 묶음 ink 위·아래끝, 가운데 150, 상하 여백 24, 252 초과 too_tall, 인증 마크는 묶음에서 제외(데이터가 있으면 규격 자리에 그대로 — 활성 시 정책 미결), 측정 실패 시 이동값 없음, default·mirror 유지 (가짜 측정기, 브라우저 불필요) |
+| `npm run verify:aplus-overlap` | A+ 모듈 글 박스 겹침 판정(`lib/aplus/overlap.ts`, PM 12-02) — 같은 모듈 글끼리만 비교(다른 모듈·제외 모듈 제외), 확정 확인창 「다른 요소와 겹침」 항목(막지 않음), regions 밖이어도 970×300 안이면 이동 허용·캔버스 경계 제한, 모듈 경계 이탈과 구분 (개발 화면 전용 · 브라우저 불필요) |
 | `npm run verify:n6-interim-preview` | N6 최종 렌더 진행·실패 중 `/preview` 미리보기 변환(포함 섹션만·근거 없는 이미지 미사용·이전 미리보기 표시·null 빈 상태) 자동 검증 (브라우저 불필요) |
 | `npm run verify:processing-abort` | N2·N4 [중단](POST `/abort`) 결과 판단(복귀 여부는 재조회 `currentStep` 으로만 · 409·응답 유실·재조회 실패 구분)과 기존 작업 N1 복원 초기값(서버 값만 · 선택지 밖 값 비움) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n6-recovery` | N5 확정 200 응답(세 필드 · 전체 Job 호환 · 모르는 값 null)과 N6 최종 렌더 실패 [중단] → N5 복귀 판단(재조회 `currentStep` 으로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
