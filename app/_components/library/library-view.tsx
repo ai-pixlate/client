@@ -106,7 +106,9 @@ export default function LibraryView() {
   const [country, setCountry] = useState('');
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
 
-  const cards = useMemo(() => toLibraryCardViewModels(libraryQuery.data ?? []), [libraryQuery.data]);
+  // 카드는 전체 보관함 범위에서만 만든다 — 조회를 꺼도(enabled false) 캐시에 남은 이전 전체 목록이 브랜드 보관함의 선택 · 전체선택 · 다운로드 ·
+  // 삭제 대상으로 섞이지 않게(브랜드별 조회 계약 전에는 브랜드 보관함 카드가 0장이다)
+  const cards = useMemo(() => (scope === 'all' ? toLibraryCardViewModels(libraryQuery.data ?? []) : []), [scope, libraryQuery.data]);
   const visibleCards = useMemo(
     () => sortLibraryCardsByNewest(filterLibraryCards(cards, { query, country })),
     [cards, query, country],

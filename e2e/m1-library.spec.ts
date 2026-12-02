@@ -1368,3 +1368,15 @@ test('삭제(Mock 스위치) — 확인창 · 취소는 선택 유지 · 카드�
   // 카드 삭제 경로만 — 작업 취소(DELETE /jobs/{id})를 쓰지 않는다
   expect([...deletes].sort()).toEqual(['/library/9001', '/library/9001', '/library/9003']);
 });
+
+test('브랜드 보관함으로 앱 안에서 옮기면 캐시에 남은 전체 목록이 선택 · 전체선택 · 다운로드 · 삭제 대상으로 섞이지 않는다', async ({ page }) => {
+  await page.getByTestId('library-card-select-9003').check();
+  await expect(page.getByTestId('library-download')).toBeEnabled();
+  // 새로고침 없이(같은 query cache) 브랜드 보관함으로 — Next 개발 라우터로 이동한다
+  await page.evaluate(() => (window as unknown as { next: { router: { push: (href: string) => void } } }).next.router.push('/archive?brandId=101'));
+  await expect(page.getByTestId('library-grid')).toHaveAttribute('data-scope', 'brand');
+  await expect(page.getByTestId('library-download')).toBeDisabled();
+  await expect(page.getByTestId('library-delete')).toBeDisabled();
+  await expect(page.getByTestId('library-select-all')).toBeDisabled();
+  await expect(page.getByTestId('library-selected-count-visible')).toHaveCount(0);
+});
