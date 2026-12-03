@@ -497,7 +497,7 @@ function M2BrandEditor({ existing, create }: M2EditorProps) {
 
               <TextSection
                 id="m2-overview"
-                title="브랜드 톤"
+                title="브랜드 개요"
                 description="브랜드 정체성과 보이스를 입력하면 번역에 반영됩니다."
                 heightClass="h-[132px]"
                 value={value.overview}
