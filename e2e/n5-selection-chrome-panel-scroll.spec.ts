@@ -150,7 +150,7 @@ test.describe('우측 패널 — 선택과 자동 이동 분리', () => {
         const panel = this.closest('[data-testid="n5-panel"]');
         if (panel) {
           const block = typeof arg === 'object' ? arg.block : undefined;
-          const row = this.querySelector('[data-testid^="n5-block-row-"]');
+          const row = this.querySelector('[data-testid^="n5-block-row-"]:not([data-testid^="n5-block-row-item-"])');
           w.__reveals.push({ target: this.getAttribute('data-testid') ?? row?.getAttribute('data-testid') ?? this.tagName, block });
         }
         return original.call(this, arg as ScrollIntoViewOptions);
@@ -169,7 +169,7 @@ test.describe('우측 패널 — 선택과 자동 이동 분리', () => {
   const blockIdsOf = (page: Page, order: number) =>
     page
       .getByTestId(`n5-panel-section-${order}`)
-      .locator('[data-testid^="n5-block-row-"]')
+      .locator('[data-testid^="n5-block-row-"]:not([data-testid^="n5-block-row-item-"])')
       .evaluateAll((rows) => rows.map((row) => Number(row.getAttribute('data-testid')!.replace('n5-block-row-', ''))));
   /** 캔버스 section 순서(=패널 section 순서)대로의 sectionId */
   const sectionIds = (page: Page, mode: 'translated' | 'original') =>
@@ -245,7 +245,7 @@ test.describe('우측 패널 — 선택과 자동 이동 분리', () => {
     await selectOnCanvas(page, target);
     await expect(page.getByTestId(`n5-block-row-${target}`)).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => rowInPanel(page, target)).toBe(true);
-    expect(await reveals(page)).toEqual([{ target: `n5-block-row-${target}`, block: 'nearest' }]);
+    expect(await reveals(page)).toEqual([{ target: `n5-block-row-item-${target}`, block: 'nearest' }]);
     // 아래로 내려온 최소 이동이라 row 는 패널 맨 위(section 시작점)가 아니라 아래쪽에 있다
     const body = await box(page, 'n5-panel-body');
     const row = await box(page, `n5-block-row-${target}`);
