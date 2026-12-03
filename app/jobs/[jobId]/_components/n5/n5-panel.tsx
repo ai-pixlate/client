@@ -270,7 +270,7 @@ export function AlertGlyph() {
   );
 }
 
-function InfoGlyph() {
+export function InfoGlyph() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="shrink-0">
       <circle cx="8" cy="8" r="5.6" stroke="#707070" />
@@ -295,6 +295,8 @@ const CELL_STATUS_TEXT = {
   overlap: '다른 요소와 겹칩니다',
   // A+ 모듈 글끼리 겹침(PM 12-02 · lib/aplus/overlap.ts APLUS_TEXT_OVERLAP_MESSAGE) — 원본 규격 겹침 문구와 따로 둔다. 개발 검수 화면만 쓴다
   textOverlap: '다른 글자와 겹칩니다',
+  // A+ 필수 칸 공란(F-CH-10 · PM 7차) — 개발 검수 화면만 쓴다
+  requiredEmpty: '필수 칸이 비어 있습니다',
 } as const;
 
 export function CellFailureMessage({ kind }: { kind: keyof typeof CELL_STATUS_TEXT }) {
@@ -1597,7 +1599,7 @@ export function N5Panel({
                   </span>
                   <span className="w-[120px] shrink-0 tracking-[-0.24px] text-[#ff6a38]">이미지 밖으로 잘림</span>
                 </div>
-                <span className="min-w-0 font-light tracking-[-0.48px] text-[#171717]">문장을 줄이거나 위치 · 크기를 조정해 주세요</span>
+                <span className="min-w-0 font-light tracking-[-0.48px] break-keep text-[#171717]">문장을 줄이거나 위치 · 크기를 조정해 주세요</span>
               </div>
             ))}
             {returnedIssueRows.map((issue) => (

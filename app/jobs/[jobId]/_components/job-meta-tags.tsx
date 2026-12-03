@@ -1,3 +1,4 @@
+import { InfoGlyph } from './n5/n5-panel';
 import type { JobMetaViewModel } from '@/lib/n5/adapter';
 
 /**
@@ -8,7 +9,7 @@ import type { JobMetaViewModel } from '@/lib/n5/adapter';
 export function JobMetaTags({ meta, testId, className = '' }: { meta: JobMetaViewModel; testId: string; className?: string }) {
   const tags = [meta.regulatoryClassLabel, meta.categoryLabel].filter((label): label is string => !!label);
   const texts = [meta.countryLabel, meta.channelLabel].filter((label): label is string => !!label);
-  if (texts.length === 0 && tags.length === 0) return null;
+  if (texts.length === 0 && tags.length === 0 && !meta.isSalesSiteUnset) return null;
   return (
     <div data-testid={testId} className={`flex items-center gap-3 ${className}`}>
       {texts.map((label) => (
@@ -27,6 +28,12 @@ export function JobMetaTags({ meta, testId, className = '' }: { meta: JobMetaVie
             </span>
           ))}
         </div>
+      )}
+      {meta.isSalesSiteUnset && (
+        <p data-testid={`${testId}-sales-site-unset`} className="flex items-center gap-1 text-[12px] leading-[normal] tracking-[-0.02em] whitespace-nowrap text-[#707070]">
+          <InfoGlyph />
+          판매 사이트 없음 — 사이트 규칙 미검사
+        </p>
       )}
     </div>
   );

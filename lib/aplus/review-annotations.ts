@@ -13,6 +13,8 @@
 export interface AplusDevSignal {
   label: string;
   reason: string | null;
+  /** 규제 신호의 판정 유형(없으면 null — 라벨로 추측하지 않는다) */
+  regulationVerdict: 'regulated' | 'conditional' | null;
 }
 
 export interface AplusDevSourceDetail {
@@ -39,7 +41,11 @@ const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 function signals(v: unknown): AplusDevSignal[] {
-  return (Array.isArray(v) ? v : []).filter(isObj).flatMap((s) => (str(s.label) ? [{ label: str(s.label)!, reason: str(s.reason) }] : []));
+  return (Array.isArray(v) ? v : []).filter(isObj).flatMap((s) => {
+    const label = str(s.label);
+    const verdict = s.regulationVerdict === 'regulated' || s.regulationVerdict === 'conditional' ? s.regulationVerdict : null;
+    return label ? [{ label, reason: str(s.reason), regulationVerdict: verdict }] : [];
+  });
 }
 
 /** 개발용 표시 데이터 읽기. `_dev_fixture` 표시가 없으면 실제 데이터로 오해하지 않도록 읽지 않는다(null) */

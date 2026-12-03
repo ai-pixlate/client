@@ -133,8 +133,9 @@ export function toEvidenceHref(url: string | null | undefined): string | null {
  */
 export type SignalTone = 'warning' | 'neutral';
 
-export function getSignalTone(code: ApiSignalCode): SignalTone {
-  return code === 'prohibited_expression' ? 'warning' : 'neutral';
+/** 조건부 규제(conditional)는 금지가 아니라 조건 안내라 Neutral 이다(12/3 최종 시안 — 연회색 배경 · 회색 설명) */
+export function getSignalTone(code: ApiSignalCode, regulationVerdict: SignalBadge['regulationVerdict'] = null): SignalTone {
+  return code === 'prohibited_expression' && regulationVerdict !== 'conditional' ? 'warning' : 'neutral';
 }
 
 /** 재시도 대상 task. 재시도 가능 여부는 서버 값을 따른다 */
@@ -866,6 +867,8 @@ export interface JobMetaViewModel {
   channelLabel: string | null;
   regulatoryClassLabel: string | null;
   categoryLabel: string | null;
+  /** 서버가 salesSite 를 명시적으로 null 로 준 작업(판매 사이트 미선택). 키가 없는 응답은 미선택으로 보지 않는다 */
+  isSalesSiteUnset: boolean;
 }
 
 export function toJobMetaViewModel(
@@ -881,6 +884,7 @@ export function toJobMetaViewModel(
     channelLabel: channelName ? channelName : null,
     regulatoryClassLabel: job.regulatoryClass ? (regulatoryClassLabels[job.regulatoryClass] ?? null) : null,
     categoryLabel: categories.find((category) => category.id === job.categoryId)?.name ?? null,
+    isSalesSiteUnset: 'salesSite' in job && job.salesSite === null,
   };
 }
 
