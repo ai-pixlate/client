@@ -104,3 +104,63 @@ test('겹침 — 양쪽 셀에 「다른 요소와 겹칩니다」 · 확인창�
   await dialog.getByTestId('n5-review-continue').click();
   await expect(page.getByText('번역이 완료되었습니다.')).toBeVisible({ timeout: 40_000 });
 });
+
+// 채택 대기(PM 2026-12-03 · /preview 렌더 판정 d) — 저장 task 는 끝났지만 그 시도가 아직 결과가 아니다. 첫 응답을 그 상태로 바꾸고
+// 계약대로 한 번 더 받는 응답은 붙잡아, 대기 중 화면과 끝난 뒤 화면을 시간 대기 없이 나눠 본다.
+for (const outcome of ['success', 'rejected'] as const) {
+  test(`채택 대기 — 판정 중 · 확정 차단, ${outcome === 'success' ? '채택 성공' : '채택 거절(마지막 판정 유지)'} 뒤 끝난다`, async ({ page }) => {
+    await page.addInitScript(
+      ({ section, outcome }) => {
+        const w = window as unknown as { __adoption?: { seen: number; release?: () => void } };
+        const original = window.fetch.bind(window);
+        let gate: Promise<void> | null = null;
+        window.fetch = async (input, init) => {
+          const response = await original(input, init);
+          const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+          const state = w.__adoption;
+          if (!/^\/jobs\/[^/]+\/preview$/.test(url.pathname) || !response.ok || !state) return response;
+          state.seen += 1;
+          if (state.seen > 1) {
+            gate ??= new Promise<void>((resolve) => (state.release = resolve));
+            await gate;
+            if (outcome === 'success') return response;
+          }
+          const body = await response.clone().json();
+          for (const s of body.sections) {
+            if (s.id !== section || !s.render) continue;
+            s.render = { ...s.render, isCurrent: false, attempt: { taskId: 999999, status: 'done', errorCode: null, retryable: false, inputFingerprint: s.inputFingerprint } };
+          }
+          return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        };
+      },
+      { section: SECTION, outcome },
+    );
+    await reachN5(page, { mockScenario: 'n5-clean' });
+    const confirm = page.getByTestId('n5-confirm-button');
+    const judging = page.locator('[data-testid^="n5-block-fit-judging-"]');
+    await expect(confirm).toBeEnabled({ timeout: 20_000 });
+    // 확정 버튼이 판정 중간에 잠깐 풀리는지 — 저장 뒤의 disabled 변화를 모두 기록한다
+    await confirm.evaluate((el) => {
+      const w = window as unknown as { __confirmLog: boolean[] };
+      w.__confirmLog = [];
+      new MutationObserver(() => w.__confirmLog.push((el as HTMLButtonElement).disabled)).observe(el, { attributes: true, attributeFilter: ['disabled'] });
+    });
+    await page.evaluate(() => ((window as unknown as { __adoption: { seen: number } }).__adoption = { seen: 0 }));
+    await page.getByTestId('n5-block-editor-9102').fill('채택 대기 확인 문장');
+    await page.getByTestId('n5-block-save-9102').click();
+
+    const held = () => page.evaluate(() => typeof (window as unknown as { __adoption: { release?: () => void } }).__adoption.release === 'function');
+    await expect.poll(held, { timeout: 30_000 }).toBe(true);
+    await expect(page.getByTestId('n5-block-fit-judging-9101')).toHaveText('확인 중');
+    await expect(confirm).toBeDisabled();
+    await expect(page.getByTestId('n5-canvas').getByText('확인 중')).toHaveCount(0); // 왼쪽 미리보기에는 없다
+    expect(await page.evaluate(() => (window as unknown as { __confirmLog: boolean[] }).__confirmLog)).not.toContain(false);
+
+    await page.evaluate(() => (window as unknown as { __adoption: { release: () => void } }).__adoption.release());
+    await expect(judging).toHaveCount(0, { timeout: 20_000 });
+    await expect(confirm).toBeEnabled();
+    await expect(page.getByTestId('n5-block-row-item-9101')).toHaveAttribute('data-fit-state', 'completed');
+    // 다시 판정 중으로 돌아가지 않는다
+    expect((await page.evaluate(() => (window as unknown as { __confirmLog: boolean[] }).__confirmLog)).filter((d) => !d)).toHaveLength(1);
+  });
+}

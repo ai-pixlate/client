@@ -33,7 +33,7 @@ import {
   type ConfirmSaveBarrierResult,
   type ExpectedSavedBlock,
 } from '@/lib/n5/confirm-preview-barrier';
-import type { N5FitView } from '@/lib/n5/fit-judgement';
+import { type N5FitView, n5FitDisplay } from '@/lib/n5/fit-judgement';
 import { buildN5ReviewIssues, formatN5ReviewIssueLocation, groupN5ReviewIssues, type N5ReviewIssue, type N5ReviewIssueKind } from '@/lib/n5/review-issues';
 
 /** 저장 버튼 위 안내의 상태 칸 — 확인창(Figma 1313:12384) 묶음 제목과 같은 말 */
@@ -65,6 +65,7 @@ import {
 import { ViewModeToggle } from './n5-toolbar';
 import type { N5EditSessionApi } from './use-n5-edit-session';
 import { useN5FitJudgement } from './use-n5-fit-judgement';
+import type { N5PreviewSyncState } from './use-n5-preview-sync';
 import { SaveRecoveryNotice } from '../save-recovery-notice';
 
 /** [저장하러 가기]가 재렌더 완료를 기다리는 polling 주기(계약 기본 2초)와 상한(약 3분) */
@@ -448,12 +449,14 @@ function TranslationEditor({
   // 조판 상태는 마지막 서버 결과다 — 입력 중에는 바꾸지 않고 [확인] 저장 뒤 새 결과가 오면 바뀐다
   // 넘침 — 최신 서버 결과가 있으면 그 값, 판정 중 · 실패로 서버 값이 없으면 마지막 완료 판정(PM 2026-12-01)
   const overflowing = isBlockOverflowing(block) || (block.serverOverflow === null && fitView?.issues.includes('overflow') === true);
-  const imageBoundary = fitView?.issues.includes('image-boundary') === true;
-  const overlapping = fitView?.issues.includes('overlap') === true;
   const fitJudging = fitView?.loading === true;
   // 「글자를 줄여 맞췄습니다」는 서버가 글자 크기를 실제로 줄였을 때(autoAdjust.fontScale < 1)만 — 줄바꿈만(lineBreakApplied)이나
   // 폭 확장(autoAdjust 에 값이 없음)으로 맞춘 경우에는 축소 근거가 없어 보이지 않는다. 다른 일반 안내 문구는 PM · Figma 확인 대상이다
-  const autoAdjusted = !overflowing && block.autoAdjust.fontScale < 1;
+  // 자리 맞춤 표시는 하나만(F-CFM-05 ⑤) — 겹침 · 경계 이탈 · 넘침이 있으면 축소 안내가 없다. 확정 차단 · 확인 항목은 fit 의 판정 전체를 따로 쓴다
+  const fitDisplay = n5FitDisplay({ issues: fitView?.issues ?? [], overflowing, fontScale: block.autoAdjust.fontScale });
+  const imageBoundary = fitDisplay === 'image-boundary';
+  const overlapping = fitDisplay === 'overlap';
+  const autoAdjusted = fitDisplay === 'shrunk';
   // 일반 넘침(박스 안에서 글이 넘침)은 셀 상태로 보이지 않는다(팀 QA 결정 · 2961d7a · PM 12-02 #52 리뷰로 재확인 — PRD v3.6.7 에서 정리).
   // 넘침 값(overflowing)은 그대로 둔다 — 서버 overflow 처리 · 글자 축소 안내 판단 · 확정 확인 정책은 바꾸지 않는다
   const hasFailureMessage =
@@ -915,6 +918,7 @@ export function N5Panel({
   onSelectBlock,
   onSelectSection,
   editSession,
+  previewSync,
   productLabels,
   highlightedLabelSectionId,
   onSelectProductLabel,
@@ -941,6 +945,8 @@ export function N5Panel({
   onSelectSection: (sectionId: number) => void;
   /** N5 편집 세션(N5Loaded 소유) — 이력·번역문 초안의 정본이다 */
   editSession: N5EditSessionApi;
+  /** /preview 재조회 진행(채택 대기 · 저장 task) — 자리 맞춤 판정 중 표시에 쓴다 */
+  previewSync: N5PreviewSyncState;
 }) {
   const productLabelCountBySection = useMemo(() => {
     const counts = new Map<number, number>();
@@ -1023,10 +1029,20 @@ export function N5Panel({
     });
   }, []);
   const rerenderingSectionIds = useMemo(
-    () => new Set(blocks.filter((block) => rerenderingBlockIds.has(block.id)).map((block) => block.sectionId)),
-    [blocks, rerenderingBlockIds],
+    () =>
+      new Set(
+        blocks
+          .filter((block) => {
+            if (rerenderingBlockIds.has(block.id)) return true;
+            // task 가 끝나도 그 결과를 다시 받기 전에는 화면이 이전 판정이다 — 확정 버튼이 잠깐 풀리는 구간을 만들지 않는다
+            const taskId = editSession.rerenderTaskByBlock.get(block.id)?.taskId;
+            return taskId != null && !previewSync.refreshedTaskIds.has(taskId);
+          })
+          .map((block) => block.sectionId),
+      ),
+    [blocks, rerenderingBlockIds, editSession.rerenderTaskByBlock, previewSync.refreshedTaskIds],
   );
-  const fit = useN5FitJudgement({ jobId, sections, blocks, editSession, rerenderingSectionIds });
+  const fit = useN5FitJudgement({ jobId, sections, blocks, editSession, rerenderingSectionIds, settledAdoptionKeys: previewSync.settledAdoptionKeys });
   const [reviewReturned, setReviewReturned] = useState(false);
   const returnFromReviewDialog = useCallback(() => {
     setReviewIssues(null);
