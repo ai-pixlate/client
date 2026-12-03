@@ -34,6 +34,7 @@ import { LibraryDeleteModal } from './library-delete-modal';
 import { LibraryDownloadModal } from './library-download-modal';
 import { applyLibraryDeleteResults, isLibraryDeleteEnabled } from '@/lib/library/delete';
 import { libraryDownloadTarget } from '@/lib/library/download';
+import { useMasterLanguagesQuery } from '@/lib/queries/pixlate';
 import { LibraryPagination } from './library-pagination';
 
 // ─────────────────────────────────────────────────────────────────
@@ -53,7 +54,7 @@ import { LibraryPagination } from './library-pagination';
 // (lib/library/view.ts) → 카드. 국가·언어 표시 이름은 GET /master/countries·languages.
 //
 // 하단 pagination(832:6472): GET /library에 page 계약이 없어 받은 목록을 FE에서 나눈다. 한 페이지는 결과
-// "이미지 추가 생성" 카드(매 페이지 첫 칸) + 결과 카드 LIBRARY_PAGE_SIZE(7)장이다. 페이지 수는 현재
+// "이미지 추가 생성" 카드(매 페이지 첫 칸) + 결과 카드 LIBRARY_PAGE_SIZE(19)장이다. 페이지 수는 현재
 // 검색·필터 결과 수로 계산하고, 2페이지 이상일 때만 pagination을 렌더한다(0건·1페이지는 숨김).
 // 페이지는 세로 flex라 내용이 짧으면 pagination이 화면 하단(아래 여백 60)에, 길면 내용 아래에 온다.
 // pagination이 없을 때도 아래 여백 60은 main이 유지한다.
@@ -101,6 +102,7 @@ export default function LibraryView() {
         : resolveNewJobEntry(brandsQuery.data)
       : 'loading';
   const countriesQuery = useMasterCountriesQuery();
+  const languagesQuery = useMasterLanguagesQuery();
 
   const [query, setQuery] = useState('');
   const [country, setCountry] = useState('');
@@ -123,6 +125,7 @@ export default function LibraryView() {
   const pageCards = useMemo(() => getPageItems(visibleCards, currentPage), [visibleCards, currentPage]);
 
   const countryNames = useMemo(() => toNameMap(countriesQuery.data), [countriesQuery.data]);
+  const languageNames = useMemo(() => toNameMap(languagesQuery.data), [languagesQuery.data]);
   const countryCodes = useMemo(() => getCountryFilterCodes(cards), [cards]);
 
   // 확정 정책: 전체선택의 대상은 현재 검색·필터 결과(visibleCards 전체)다. pagination이 있어도
@@ -404,6 +407,8 @@ export default function LibraryView() {
                     key={card.jobId}
                     card={card}
                     selected={selected.has(card.jobId)}
+                    countryNames={countryNames}
+                    languageNames={languageNames}
                     onToggleSelect={() => setSelected((prev) => toggleSelection(prev, card.jobId))}
                   />
                 ))}

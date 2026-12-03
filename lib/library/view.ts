@@ -169,10 +169,9 @@ export function toggleSelectAll(selected: ReadonlySet<number>, jobIds: number[])
  * ------------------------------------------------------------------ */
 
 /**
- * 한 페이지의 결과 카드 수. Figma 719:7428의 4열×2줄 grid는 결과 카드 7장 + "이미지 추가 생성"
- * 카드 1장이다 — 추가 카드는 매 페이지 마지막 칸에 둔다(2026-10-14 사용자 확정).
+ * 한 페이지의 결과 카드 수 — 신규 작업 카드 1장(매 페이지 첫 칸) + 결과 카드 19장 = 4열×5줄(PM 12-03 확정 · Figma 2111:48294).
  */
-export const LIBRARY_PAGE_SIZE = 7;
+export const LIBRARY_PAGE_SIZE = 19;
 
 /** 결과 0건이면 0페이지. */
 export function getTotalPages(count: number, pageSize: number = LIBRARY_PAGE_SIZE): number {
