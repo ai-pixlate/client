@@ -132,8 +132,8 @@ export function countHiddenSelected(
 
 /**
  * 선택 개수 문구 — 현재 결과 안 선택(visible)과 결과 밖 선택(hidden)을 나눠 돌려준다. 둘 다 0이면 null(숨김).
- *   visible만:  "3개 선택"
- *   둘 다:      "2개 선택" + "다른 조건에서 12개 선택됨"
+ *   visible만:  "선택 3개"
+ *   둘 다:      "선택 2개" + "다른 조건에서 12개 선택됨"
  *   hidden만:   "다른 조건에서 14개 선택됨"
  */
 export function getSelectionSummary(
@@ -142,7 +142,7 @@ export function getSelectionSummary(
 ): { visible: string | null; hidden: string | null } | null {
   if (visibleCount <= 0 && hiddenCount <= 0) return null;
   return {
-    visible: visibleCount > 0 ? `${visibleCount}개 선택` : null,
+    visible: visibleCount > 0 ? `선택 ${visibleCount}개` : null,
     hidden: hiddenCount > 0 ? `다른 조건에서 ${hiddenCount}개 선택됨` : null,
   };
 }

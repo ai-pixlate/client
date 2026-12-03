@@ -166,7 +166,7 @@ test('개별·복수 선택, 전체선택/해제 — 다운로드는 선택 1건
   await expect(count).toHaveText('');
 
   await page.getByTestId('library-card-select-9001').check();
-  await expect(count).toHaveText('1개 선택');
+  await expect(count).toHaveText('선택 1개');
   await expect(page.getByTestId('library-card-select-9001')).toBeChecked();
   await expect(download).toBeEnabled();
   await expect(del).toBeDisabled();
@@ -175,17 +175,17 @@ test('개별·복수 선택, 전체선택/해제 — 다운로드는 선택 1건
   await expect(page.getByTestId('library-card-select-9001')).toBeChecked();
   await expect(page.getByTestId('library-card-select-9002')).toBeChecked();
   await expect(page.getByTestId('library-select-all')).not.toBeChecked();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택 2개');
 
   await page.getByTestId('library-card-select-9001').uncheck();
-  await expect(count).toHaveText('1개 선택');
+  await expect(count).toHaveText('선택 1개');
   await page.getByTestId('library-card-select-9001').check();
 
   await page.getByTestId('library-select-all').check();
   for (const id of [9001, 9002, 9003, 9004]) {
     await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
   }
-  await expect(count).toHaveText('4개 선택');
+  await expect(count).toHaveText('선택 4개');
   await expect(download).toBeEnabled();
   await expect(del).toBeDisabled();
 
@@ -204,14 +204,14 @@ test('전체선택은 현재 검색·필터 결과에만 적용되고, 선택 �
   await page.getByTestId('library-country-filter').selectOption('US');
   expect(await cardOrder(page)).toEqual([9003, 9001]);
   await selectAll.check();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택 2개');
   await expect(selectAll).toBeChecked();
 
   // 필터를 풀면 결과 밖(9002·9004)은 선택되지 않았고, 전체선택은 해제 상태로 보인다
   await page.getByTestId('library-country-filter').selectOption('');
   for (const id of [9001, 9003]) await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
   for (const id of [9002, 9004]) await expect(page.getByTestId(`library-card-select-${id}`)).not.toBeChecked();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택 2개');
   await expect(selectAll).not.toBeChecked();
 });
 
@@ -599,26 +599,26 @@ test('pagination이 있어도 전체선택은 검색·필터 결과 전체, 페�
   await page.getByTestId('library-card-select-1001').check();
   await page.getByTestId('library-page-2').click();
   await page.getByTestId('library-card-select-1020').check();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택 2개');
   await page.getByTestId('library-page-1').click();
   await expect(page.getByTestId('library-card-select-1001')).toBeChecked();
 
   // 전체선택 = 결과 43건 전체(현재 페이지 19건만이 아님)
   await page.getByTestId('library-select-all').check();
-  await expect(count).toHaveText('43개 선택');
+  await expect(count).toHaveText('선택 43개');
   await page.getByTestId('library-page-3').click();
   for (const id of ids(38, 42)) await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
   await expect(page.getByTestId('library-select-all')).toBeChecked();
 
   // 필터 결과(JP 21건) 기준 개수·전체선택 상태. 전체해제는 필터 결과에만 적용 — 가려진 US 22건은 선택 유지.
   await page.getByTestId('library-country-filter').selectOption('JP');
-  await expect(count).toHaveText('21개 선택 · 다른 조건에서 22개 선택됨');
+  await expect(count).toHaveText('선택 21개 · 다른 조건에서 22개 선택됨');
   await expect(page.getByTestId('library-select-all')).toBeChecked();
   await page.getByTestId('library-select-all').uncheck();
   await expect(count).toHaveText('다른 조건에서 22개 선택됨');
   await expect(page.getByTestId('library-download')).toBeDisabled();
   await page.getByTestId('library-country-filter').selectOption('');
-  await expect(count).toHaveText('22개 선택');
+  await expect(count).toHaveText('선택 22개');
   await expect(page.getByTestId('library-select-all')).not.toBeChecked();
   await page.getByTestId('library-page-1').click();
   await expect(page.getByTestId('library-card-select-1000')).toBeChecked();
@@ -633,7 +633,7 @@ test('전체선택·전체해제는 현재 검색·필터 결과에만 적용되
 
   // 결과 밖이 될 US 카드 1건(1000)을 먼저 선택
   await page.getByTestId('library-card-select-1000').check();
-  await expect(count).toHaveText('1개 선택');
+  await expect(count).toHaveText('선택 1개');
 
   // JP 결과(8건)로 바꾸면 1000은 가려져 개수·다운로드에서 빠진다(선택 자체는 유지)
   await page.getByTestId('library-country-filter').selectOption('JP');
@@ -643,27 +643,27 @@ test('전체선택·전체해제는 현재 검색·필터 결과에만 적용되
 
   // JP 전체선택 → 8건만 더해진다
   await selectAll.check();
-  await expect(count).toHaveText('8개 선택 · 다른 조건에서 1개 선택됨');
+  await expect(count).toHaveText('선택 8개 · 다른 조건에서 1개 선택됨');
   await expect(download).toBeEnabled();
 
   // 조건을 풀면 가려졌던 1000까지 9건, 전체(17건)가 아니라 전체선택은 꺼져 있다
   await page.getByTestId('library-country-filter').selectOption('');
-  await expect(count).toHaveText('9개 선택');
+  await expect(count).toHaveText('선택 9개');
   await expect(selectAll).not.toBeChecked();
   await expect(page.getByTestId('library-card-select-1000')).toBeChecked();
 
   // 검색 결과(상품 1x — 1·10~17, 9건) 안에서 전체해제 → 결과 9건만 해제
   await page.getByTestId('library-search').fill('상품 1');
-  await expect(count).toHaveText('5개 선택 · 다른 조건에서 4개 선택됨'); // 1000·1009·1011·1013·1015 / 1001·1003·1005·1007
+  await expect(count).toHaveText('선택 5개 · 다른 조건에서 4개 선택됨'); // 1000·1009·1011·1013·1015 / 1001·1003·1005·1007
   await selectAll.check();
-  await expect(count).toHaveText('9개 선택 · 다른 조건에서 4개 선택됨');
+  await expect(count).toHaveText('선택 9개 · 다른 조건에서 4개 선택됨');
   await selectAll.uncheck();
   await expect(count).toHaveText('다른 조건에서 4개 선택됨');
   await expect(download).toBeDisabled();
 
   // 검색을 지우면 결과 밖이던 JP 1001·1003·1005·1007 4건은 그대로 선택돼 있다
   await page.getByTestId('library-search').fill('');
-  await expect(count).toHaveText('4개 선택');
+  await expect(count).toHaveText('선택 4개');
   for (const id of [1001, 1003, 1005]) await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
   await expect(page.getByTestId('library-card-select-1000')).not.toBeChecked();
   await expect(page.getByTestId('library-card-select-1007')).toBeChecked();
@@ -681,11 +681,11 @@ test('선택 개수 — 현재 결과 선택과 다른 조건의 선택을 나�
   await expect(visible).toHaveCount(0);
   await expect(hidden).toHaveCount(0);
 
-  // 1. 현재 결과에서만 선택 → "N개 선택"(#707070, Label/LM_pt_rg_12 = 12 Regular −0.24)
+  // 1. 현재 결과에서만 선택 → "선택 N개"(#707070, Label/LM_pt_rg_12 = 12 Regular −0.24)
   await page.getByTestId('library-card-select-9001').check();
   await page.getByTestId('library-card-select-9002').check();
   await page.getByTestId('library-card-select-9004').check();
-  await expect(count).toHaveText('3개 선택');
+  await expect(count).toHaveText('선택 3개');
   await expect(hidden).toHaveCount(0);
   await expect(visible).toHaveCSS('color', 'rgb(112, 112, 112)');
   await expect(visible).toHaveCSS('font-size', '12px');
@@ -695,8 +695,8 @@ test('선택 개수 — 현재 결과 선택과 다른 조건의 선택을 나�
   // 2. 미국(9003·9001) 결과 — 9001 1개 + 다른 조건 2개(9002·9004). 보조 문구도 text/secondary #707070
   //    (흰 배경 4.95:1, #999는 2.85:1로 AA 미달), 같은 Caption 12 Light
   await page.getByTestId('library-country-filter').selectOption('US');
-  await expect(count).toHaveText('1개 선택 · 다른 조건에서 2개 선택됨');
-  await expect(visible).toHaveText('1개 선택');
+  await expect(count).toHaveText('선택 1개 · 다른 조건에서 2개 선택됨');
+  await expect(visible).toHaveText('선택 1개');
   await expect(hidden).toHaveText('다른 조건에서 2개 선택됨');
   await expect(hidden).toHaveCSS('color', 'rgb(112, 112, 112)');
   await expect(hidden).toHaveCSS('font-size', '12px');
@@ -719,7 +719,7 @@ test('선택 개수 — 현재 결과 선택과 다른 조건의 선택을 나�
   // 조건을 풀면 다시 현재 결과 2개, 보조 문구 사라짐
   await page.getByTestId('library-search').fill('');
   await page.getByTestId('library-country-filter').selectOption('');
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택 2개');
   await expect(hidden).toHaveCount(0);
   await expect(download).toBeEnabled();
 });
@@ -764,12 +764,12 @@ test('검색·필터 결과 0건이면 전체선택은 Disabled(Checkbox 28:74) 
   await expect(page.getByTestId('library-card-select-9002')).toBeChecked();
   await expect(page.getByTestId('library-card-select-9004')).toBeChecked();
   await expect(page.getByTestId('library-card-select-9001')).not.toBeChecked();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택 2개');
   await expect(download).toBeEnabled();
 
   // 결과가 1건 이상이면 기존 전체선택·전체해제 그대로(현재 결과 전체 대상)
   await selectAll.check();
-  await expect(count).toHaveText('4개 선택');
+  await expect(count).toHaveText('선택 4개');
   await selectAll.uncheck();
   await expect(count).toHaveText('');
 });
@@ -784,7 +784,7 @@ test('선택 개수에 다른 조건 문구가 붙어도 우측 action 위치와
   await page.getByTestId('library-card-select-9004').check();
   await page.getByTestId('library-card-select-9001').check();
   await page.getByTestId('library-country-filter').selectOption('US');
-  await expect(page.getByTestId('library-selected-count')).toHaveText('1개 선택 · 다른 조건에서 2개 선택됨');
+  await expect(page.getByTestId('library-selected-count')).toHaveText('선택 1개 · 다른 조건에서 2개 선택됨');
 
   const after = await actions();
   for (let i = 0; i < before.length; i++) {
@@ -1002,7 +1002,7 @@ test('다운로드 모달 — 열기, dim, 크기, 문구, 산출물 4행과 초
   await expect(page.getByTestId('library-download-dim')).toHaveCSS('background-color', 'rgba(23, 23, 23, 0.4)');
   const m = await box(modal);
   expect([m.width, m.height]).toEqual([420, 505]);
-  await expect(modal.getByText('선택된 산출물을 다운로드 합니다.')).toBeVisible();
+  await expect(modal.getByText('선택된 산출물을 다운로드합니다.')).toBeVisible();
 
   const rows = [
     ['images', 'images/', true],
@@ -1078,7 +1078,7 @@ test('다운로드 모달 접근성 — dialog 의미, 이름·설명, 열릴 �
   const dialog = page.getByRole('dialog', { name: '해당 작업을 다운로드할까요?' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
-  await expect(dialog).toHaveAccessibleDescription('선택된 산출물을 다운로드 합니다.');
+  await expect(dialog).toHaveAccessibleDescription('선택된 산출물을 다운로드합니다.');
 
   const focusInsideDialog = () =>
     page.evaluate(() => {
@@ -1171,7 +1171,7 @@ test('다운로드 모달 키보드 — 브라우저 기본 Tab과 무관하게 
   await page.keyboard.press('Space');
   await expect(page.getByTestId('library-card-select-9004')).toBeChecked();
   // 선택 상태·선택 개수는 모달 열기/닫기 전후로 그대로(9003은 결과 밖으로 가려졌을 뿐 유지)
-  await expect(page.getByTestId('library-selected-count')).toHaveText('1개 선택 · 다른 조건에서 1개 선택됨');
+  await expect(page.getByTestId('library-selected-count')).toHaveText('선택 1개 · 다른 조건에서 1개 선택됨');
 });
 
 test('다운로드 모달 — 연 버튼이 닫힐 때 비활성이면 화면 제목으로 포커스가 간다', async ({ page }) => {

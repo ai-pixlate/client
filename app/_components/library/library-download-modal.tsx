@@ -138,7 +138,7 @@ export function LibraryDownloadModal({
             해당 작업을 다운로드할까요?
           </h2>
           <p id="library-download-description" className="text-[14px] leading-[17px] tracking-[-0.14px] text-[#707070]">
-            선택된 산출물을 다운로드 합니다.
+            선택된 산출물을 다운로드합니다.
           </p>
         </div>
 
