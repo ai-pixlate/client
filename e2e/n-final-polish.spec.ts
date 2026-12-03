@@ -140,7 +140,7 @@ test.describe('Mock 오류 URL', () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
   for (const [scenario, title, step] of [
-    ['n2-error', '분석이 중단되었습니다', '분석중'],
+    ['n2-error', '분석을 완료하지 못했습니다', '분석중'],
     ['n4-error', '번역을 완료하지 못했습니다', '번역 중'],
   ] as const) {
     test(`?scenario=${scenario} — 오류 화면에 고정되고 다음 단계로 넘어가지 않는다`, async ({ page }) => {
@@ -190,7 +190,7 @@ test.describe('N6', () => {
     expect(Math.abs(rect.y + rect.height / 2 - (viewer.y + viewer.height / 2))).toBeLessThanOrEqual(1);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(dialog).toContainText('최종 렌더 중');
-    await expect(dialog).toContainText('창을 닫아도 렌더는 계속 됩니다');
+    await expect(dialog).toContainText('창을 닫아도 렌더는 계속됩니다');
     await expect(page.getByTestId('n6-render-dim')).toBeVisible();
     await expect(page.getByTestId('n6-preparing-banner')).toContainText('최종 결과물을 만들고 있습니다.');
     await expect(page.getByRole('heading', { name: '결과물 저장' })).toBeVisible();

@@ -292,7 +292,7 @@ function RenderProgressOverlay({ percent }: { percent: number | null }) {
               style={percent == null ? undefined : { width: `${percent}%` }}
             />
           </div>
-          <p className="text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#999]">창을 닫아도 렌더는 계속 됩니다</p>
+          <p className="text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#999]">창을 닫아도 렌더는 계속됩니다</p>
         </div>
       </section>
     </div>

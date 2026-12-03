@@ -319,7 +319,7 @@ test.describe('N2 analysisProgress 상세 진행', () => {
     await expect(page.getByTestId('processing-error')).toBeVisible({ timeout: 15_000 });
     // 최신 Figma 793:4890 에는 좌상단 「오류」 칩이 없다 — 오류는 ERROR!·상태 제목이 알린다
     await expect(page.getByText('ERROR!', { exact: true })).toBeVisible();
-    await expect(page.getByText('분석이 중단되었습니다')).toBeVisible();
+    await expect(page.getByText('분석을 완료하지 못했습니다')).toBeVisible();
     await expect(page.getByText('이미지 분석 중 오류가 발생했습니다.')).toBeVisible();
     // 진행 중 LOG 상태·안내와 자동 이동 문구는 남기지 않는다(판정 중단을 진행 중 상태처럼 보이지 않는다)
     await expect(page.getByTestId('processing-log-status')).toHaveCount(0);

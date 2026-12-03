@@ -27,7 +27,7 @@ import { useDisplayedProgress } from './processing/use-displayed-progress';
 
 const AUTO_ADVANCE_NOTICE = '분석이 끝나면 섹션 확인 단계로 자동 이동합니다.';
 // 전체 실패 안내(Figma 793:4890). 서버 응답에 사용자용 문구가 없어(errorCode 뿐) 실패 단계를 추측하지 않고 이 문구를 쓴다
-const N2_ERROR = { sectionLabel: 'ANALYSIS STATUS', title: '분석이 중단되었습니다', description: '이미지 분석 중 오류가 발생했습니다.' };
+const N2_ERROR = { sectionLabel: 'ANALYSIS STATUS', title: '분석을 완료하지 못했습니다', description: '이미지 분석 중 오류가 발생했습니다.' };
 
 // Figma 1821:46419 · 1821:47209(N2 분석중, PM 승인) — 사용자 단계 묶음은 3개다. 01 묶음은 label 3줄이지만 번호·dot·상태 글자는
 // 하나다. 「진행 중」은 항상 최대 1개다.
