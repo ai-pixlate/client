@@ -14,7 +14,7 @@
 import type { TypesetMeasureInput, TypesetMeasurer } from '../n5/typeset-measurement.ts';
 import type { InkBounds } from '../n5/typeset-rules.ts';
 import type { AplusBox, AplusRenderModel } from './layout.ts';
-import { type AplusTypesetText, aplusPillTextBox, aplusPillTextTop, aplusTypesetTexts, aplusVcenterTop } from './typeset-input.ts';
+import { type AplusTypesetText, aplusFlowLayout, aplusPillTextBox, aplusPillTextTop, aplusTypesetTexts, aplusVcenterTop } from './typeset-input.ts';
 import { type AplusVcenterMember, type AplusVcenterPlan, planAplusVcenter } from './vcenter.ts';
 
 export type AplusTextMeasure =
@@ -84,4 +84,53 @@ export function resolveAplusVcenter(measurer: TypesetMeasurer, model: AplusRende
     members.push({ id, top: e.box.y, bottom: e.box.y + e.box.h });
   }
   return planAplusVcenter(members, model.canvas.height);
+}
+
+export interface AplusModelTextMeasure {
+  text: AplusTypesetText;
+  /** 이 글이 실제로 놓이는 상자(최종 좌표) — flow 글은 쌓인 칸, vcenter 묶음 글은 deltaY 를 더한 상자, 그 밖은 슬롯 상자 */
+  appliedBox: AplusBox;
+  measure: AplusTextMeasure;
+}
+
+/** 모델의 글 칸 전부를 렌더러와 같은 자리(flow 쌓기 · vcenter 묶음 이동)에서 잰다 — 개발 측정 경로와 내부 렌더가 함께 쓴다 */
+export function measureAplusModelTexts(measurer: TypesetMeasurer, model: AplusRenderModel, fontFamily: string, plan: AplusVcenterPlan | null = resolveAplusVcenter(measurer, model, fontFamily)): AplusModelTextMeasure[] {
+  const W = model.canvas.width;
+  const texts = aplusTypesetTexts(model, fontFamily);
+  const members = new Set(model.vcenterGroup?.members ?? []);
+  const flow = model.elements.find((e) => e.kind === 'flow');
+  const flowHeights =
+    flow && flow.kind === 'flow'
+      ? Object.fromEntries(
+          flow.slots.map((sl) => {
+            const t = sl.text ? texts.find((x) => x.id === sl.text!.id) : undefined;
+            const r = t ? measureAplusText(measurer, t, W) : null;
+            return [sl.key, !sl.text ? 0 : r?.status === 'measured' ? r.textHeightPx : null];
+          }),
+        )
+      : null;
+  const flowLayout = flow && flow.kind === 'flow' && flowHeights ? aplusFlowLayout(flow, flowHeights) : null;
+  return texts.map((t): AplusModelTextMeasure => {
+    let appliedBox = t.box;
+    let opts: { dy?: number; top?: number } = {};
+    if (members.has(t.id)) {
+      if (plan === null || plan.deltaY === null) {
+        return { text: t, appliedBox, measure: { status: 'failed', detail: `vcenter 이동값 없음 — ${plan?.status === 'unmeasurable' ? plan.reason : '계획 없음'}` } };
+      }
+      opts = { dy: plan.deltaY };
+      appliedBox = { ...t.box, y: t.box.y + plan.deltaY };
+    }
+    if (t.placement === 'flow') {
+      const own = measureAplusText(measurer, t, W);
+      const r = flowLayout?.slots.find((x) => x.key === t.flowSlot);
+      // 이 칸 자체를 못 쟀으면 그 사유를, 다른 칸 때문에 위치를 못 정했으면 위치 실패를 남긴다
+      if (own.status === 'failed') return { text: t, appliedBox, measure: own };
+      if (t.text.trim() && !t.unsupported && !r) return { text: t, appliedBox, measure: { status: 'failed', detail: 'flow 칸 위치를 계산하지 못함' } };
+      if (r) {
+        opts = { top: r.y };
+        appliedBox = { x: t.box.x, y: r.y, w: t.box.w, h: r.h };
+      }
+    }
+    return { text: t, appliedBox, measure: measureAplusText(measurer, t, W, opts) };
+  });
 }
