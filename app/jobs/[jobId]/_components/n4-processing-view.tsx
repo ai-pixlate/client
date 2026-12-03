@@ -16,7 +16,7 @@ import { hasProcessingFailure, useDisplayedProgress } from './processing/use-dis
 // 남는다: copy와 N4 backend stage → 사용자 단계 묶음 해석.
 //
 // 사용자 단계 묶음(Figma 4개) ↔ 서버 stage(OpenAPI JobTaskStatus.stages "N4 inpaint→translate→verify→render"):
-// - 01 배경복원 · 번역 · 용어 맞춤 ← inpaint + translate
+// - 01 배경 복원 · 번역 · 용어 맞춤 ← inpaint + translate
 // - 02 규제 기준 확인           ← verify
 // - 03 글자 수, 줄바꿈 조정      ← render
 // - 04 이미지 합성              ← render (render 하나를 03·04 가 함께 설명한다 — 서버에 둘을 가르는 substage 가 없다)
@@ -43,7 +43,7 @@ const N4_AUTO_ADVANCE_NOTICE = '완료되면 검수 화면으로 자동 이동�
 
 // Figma 1821:48015 「N2 / Step List」(N4) — 묶음 4개, 라벨은 Figma 그대로다.
 const STAGE_GROUP_META: Omit<ProcessingStageGroup, 'state'>[] = [
-  { no: '01', labels: ['배경복원', '번역 · 용어 맞춤'] },
+  { no: '01', labels: ['배경 복원', '번역 · 용어 맞춤'] },
   { no: '02', labels: ['규제 기준 확인'] },
   { no: '03', labels: ['글자 수, 줄바꿈 조정'] },
   { no: '04', labels: ['이미지 합성'] },
