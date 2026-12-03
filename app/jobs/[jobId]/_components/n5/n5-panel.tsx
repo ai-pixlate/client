@@ -288,7 +288,7 @@ const CELL_STATUS_TEXT = {
   preview: '미리보기를 갱신하지 못했습니다',
   overflow: '글자가 넘칩니다 — 수정이 필요합니다',
   // 이미지 경계 이탈(자리 맞춤 판정) — Figma 1702:11510 셀 상태 문구
-  imageBoundary: '섹션 밖으로 잘렸습니다',
+  imageBoundary: '글자가 이미지 밖으로 잘립니다',
   // 겹침(자리 맞춤 판정) — PM 12-01 확정 문구 「⚠ 다른 요소와 겹칩니다」(⚠ 는 CellFailureMessage 의 AlertGlyph 하나). 확정을 막지 않고 확인창에서 확인한다
   overlap: '다른 요소와 겹칩니다',
 } as const;
