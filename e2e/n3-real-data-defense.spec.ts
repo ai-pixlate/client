@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 import { MOCK_BRAND_ID, MOCK_JOB_ID, mockSectionsResponse } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 /**
  * lib/msw/handlers.ts의 toNumericId와 동일한 규칙(끝자리 숫자 추출)이다 —
@@ -54,7 +55,7 @@ async function reachN3(page: Page): Promise<void> {
   });
   await expect(page.locator('img[alt="e2e-test.png"]')).toBeVisible();
 
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
   // 기본 mock N2(analyze → finalize → judge, poll 6회)와 N3 전환 전 완료 표시(app/jobs/[jobId]/page.tsx)를 감안한 여유 타임아웃.

@@ -102,18 +102,26 @@ function PreviewNotice({
   status,
   testIdPrefix,
   showUpdateRetry,
+  updateRetryBlockedReason,
 }: {
   status: SectionStatusViewModel;
   testIdPrefix: string;
   /** N5 재렌더 실패의 [미리보기 다시 시도] — 같은 task 를 이 섹션의 블록 칸이 이미 보이면 false(버튼을 두 번 내지 않는다) */
   showUpdateRetry: boolean;
+  /** [미리보기 다시 시도]를 막는 사유 — 이 섹션에 저장하지 않은 초안이 있을 때(PM 12-02) */
+  updateRetryBlockedReason?: string | null;
 }) {
   if (!status.previewNotice) return null;
   return (
     <div data-testid={`${testIdPrefix}-notice`} data-input-error-code={status.previewInputErrorCode ?? undefined} className="flex items-center gap-2">
       <StatusTag tone="neutral">{status.previewNotice}</StatusTag>
       {showUpdateRetry && status.previewUpdateRetry && (
-        <TaskRetryButton label="미리보기 다시 시도" testId={`${testIdPrefix}-preview-retry`} target={status.previewUpdateRetry} />
+        <TaskRetryButton
+          label="미리보기 다시 시도"
+          testId={`${testIdPrefix}-preview-retry`}
+          target={status.previewUpdateRetry}
+          blockedReason={updateRetryBlockedReason}
+        />
       )}
     </div>
   );
@@ -129,11 +137,13 @@ function SectionStatusRows({
   variant,
   testIdPrefix,
   trackedRerenderTaskIds,
+  previewRetryBlockedReason,
 }: {
   status: SectionStatusViewModel;
   variant: 'canvas' | 'panel';
   testIdPrefix: string;
   trackedRerenderTaskIds?: ReadonlySet<number>;
+  previewRetryBlockedReason?: string | null;
 }) {
   const hasTagRow = status.restoredInN3 || status.verdictLabels.length > 0;
   return (
@@ -174,6 +184,7 @@ function SectionStatusRows({
           status={status}
           testIdPrefix={testIdPrefix}
           showUpdateRetry={status.previewUpdateRetry != null && !trackedRerenderTaskIds?.has(status.previewUpdateRetry.taskId)}
+          updateRetryBlockedReason={previewRetryBlockedReason}
         />
       )}
     </>
@@ -185,11 +196,14 @@ export function PanelSectionStatus({
   sectionOrder,
   status,
   trackedRerenderTaskIds,
+  previewRetryBlockedReason,
 }: {
   sectionOrder: number;
   status: SectionStatusViewModel;
   /** 이 화면에서 저장해 블록 칸이 추적 중인 재렌더 task — 그 칸이 실패 문구와 [미리보기 다시 시도]를 보인다 */
   trackedRerenderTaskIds?: ReadonlySet<number>;
+  /** 이 섹션에 저장하지 않은 초안이 있으면 [미리보기 다시 시도]를 막는 사유(PM 12-02) */
+  previewRetryBlockedReason?: string | null;
 }) {
   const prefix = `n5-section-status-${sectionOrder}`;
   return (
@@ -199,7 +213,13 @@ export function PanelSectionStatus({
           <StatusTag tone="neutral">{status.progressLabel}</StatusTag>
         </div>
       )}
-      <SectionStatusRows status={status} variant="panel" testIdPrefix={prefix} trackedRerenderTaskIds={trackedRerenderTaskIds} />
+      <SectionStatusRows
+        status={status}
+        variant="panel"
+        testIdPrefix={prefix}
+        trackedRerenderTaskIds={trackedRerenderTaskIds}
+        previewRetryBlockedReason={previewRetryBlockedReason}
+      />
       <SignalRows badges={status.signals} testIdPrefix={`${prefix}-signal`} />
     </div>
   );

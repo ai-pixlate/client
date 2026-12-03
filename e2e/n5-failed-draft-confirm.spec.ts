@@ -6,7 +6,7 @@ import { reachN5 } from './helpers/reach-n5';
 // N5 미저장·저장 실패 번역문과 [저장하러 가기].
 //
 // 현행 정책(PRD v3.6.4 F-CFM-09 · f078916): [저장하러 가기]는 [확인]하지 않은 번역문 초안을 저장하지 않는다 — 저장에 실패한 초안도 같다.
-// 그런 칸은 확인창 「저장되지 않은 번역문」(저장 이전 문장으로 들어갑니다)으로 알리고, [돌아가서 확인하기]면 초안을 그대로 두고,
+// 그런 칸은 확인창 「저장되지 않은 번역문」(이전에 저장된 문장으로 들어갑니다.)으로 알리고, [돌아가서 확인하기]면 초안을 그대로 두고,
 // [저장하러 가기](진행)면 서버에 저장된 이전 문장으로 확정한다. 초안을 결과물에 반영하려면 칸의 [확인]으로 저장한다.
 // (이전 11-16 정책 「[저장하러 가기]가 초안을 먼저 PATCH 하고 하나라도 실패하면 확정하지 않는다」를 대체한다)
 //
@@ -72,7 +72,7 @@ async function expectUnsavedDialog(page: Page, count: number) {
   const dialog = page.getByTestId('n5-review-dialog');
   await expect(dialog).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('n5-review-count-unsaved-translation')).toHaveText(`${count}건`);
-  await expect(page.getByTestId('n5-review-group-unsaved-translation')).toContainText('저장 이전 문장으로 들어갑니다');
+  await expect(page.getByTestId('n5-review-group-unsaved-translation')).toContainText('이전에 저장된 문장으로 들어갑니다.');
   return dialog;
 }
 

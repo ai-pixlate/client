@@ -3,6 +3,7 @@ import { type Page, expect, test } from '@playwright/test';
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 import { pickRegulatoryClass, regulatoryClassTrigger } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // N1 — PRD v3.5.10 · Figma 525:3023 정합
@@ -175,7 +176,7 @@ test.describe('카테고리 — GET /master/categories 실제 id', () => {
     await expect(field).toHaveValue('스킨케어 > 크림 > 아이크림');
     await expect(field).not.toHaveValue(String(categoryIdOf('스킨케어 > 크림 > 아이크림')));
     await page.getByRole('checkbox', { name: CONSENT }).check();
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
     expect(calls.some((c) => c.method === 'GET' && c.path === '/master/categories')).toBe(true);
@@ -372,7 +373,7 @@ test.describe('규제 분류 · OTC 종류', () => {
 
     await otcGroup(page).getByRole('radio', { name: '선크림 (Sunscreen)' }).click();
     await expect(nextButton(page)).toBeEnabled();
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
     const patch = calls.find((c) => c.method === 'PATCH' && c.path === `/jobs/${MOCK_JOB_ID}`);
@@ -443,7 +444,7 @@ test.describe('규제 분류 · OTC 종류', () => {
     await pickCategory(page, ['선케어', '선크림']);
     await page.getByRole('checkbox', { name: CONSENT }).check();
     await expect(nextButton(page)).toBeEnabled();
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
     const patch = calls.find((c) => c.method === 'PATCH' && c.path === `/jobs/${MOCK_JOB_ID}`);

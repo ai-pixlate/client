@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // N1 combobox 순서(Figma 525:3023 재정합 후): 국가 → 언어 → 규제 분류
 // (카테고리는 더 이상 combobox가 아니다 — 검색 표시 필드 + "선택하기"
@@ -64,7 +65,7 @@ test('N1에서 N5 검수 화면까지 기본 작업 흐름을 완료한다', asy
   await expect(page.locator('img[alt="e2e-test.png"]')).toBeVisible();
 
   // ── N1: 제출 ──────────────────────────────────────────────
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
   // ── N2: 분석 진행 화면 ────────────────────────────────────

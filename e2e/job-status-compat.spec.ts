@@ -9,6 +9,7 @@ import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
 import { reachN5 } from './helpers/reach-n5';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // 작업 상태 호환 — 배포된 서버(3.5.10)와 server PR #157(README 7.8 · 미배포)의 응답을 함께 받는다.
@@ -349,7 +350,7 @@ async function fillN1AndSubmit(page: Page) {
   );
   await page.locator('#image-upload').setInputFiles([{ name: 'compat.png', mimeType: 'image/png', buffer: png }]);
   await expect(page.locator('img[alt="compat.png"]').first()).toBeVisible();
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
 }
 
 // ── 7~12 N6 ─────────────────────────────────────────────────────
@@ -430,8 +431,10 @@ test('N6 [다시 렌더링] 409 RETRY_NOT_ALLOWED → 재조회 결과 retryable
   await openN6(page, tasksBody('failed', 'N6', 'failed', [renderTask({ status: 'failed', retryable: true })]), {
     rules: [{ method: 'POST', path: `^${JOB_URL}/render$`, status: 409, body: conflict('RETRY_NOT_ALLOWED', 'no'), times: 1 }],
   });
-  await page.getByTestId('n6-render-retry').click();
+  // 서버는 409 를 돌려줄 때 이미 retryable=false 다 — 화면은 409 직후 /tasks 를 한 번만 다시 받으므로(useJobCancellationRecheck)
+  // 서버 상태를 클릭 전에 바꿔 둔다(아래 취소 케이스와 같은 순서). 클릭 뒤에 바꾸면 재조회가 먼저 끝나 이전 값을 받는 경합이 된다
   await setSrv(page, { tasks: tasksBody('failed', 'N6', 'failed', [renderTask({ status: 'failed', retryable: false })]) });
+  await page.getByTestId('n6-render-retry').click();
   await expect(page.getByTestId('n6-render-retry-unavailable')).toBeVisible({ timeout: 10_000 });
   await expect(cancelledNotice(page)).toHaveCount(0);
 });

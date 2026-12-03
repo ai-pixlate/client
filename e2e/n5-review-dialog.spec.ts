@@ -43,9 +43,16 @@ test('확인창 — Figma 구조·실제 데이터 집계, 돌아가기는 요�
   await expect(page.getByTestId('n5-review-continue')).toHaveText('저장하러 가기');
   await expect(page.getByTestId('n5-review-group-verification-failed').locator('h3')).toHaveText('검사 실패');
 
-  // geometry — 이 fixture 는 9건(6건 이상)이다(위 총건수 「9건」과 같다 — 769c332 · 2026-11-29 규제 경고를 블록 단위로 세면서 10 → 9).
-  // 정책(a56dcca): 6건 이상이면 목록을 5번째 항목까지 보이는 높이로 제한하고 목록만 스크롤한다. 모달 높이는 내용에 맞추고(최대 710), 화면 가운데에 둔다.
-  await expect(dialog.locator('[data-review-issue]')).toHaveCount(9);
+  // 이 fixture 의 항목은 두 종류로 나눠 본다.
+  // - 일반 확인 항목 9건(규제 · 검사 실패 · 번역 실패 · 실행 실패 — 769c332 · 2026-11-29 규제 경고를 블록 단위로 세면서 10 → 9)
+  // - 실제 겹침 1건 — Section2 의 긴 caution(9104, 저장 박스 y150 h120)이 자동 높이 판정으로 5줄 ≈256px 이 되어 아래 9112(y300)와 겹친다.
+  //   겹침 확인 항목(c62390e · PM 12-01) 도입 뒤 생긴 항목이며 글꼴(로컬 · CDN Pretendard)과 무관하게 같은 측정값이다. 아래 별도 테스트가 명시적으로 검증한다.
+  const generalIssues = dialog.locator('[data-testid^="n5-review-group-"]:not([data-testid="n5-review-group-overlap"]) [data-review-issue]');
+  const overlapIssues = page.getByTestId('n5-review-group-overlap').locator('[data-review-issue]');
+  await expect(generalIssues).toHaveCount(9);
+  await expect(overlapIssues).toHaveCount(1);
+  // geometry — 6건 이상이다. 정책(a56dcca): 6건 이상이면 목록을 5번째 항목까지 보이는 높이로 제한하고 목록만 스크롤한다. 모달 높이는 내용에 맞추고(최대 710), 화면 가운데에 둔다.
+  await expect(dialog.locator('[data-review-issue]')).toHaveCount(10);
   const d = await box(page, 'n5-review-dialog');
   const viewport = page.viewportSize()!;
   expect(Math.round(d.width)).toBe(518);
@@ -76,7 +83,9 @@ test('확인창 — Figma 구조·실제 데이터 집계, 돌아가기는 요�
   await expect(page.getByTestId('n5-review-count-verification-failed')).toHaveText('2건');
   await expect(page.getByTestId('n5-review-count-empty-translation')).toHaveText('2건');
   await expect(page.getByTestId('n5-review-count-execution-failed')).toHaveText('3건');
-  await expect(page.getByTestId('n5-review-total')).toHaveText('9건');
+  await expect(page.getByTestId('n5-review-count-overlap')).toHaveText('1건');
+  // 총건수 = 일반 9 + 실제 겹침 1
+  await expect(page.getByTestId('n5-review-total')).toHaveText('10건');
   const regulatory = page.getByTestId('n5-review-group-regulatory-warning');
   await expect(regulatory).toContainText('섹션 1 -1');
   await expect(regulatory).toContainText('번역문의 표현이 금지 표현 목록에 있습니다');
@@ -86,7 +95,7 @@ test('확인창 — Figma 구조·실제 데이터 집계, 돌아가기는 요�
   await expect(page.getByTestId('n5-review-group-execution-failed')).toContainText('섹션 5 렌더링');
   // 위치 표기(Figma 1657:10490) — 실제 dialog DOM 의 모든 위치 줄이 「섹션 N -M」 또는 「섹션 N 단계」 형식이다
   const locations = await dialog.locator('[data-review-issue] p:first-child').allTextContents();
-  expect(locations).toHaveLength(9);
+  expect(locations).toHaveLength(10);
   for (const text of locations) expect(text).toMatch(/^섹션 \d+ (-[1-9]\d*|렌더링|인페인팅)$/);
   expect(locations.join(' ')).not.toMatch(/Section|Block| -0/);
 
@@ -105,6 +114,37 @@ test('확인창 — Figma 구조·실제 데이터 집계, 돌아가기는 요�
 
 // 이 spec 은 section 상태 표시만 본다. 왼쪽 section 배경 클릭 뒤 우측 패널이 움직이지 않는 것(PM 확정)은
 // e2e/n5-selection-chrome-panel-scroll.spec.ts 가 맡는다 — 여기서 패널 이동·viewport 진입을 기대하지 않는다.
+test('n5-errors fixture 의 실제 겹침 — 9104 ↔ 9112 를 양쪽 칸 · 확인창 한 번으로 알리고, 확인하면 확정한다', async ({ page }) => {
+  await reachN5(page, { mockScenario: 'n5-errors' });
+  // 판정이 끝난 뒤 본다(판정 중에는 이전 표시를 유지한다)
+  for (const id of [9104, 9112]) {
+    await expect(page.getByTestId(`n5-block-row-item-${id}`)).toHaveAttribute('data-fit-state', 'completed', { timeout: 30_000 });
+    await expect(page.getByTestId(`n5-block-row-item-${id}`).getByTestId('n5-cell-failure-overlap')).toHaveText('다른 요소와 겹칩니다');
+  }
+  // 저장 박스(9104 y150 h120 · 9112 y300)끼리는 떨어져 있다 — 자동 높이 판정 박스(9104 5줄)로만 겹친다
+  const lines = await page
+    .locator('[data-typeset-render="9104"]')
+    .evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    });
+  expect(lines).toBeGreaterThan(2); // 120px 박스(2줄 높이)를 넘는다
+
+  const posts = confirmPosts(page);
+  await page.getByTestId('n5-confirm-button').click();
+  const dialog = page.getByTestId('n5-review-dialog');
+  await expect(dialog).toBeVisible();
+  const group = page.getByTestId('n5-review-group-overlap');
+  await expect(page.getByTestId('n5-review-count-overlap')).toHaveText('1건');
+  await expect(group.locator('[data-review-issue]')).toHaveCount(1);
+  await expect(group.locator('[data-review-issue] p:first-child')).toHaveText('섹션 2 -2');
+  await expect(group).toContainText('겹친 채 결과물에 들어갑니다(겹친 곳: 섹션 2 -3).');
+  // 겹침은 확정을 막지 않는다 — 확인하면 confirm 1회
+  await page.getByTestId('n5-review-continue').click();
+  await expect.poll(() => posts.length).toBe(1);
+});
+
 test('렌더 대기 section을 누르면 그 section이 선택되고, 우측 그 section의 상태가 렌더 대기다', async ({ page }) => {
   await reachN5(page);
   await page.getByTestId('n5-fit-height').click();
@@ -207,7 +247,7 @@ test('[돌아가서 확인하기] 뒤 — 남은 항목이 [저장하러 가기]
   await expect(row).toBeVisible();
   await expect(row).toContainText('섹션 1 -1');
   await expect(row).toContainText('저장되지 않은 번역문');
-  await expect(row).toContainText('저장 이전 문장으로 들어갑니다');
+  await expect(row).toContainText('이전에 저장된 문장으로 들어갑니다.');
   // 안내는 버튼 바로 위(12)에 있고 버튼과 겹치지 않는다 · 버튼은 그대로 누를 수 있다(확인 후 진행할 수 있는 항목)
   const noticeBox = await box(page, 'n5-confirm-check-notice');
   const buttonBox = await box(page, 'n5-confirm-button');

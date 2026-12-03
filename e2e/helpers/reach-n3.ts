@@ -2,6 +2,7 @@ import { type Page, expect, test } from '@playwright/test';
 
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass } from './n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './n1-sales-site-confirm';
 
 const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -33,7 +34,7 @@ export async function reachN3(page: Page, options: { mockScenario?: string } = {
     buffer: Buffer.from(TINY_PNG_BASE64, 'base64'),
   });
   await expect(page.locator('img[alt="e2e-test.png"]')).toBeVisible();
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   if (options.mockScenario) {
     await page.evaluate((scenario) => history.replaceState(history.state, '', `?mockScenario=${scenario}`), options.mockScenario);

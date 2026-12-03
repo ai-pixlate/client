@@ -2,6 +2,7 @@ import { type Page, expect, test } from '@playwright/test';
 
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass, regulatoryClassListbox, regulatoryClassTrigger } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // N1 규제 분류 — Figma 525:3023 dropdown open(1502:21358) · OpenAPI RegulatoryClass 4종.
@@ -191,7 +192,7 @@ test.describe('규제 분류 → API enum', () => {
       // 잘 모름도 유효한 선택이라 진행을 막지 않는다
       const next = page.getByRole('button', { name: '다음', exact: true });
       await expect(next).toBeEnabled();
-      await next.click();
+      await submitN1WithoutSalesSite(page, next);
       await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
       const body = bodies.map((b) => JSON.parse(b)).find((b) => 'regulatoryClass' in b);

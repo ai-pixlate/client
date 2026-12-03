@@ -311,7 +311,7 @@ test('저장하지 않은 번역문 — [저장하러 가기]가 자동 저장�
   await expect(group.locator('h3')).toHaveText('저장되지 않은 번역문');
   await expect(page.getByTestId('n5-review-count-unsaved-translation')).toHaveText('1건');
   await expect(group).toContainText('섹션 1 -1');
-  await expect(group).toContainText('저장 이전 문장으로 들어갑니다');
+  await expect(group).toContainText('이전에 저장된 문장으로 들어갑니다.');
   // 총건수 = 보이는 항목 수(예시 숫자를 쓰지 않는다)
   const items = await dialog.locator('[data-review-issue]').count();
   await expect(page.getByTestId('n5-review-total')).toHaveText(`${items}건`);

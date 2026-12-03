@@ -215,3 +215,32 @@ test('6. 모듈 선택 연동 — 왼쪽 모듈 ↔ 오른쪽 검수 묶음으�
   await expect(page.getByTestId('n5-zoom-value')).toHaveValue('100');
   expect(await page.getByTestId('aplus-review-scroll-translated').evaluate((el) => el.scrollTop)).toBe(0);
 });
+
+test('A+ 겹침(PM 12-02) — 같은 모듈 글 위로 옮기면 두 칸에 「다른 글자와 겹칩니다」, 다른 모듈 칸은 판정하지 않는다', async ({ page }) => {
+  const writes = recordWrites(page);
+  await open(page, 'GS-01');
+  const moving = 'aplus-dev:slot2/items[1].title';
+  const target = 'aplus-dev:slot2/items[0].title';
+  await expect(row(page, moving)).toBeVisible();
+  await expect(page.getByTestId(`aplus-review-overlap-${moving}`)).toHaveCount(0);
+  await expect(page.getByTestId(`aplus-review-overlap-${target}`)).toHaveCount(0);
+  const otherModuleOverlaps = page.getByTestId('aplus-review-group-3').locator('[data-testid^="aplus-review-overlap-"]');
+  const otherBefore = await otherModuleOverlaps.count();
+
+  // 끌어서 같은 모듈의 다른 글 자리로(100% — 화면 px = 렌더 px). 구역(regions) 밖이어도 970×300 안이면 옮겨진다
+  await hit(page, moving).click();
+  const from = await renderBox(page, 2, 'items[1].title');
+  const to = await renderBox(page, 2, 'items[0].title');
+  const h = (await hit(page, moving).boundingBox())!;
+  await dragBy(page, { x: h.x + h.width / 2, y: h.y + h.height / 2 }, to.x - from.x, to.y - from.y);
+  await expect.poll(() => renderBox(page, 2, 'items[1].title')).toMatchObject({ x: to.x, y: to.y });
+
+  await expect(page.getByTestId(`aplus-review-overlap-${moving}`)).toHaveText('다른 글자와 겹칩니다');
+  await expect(page.getByTestId(`aplus-review-overlap-${target}`)).toHaveText('다른 글자와 겹칩니다');
+  // 원본 규격 겹침 문구는 쓰지 않는다 · 겹침은 넘침(경계)과 따로다
+  await expect(row(page, moving)).not.toContainText('다른 요소와 겹칩니다');
+  await expect(page.getByTestId(`aplus-review-overflow-${moving}`)).toHaveCount(0);
+  // 다른 모듈(같은 렌더 좌표를 쓰는 slot 3)의 칸은 이 겹침으로 판정되지 않는다
+  await expect(otherModuleOverlaps).toHaveCount(otherBefore);
+  expect(writes).toEqual([]);
+});

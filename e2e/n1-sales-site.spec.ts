@@ -4,13 +4,14 @@ import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
 
 // ─────────────────────────────────────────────────────────────────
 // N1 규격 선택(PRD v3.6.4 F-CH-02 · Figma 1093:10288 명칭 유지) · 판매 사이트(F-CH-12) · 확인 모달 ①.
-// 이 파일은 확인 모달을 직접 보려고 「다음부터 보지 않기」 기억이 없는 빈 브라우저로 시작한다
-// (playwright.config.ts 공통 storageState 는 기억이 있는 상태다).
+// 「다음부터 보지 않기」는 없다(PM 12-02 #54 리뷰) — 판매 사이트를 고르지 않으면 [다음]마다 모달이 뜨고 브라우저에 아무것도 저장하지 않는다.
+// 다른 spec 은 e2e/helpers/n1-sales-site-confirm.ts 로 이 모달을 실제로 거쳐 [이대로 진행]한다(저장값 · storageState 로 건너뛰지 않음).
 // ─────────────────────────────────────────────────────────────────
 
-test.use({ viewport: { width: 1920, height: 1080 }, storageState: { cookies: [], origins: [] } });
+test.use({ viewport: { width: 1920, height: 1080 } });
 
-const SKIP_KEY = 'pixlate:n1:skip-sales-site-confirm';
+/** 예전 「다음부터 보지 않기」가 쓰던 브라우저 키 — 이제 읽지도 쓰지도 않는다 */
+const LEGACY_SKIP_KEY = 'pixlate:n1:skip-sales-site-confirm';
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   'base64',
@@ -152,7 +153,8 @@ test('3. 판매 사이트 미선택이면 [다음]에서 확인 모달 ① — [
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('판매 사이트를 고르지 않았어요');
   await expect(dialog).toContainText('사이트 규칙은 검사하지 않고 국가 기준으로만 검사합니다. 이대로 진행할까요?');
-  await expect(dialog.getByRole('checkbox', { name: '다음부터 보지 않기' })).not.toBeChecked();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await expect(dialog).not.toContainText('다음부터 보지 않기');
   await expect(dialog.getByRole('button')).toHaveText(['사이트 고르기', '이대로 진행']);
 
   // [사이트 고르기] — 닫고 판매 사이트 칸으로. 작업을 만들지 않는다
@@ -162,44 +164,39 @@ test('3. 판매 사이트 미선택이면 [다음]에서 확인 모달 ① — [
   await expect(page).toHaveURL(/\/jobs\/new$/);
   expect(writes.slice(writesBefore).filter((w) => w === 'POST /jobs')).toEqual([]);
 
-  // [이대로 진행] — 기존 작업 생성 흐름. 체크하지 않았으니 기억하지 않는다
+  // [이대로 진행] — 기존 작업 생성 흐름. 브라우저에 아무것도 기억하지 않는다
   await nextButton(page).click();
   await confirmDialog(page).getByRole('button', { name: '이대로 진행' }).click();
   await expect(page).toHaveURL(/\/jobs\/1$/, { timeout: 30_000 });
   expect(writes.filter((w) => w === 'POST /jobs')).toHaveLength(1);
-  expect(await page.evaluate((key) => localStorage.getItem(key), SKIP_KEY)).toBeNull();
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('sales-site')))).toEqual([]);
   // 판매 사이트 · 규격 사이트 값은 실제 API 에 싣지 않는다
   expect(patchBodies).toHaveLength(1);
   for (const key of ['salesSite', 'site', 'channelSpecId', 'siteSpec']) expect(patchBodies[0]).not.toHaveProperty(key);
 });
 
-test('4. 「다음부터 보지 않기」는 진행을 확정할 때만 브라우저에 기억되고, 다시 접속해도 유지된다', async ({ page, context }) => {
+test('4. 확인 모달 ①은 매번 뜬다 — 예전 「다음부터 보지 않기」 저장값이 있어도 건너뛰지 않는다', async ({ page, context }) => {
+  // 이전 판에서 기억해 둔 브라우저(키가 남아 있음)로 시작해도 읽지 않는다
+  await page.addInitScript((key) => localStorage.setItem(key, '1'), LEGACY_SKIP_KEY);
   await page.goto('/jobs/new');
   await fillRequired(page);
-
-  // 체크만 하고 [사이트 고르기] — 저장하지 않는다
   await nextButton(page).click();
-  await confirmDialog(page).getByRole('checkbox', { name: '다음부터 보지 않기' }).check();
+  await expect(confirmDialog(page)).toBeVisible();
   await confirmDialog(page).getByRole('button', { name: '사이트 고르기' }).click();
-  expect(await page.evaluate((key) => localStorage.getItem(key), SKIP_KEY)).toBeNull();
+  await expect(confirmDialog(page)).toHaveCount(0);
 
-  // 다시 열면 체크가 풀려 있다. 체크 후 [이대로 진행]이면 기억한다
+  // 다시 [다음] — 또 묻는다. [이대로 진행]으로 진행해도 아무것도 새로 저장하지 않는다
   await nextButton(page).click();
-  const checkbox = confirmDialog(page).getByRole('checkbox', { name: '다음부터 보지 않기' });
-  await expect(checkbox).not.toBeChecked();
-  await checkbox.check();
   await confirmDialog(page).getByRole('button', { name: '이대로 진행' }).click();
   await expect(page).toHaveURL(/\/jobs\/1$/, { timeout: 30_000 });
-  expect(await page.evaluate((key) => localStorage.getItem(key), SKIP_KEY)).toBe('1');
-  // 계정 정보는 담지 않는다 — 키 하나에 '1'뿐
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('sales-site')))).toEqual([SKIP_KEY]);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('sales-site')))).toEqual([LEGACY_SKIP_KEY]);
 
-  // 창을 닫고 같은 브라우저로 다시 접속 — 모달 없이 진행한다
+  // 같은 브라우저로 다시 접속 — 여전히 모달이 뜬다
   await page.close();
   const again = await context.newPage();
   await again.goto('/jobs/new');
   await fillRequired(again);
   await nextButton(again).click();
-  await expect(again).toHaveURL(/\/jobs\/1$/, { timeout: 30_000 });
-  await expect(confirmDialog(again)).toHaveCount(0);
+  await expect(confirmDialog(again)).toBeVisible();
+  await expect(again).toHaveURL(/\/jobs\/new$/);
 });

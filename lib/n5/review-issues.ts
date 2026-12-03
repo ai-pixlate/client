@@ -52,8 +52,11 @@ const GROUP_ORDER: { kind: N5ReviewIssueKind; title: string; isWarning: boolean 
   { kind: 'overlap', title: '다른 요소와 겹침', isWarning: false },
 ];
 
-/** 겹침 확인 항목 문구(PM 12-01 「다른 요소와 겹칩니다」 — 상대 위치를 함께 둔다. 바꿀 때는 여기만) */
-export const N5_OVERLAP_ISSUE_MESSAGE = (otherLocation: string) => `${otherLocation}와 겹칩니다 — 확인하면 그대로 저장됩니다`;
+/** 겹침 확인 항목 문구(PM 12-02 #54 리뷰 — 상대 위치를 함께 둔다. A+ 는 같은 틀에 모듈 위치를 넣는다. 바꿀 때는 여기만) */
+export const N5_OVERLAP_ISSUE_MESSAGE = (otherLocation: string) => `겹친 채 결과물에 들어갑니다(겹친 곳: ${otherLocation}).`;
+
+/** 저장되지 않은 번역문 확인 항목 문구(PM 12-02 #54 리뷰) */
+export const N5_UNSAVED_TRANSLATION_ISSUE_MESSAGE = '이전에 저장된 문장으로 들어갑니다.';
 
 export function buildN5ReviewIssues(input: {
   sections: readonly Pick<PreviewSectionViewModel, 'id' | 'sectionOrder' | 'bucket'>[];
@@ -70,6 +73,23 @@ export function buildN5ReviewIssues(input: {
   const includedSectionIds = new Set(input.sections.filter((s) => s.bucket !== 'exclude').map((s) => s.id));
   const sectionOf = new Map(input.blocks.map((b) => [b.id, b.sectionId]));
   const seenPairs = new Set<string>();
+  /**
+   * 겹침 상대의 섹션 안 번호 — 셀 수 없으면 null(항목을 만들지 않는다). PRD F-CFM-09: 겹침은 「같은 섹션의 다른 글 박스」다.
+   * - 자기 자신 · 블록 목록에 없는 상대 · 다른 섹션 상대는 세지 않는다(내 섹션 번호에 다른 섹션 순번을 붙이거나 「-0」을 만들지 않는다).
+   * - 화면 번호(blockOrderById)를 받았으면 그 번호가 있는 상대만 — 화면에 없는 블록(번호 없음)은 결과물에서 겹칠 수 없다.
+   * - 번호는 1 이상의 정수만 쓴다.
+   * 정상 판정 경로(judgeN5FitSection)는 섹션마다 그 섹션 렌더 대상끼리만 비교하므로 다른 섹션 상대는 생기지 않는다 — 방어용이다.
+   */
+  const overlapPartnerOrder = (blockId: number, other: number): number | null => {
+    if (other === blockId) return null;
+    const mySection = sectionOf.get(blockId);
+    const otherSection = sectionOf.get(other);
+    if (mySection === undefined || otherSection === undefined || otherSection !== mySection || !includedSectionIds.has(otherSection)) return null;
+    const order = input.blockOrderById
+      ? input.blockOrderById.get(other)
+      : input.blocks.filter((b) => b.sectionId === otherSection).findIndex((b) => b.id === other) + 1;
+    return order !== undefined && Number.isInteger(order) && order >= 1 ? order : null;
+  };
   const issues: N5ReviewIssue[] = [];
   for (const section of input.sections) {
     if (section.bucket === 'exclude') continue;
@@ -106,15 +126,14 @@ export function buildN5ReviewIssues(input: {
         issues.push({ ...at, kind: 'empty-translation', message: '이대로 저장하면 해당 문장이 결과물에서 빠질 수 있습니다.' });
       }
       if (input.unsavedDraftBlockIds.has(block.id)) {
-        issues.push({ ...at, kind: 'unsaved-translation', message: '저장 이전 문장으로 들어갑니다' });
+        issues.push({ ...at, kind: 'unsaved-translation', message: N5_UNSAVED_TRANSLATION_ISSUE_MESSAGE });
       }
       for (const other of input.overlapWithById?.get(block.id) ?? []) {
-        const otherSection = sectionOf.get(other);
-        if (otherSection === undefined || !includedSectionIds.has(otherSection)) continue;
+        const otherOrder = overlapPartnerOrder(block.id, other);
+        if (otherOrder === null) continue;
         const pair = [Math.min(block.id, other), Math.max(block.id, other)].join('-');
         if (seenPairs.has(pair)) continue;
         seenPairs.add(pair);
-        const otherOrder = input.blockOrderById?.get(other) ?? sectionBlocks.findIndex((b) => b.id === other) + 1;
         issues.push({ ...at, kind: 'overlap', message: N5_OVERLAP_ISSUE_MESSAGE(`섹션 ${section.sectionOrder} -${otherOrder}`) });
       }
     });

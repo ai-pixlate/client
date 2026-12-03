@@ -3,6 +3,7 @@ import { type Page, expect, test } from '@playwright/test';
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // N1 판매 사이트 서버 저장 연결(BE 12-01 제안 계약 · 실서버 미배포) — Chromium · Mock.
@@ -103,7 +104,8 @@ test('N2 중단 뒤 복원한 값을 해제하면 PATCH salesSite: null', async 
   const patches = recordPatches(page);
   await saveAndReturnToN1(page, patches);
   await salesSite(page).selectOption('');
-  await page.getByRole('button', { name: '다음' }).click();
+  // 해제하면 미선택 — 확인 모달 ①을 실제로 거쳐 진행한다
+  await submitN1WithoutSalesSite(page);
   await page.waitForURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   expect(patches.at(-1)?.salesSite).toBeNull();
 });
@@ -117,7 +119,8 @@ test('목록 조회 실패는 빈 목록과 다르게 안내하고 다시 불러
   await expect(page.getByTestId('n1-sales-site-note-list-empty')).toHaveCount(0);
   await expect(salesSite(page).locator('option')).toHaveText(['선택 안 함']);
   await expect(page.getByTestId('n1-sales-site-retry')).toBeVisible();
-  await page.getByRole('button', { name: '다음' }).click();
+  // 고르지 않았으므로 확인 모달 ①을 실제로 거쳐 진행한다
+  await submitN1WithoutSalesSite(page);
   await page.waitForURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   expect(Object.hasOwn(creates[0], 'salesSite')).toBe(false);
   expect(Object.hasOwn(patches.at(-1)!, 'salesSite')).toBe(false);

@@ -87,7 +87,8 @@ export function aplusImageDiagnostics(model: AplusRenderModel, resolve: AplusIma
 const toInk = (b: AplusBox): InkBounds => ({ left: b.x, top: b.y, right: b.x + b.w, bottom: b.y + b.h });
 const toBounding = (b: AplusBox) => ({ x: b.x, y: b.y, width: b.w, height: b.h });
 
-function intersects(a: AplusBox, b: AplusBox): boolean {
+/** 두 상자가 넓이를 갖고 겹치는가 — 변이 맞닿기만 하면 겹침이 아니다(겹침 판정 lib/aplus/overlap.ts 도 같은 기준) */
+export function aplusBoxesIntersect(a: AplusBox, b: AplusBox): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
@@ -118,11 +119,11 @@ export function aplusVisualDiagnostics(model: AplusRenderModel, measured: Record
     for (const o of texts) {
       const or = measured[o.id];
       if (o.id <= e.id || !or) continue;
-      if (intersects(r, or)) out.push({ code: 'box_overlap', field: e.field, message: `${o.field} 글과 겹침` });
+      if (aplusBoxesIntersect(r, or)) out.push({ code: 'box_overlap', field: e.field, message: `${o.field} 글과 겹침` });
     }
     for (const o of obstacles) {
       if (e.overlay && o.photo) continue;
-      if (intersects(r, o.box)) out.push({ code: 'element_overlap', field: e.field, message: `${o.name} 와 겹침` });
+      if (aplusBoxesIntersect(r, o.box)) out.push({ code: 'element_overlap', field: e.field, message: `${o.name} 와 겹침` });
     }
   }
   return out;
