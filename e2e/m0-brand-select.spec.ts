@@ -105,7 +105,7 @@ test('검색 — 한글·영문명, 0건이면 Empty State · 조건을 지우�
   await expect(card(page, 102)).toBeVisible();
 });
 
-test('국가 필터 · 전체선택 · 카드 checkbox 가 없다(PM 12-02) · 실서버와 같은 기본 상태에서는 카드 본문이 이동하지 않고 삭제도 없다', async ({ page }) => {
+test('국가 필터 · 전체선택 · 카드 checkbox 가 없다(PM 12-02) · 카드 본문은 그 브랜드 M1 링크이고 삭제는 없다', async ({ page }) => {
   const writes = recordWrites(page);
   await page.goto(MULTI);
   await expect(card(page, 101)).toBeVisible();
@@ -116,10 +116,8 @@ test('국가 필터 · 전체선택 · 카드 checkbox 가 없다(PM 12-02) · �
   await expect(page.getByTestId('m0-search')).toBeVisible();
   await expect(page.getByTestId('m0-sort')).toHaveValue('newest');
 
-  // 브랜드별 보관함 조회 배포 전(BRAND_ARCHIVE_SERVER_RELEASED=false) — 본문 링크를 만들지 않는다
-  await expect(page.getByTestId('brand-card-link-101')).toHaveCount(0);
-  await page.getByTestId('brand-card-slot-101').click();
-  await expect(page).toHaveURL(/\/brand\/select/);
+  // 본문은 그 브랜드 M1 링크다(이동은 e2e/brand-archive-navigation.spec.ts)
+  await expect(page.getByTestId('brand-card-link-101')).toHaveAttribute('href', '/archive?brandId=101');
 
   await expect(page.getByRole('button', { name: /삭제/ })).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
