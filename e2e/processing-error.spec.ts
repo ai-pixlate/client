@@ -48,7 +48,7 @@ const currentStep = (page: Page) => page.getByRole('navigation', { name: '작업
 const CASES = [
   {
     step: 'N2',
-    label: '분석중',
+    label: '분석 중',
     heading: '이미지 분석',
     section: 'ANALYSIS STATUS',
     title: '분석을 완료하지 못했습니다',
