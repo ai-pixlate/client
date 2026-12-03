@@ -13,7 +13,7 @@ test.skip(({ browserName }) => browserName !== 'chromium', 'S0 검증은 Chromiu
 test.use({ viewport: { width: 1920, height: 1080 } });
 
 const STEPS = ['N1', 'N2', 'N3', 'N4', 'N5', 'N6'] as const;
-const LABELS = ['정보 입력', '분석중', '섹션 확인', '번역 중', '검수', '저장'];
+const LABELS = ['정보 입력', '분석 중', '섹션 확인', '번역 중', '검수', '저장'];
 
 async function openStep(page: Page, step: (typeof STEPS)[number]) {
   if (step === 'N1') {
