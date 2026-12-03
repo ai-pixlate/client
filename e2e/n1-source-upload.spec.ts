@@ -4,6 +4,7 @@ import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { MOCK_UPLOAD_FAIL_ONCE_MARKER } from '@/lib/msw/handlers';
 import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { salesSiteConfirmDialog, submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 const SUNSCREEN_CATEGORY_ID = mockMasterCategories.find((c) => c.path === '선케어 > 선크림')!.id;
 
@@ -170,7 +171,7 @@ test.describe('N1 실제 원본 업로드 — draft-first', () => {
     const b = png('b.png', 2);
     await addFiles(page, [a, b]);
 
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
     await expect.poll(() => summarize(calls).includes(`POST ${JOB_PATH}/analyze`)).toBe(true);
 
@@ -227,7 +228,7 @@ test.describe('N1 실제 원본 업로드 — draft-first', () => {
     await fillRequired(page);
     await addFiles(page, [png('a.png', 1)]);
 
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
     await expect.poll(() => summarize(calls).includes(`POST ${JOB_PATH}/analyze`)).toBe(true);
     expect(summarize(calls)).toEqual(['POST /jobs', `POST ${UPLOAD_PATH}`, `PATCH ${JOB_PATH}`, `POST ${JOB_PATH}/analyze`]);
@@ -242,7 +243,7 @@ test.describe('N1 실제 원본 업로드 — draft-first', () => {
     const failName = `b${MOCK_UPLOAD_FAIL_ONCE_MARKER}.png`;
     await addFiles(page, [png('a.png', 1), png(failName, 2), png('c.png', 3)]);
 
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     const failedCard = page.getByTestId('n1-source-upload-failed');
     await expect(failedCard).toHaveCount(1);
     await expect(failedCard).toContainText('업로드 실패');
@@ -262,7 +263,7 @@ test.describe('N1 실제 원본 업로드 — draft-first', () => {
     expect(writesOf(calls)[2].form!.map((f) => f.name)).toEqual([failName]);
 
     // 다음 — 성공 파일은 다시 올리지 않고, 서버 순서(a,c,b)를 화면 순서(a,b,c)로 맞춘 뒤 analyze
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
     await expect.poll(() => summarize(calls).includes(`POST ${JOB_PATH}/analyze`)).toBe(true);
     expect(summarize(calls)).toEqual([
@@ -285,7 +286,7 @@ test.describe('N1 실제 원본 업로드 — draft-first', () => {
     await fillRequired(page);
     const failName = `b${MOCK_UPLOAD_FAIL_ONCE_MARKER}.png`;
     await addFiles(page, [png('a.png', 1), png(failName, 2), png('c.png', 3)]);
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     await expect(page.getByTestId('n1-source-upload-failed')).toHaveCount(1);
 
     // a.png는 서버 업로드 완료 — 삭제하면 DELETE /source-images/{id}
@@ -301,7 +302,7 @@ test.describe('N1 실제 원본 업로드 — draft-first', () => {
     const order = await screenOrder(page);
     expect(order).toEqual([failName, 'c.png']);
 
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
     await expect.poll(() => summarize(calls).includes(`POST ${JOB_PATH}/analyze`)).toBe(true);
     expect(summarize(calls).filter((c) => c === 'POST /jobs')).toHaveLength(1);
@@ -317,14 +318,14 @@ test.describe('N1 실제 원본 업로드 — draft-first', () => {
       png('ok.png', 1),
       { name: 'reject.webp', mimeType: 'image/webp', buffer: Buffer.from('RIFF') },
     ]);
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     await expect(page.getByTestId('n1-source-upload-failed')).toContainText('지원하지 않는 형식');
 
     await page.getByRole('button', { name: 'reject.webp 삭제' }).click();
     await expect(page.getByTestId('n1-source-upload-failed')).toHaveCount(0);
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
 
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
     await expect.poll(() => summarize(calls).includes(`POST ${JOB_PATH}/analyze`)).toBe(true);
     expect(summarize(calls).filter((c) => c === `POST ${UPLOAD_PATH}`)).toHaveLength(1);
@@ -340,7 +341,7 @@ test.describe('N1 실제 원본 업로드 — draft-first', () => {
     await page.locator('#image-upload').setInputFiles([second]);
     await expect(page.locator('img[alt="same.png"]')).toHaveCount(2);
 
-    await page.getByRole('button', { name: '다음' }).click();
+    await submitN1WithoutSalesSite(page);
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
     await expect.poll(() => summarize(calls).includes(`POST ${JOB_PATH}/analyze`)).toBe(true);
     const uploads = calls.filter((c) => c.method === 'POST' && c.path === UPLOAD_PATH);
@@ -431,9 +432,9 @@ test.describe('Job 생성 시점 — [다음] 전에는 Job·서버 원본이 �
     await fillRequired(page);
     await expectNoServerWrites(calls);
 
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await page.getByRole('button', { name: `${failName} 다시 시도` }).click();
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
     await expect.poll(() => summarize(calls).includes(`POST ${JOB_PATH}/analyze`)).toBe(true);
 
@@ -470,13 +471,19 @@ test.describe('Job 생성 시점 — [다음] 전에는 Job·서버 원본이 �
     await addFiles(page, [png('a.png', 1)]);
     await fillRequired(page);
 
-    // 리렌더 전 같은 task 안의 연속 클릭 + 처리 중 추가 클릭
-    await page.evaluate(() => {
-      const button = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === '다음')!;
-      button.click();
-      button.click();
-      button.click();
-    });
+    // 리렌더 전 같은 task 안의 연속 클릭 — 판매 사이트를 고르지 않아 확인 모달 ①이 한 번 뜰 뿐 작업을 만들지 않는다
+    const clickThrice = (label: string) =>
+      page.evaluate((text) => {
+        const button = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!;
+        button.click();
+        button.click();
+        button.click();
+      }, label);
+    await clickThrice('다음');
+    await expect(salesSiteConfirmDialog(page)).toHaveCount(1);
+    expect(countOf(calls, 'POST', '/jobs')).toBe(0);
+    // [이대로 진행]도 같은 task 안 연속 클릭 + 처리 중 추가 클릭 — 생성은 한 번
+    await clickThrice('이대로 진행');
     await expect(page.getByRole('button', { name: '생성 중...' })).toBeDisabled();
     // 처리 중에는 나가기(로고)를 눌러도 확인창도 이동도 없다
     await exitButton(page).click();
@@ -527,7 +534,7 @@ test.describe('N1 나가기 — 작업 유무에 따른 이탈', () => {
     const failName = `a${MOCK_UPLOAD_FAIL_ONCE_MARKER}.png`;
     await addFiles(page, [png(failName, 1)]);
     await fillRequired(page);
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await expect(page.getByRole('button', { name: `${failName} 다시 시도` })).toBeVisible();
     await expect(page).toHaveURL(/\/jobs\/new/);
     return failName;
@@ -553,7 +560,7 @@ test.describe('N1 나가기 — 작업 유무에 따른 이탈', () => {
     await page.goto(`/jobs/new?brandId=${MOCK_BRAND_ID}`);
     await addFiles(page, [png('a.png', 1)]);
     await fillRequired(page);
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await page.waitForFunction(() => (window as unknown as { __createCalled: boolean }).__createCalled);
     // 응답 전 — 로고를 눌러도 확인창도 이동도 없다
     await exitButton(page).click();

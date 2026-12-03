@@ -3,6 +3,7 @@ import { type Page, type Request, expect, test } from '@playwright/test';
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 import { pickRegulatoryClass, regulatoryClassTrigger } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // N2·N4 오류 화면 [중단] — POST /jobs/{jobId}/abort(API-JOB-07) · Chromium · Mock.
@@ -68,7 +69,7 @@ async function fillAndSubmitN1(page: Page, productName: string) {
   await page.getByRole('checkbox', { name: /외부 AI 서비스로 전송됨을 확인했습니다/ }).check();
   await pickRegulatoryClass(page, '화장품');
   await page.getByLabel('파일 선택').setInputFiles({ name: 'abort-source.png', mimeType: 'image/png', buffer: Buffer.from(TINY_PNG_BASE64, 'base64') });
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await page.waitForURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   return picked;
 }
@@ -159,7 +160,7 @@ test('N2 오류 → [중단] → 같은 작업 N1 복원 → 다시 진행해도
   // 다시 진행 — POST /jobs 없이 같은 작업에 PATCH · analyze, 원본을 다시 올리지 않는다
   await page.getByRole('checkbox', { name: /외부 AI 서비스로 전송됨을 확인했습니다/ }).check();
   const before = log.writes.length;
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await page.waitForURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   const after = log.writes.slice(before);
   expect(after).not.toContain('POST /jobs');
@@ -285,7 +286,7 @@ test('N1 복귀 후 원본 추가·삭제는 서버에 반영된 뒤에만 analy
 
   await page.getByRole('checkbox', { name: /외부 AI 서비스로 전송됨을 확인했습니다/ }).check();
   const before = log.writes.length;
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await page.waitForURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
   const all = log.writes;
   const after = all.slice(before);

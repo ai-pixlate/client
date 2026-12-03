@@ -13,14 +13,12 @@ import { isImeComposingKeyEvent } from '../app/jobs/new/_lib/ime.ts';
 import { N1_SIZE_CHANGE_BLOCK_LINES, getN1MissingFields, getN1SubmitBlockMessages, isN1Ready, resolveN1BrandId } from '../app/jobs/new/_lib/n1-readiness.ts';
 import { INITIAL_SIZE_SELECTION, SITE_SPEC_OPTIONS, isSiteSpecEnabled, sanitizeSizeInput, sizeSelectionReducer } from '../app/jobs/new/_lib/size-selection.ts';
 import {
-  SALES_SITE_CONFIRM_SKIP_KEY,
   buildSalesSitePatchFields,
   isSalesSiteSaved,
   needsSalesSiteConfirm,
   parseSalesSite,
-  readSalesSiteConfirmSkipped,
-  writeSalesSiteConfirmSkipped,
 } from '../app/jobs/new/_lib/sales-site.ts';
+import * as salesSiteModule from '../app/jobs/new/_lib/sales-site.ts';
 
 let pass = 0;
 let fail = 0;
@@ -183,17 +181,9 @@ check('판매 사이트를 골라도 규격 탭은 그대로(원본 유지)', sy
 check('미선택으로 되돌려도 사이트 칸은 그대로', sizeSelectionReducer(synced, { type: 'applySalesSite', salesSite: null }) === synced);
 check('규격을 골라도 판매 사이트를 정하는 액션은 없다(사이트 칸만 바뀜)', sizeSelectionReducer(changed, { type: 'selectSite', site: 'amazon' }).site === 'amazon');
 check('저장 계약 전에는 PATCH에 판매 사이트 필드를 싣지 않는다', Object.keys(buildSalesSitePatchFields('amazon')).length === 0 && !isSalesSiteSaved());
-check('미선택 + 기억 없음이면 확인 모달', needsSalesSiteConfirm(null, false));
-check('미선택 + 다음부터 보지 않기면 모달 없음', !needsSalesSiteConfirm(null, true));
-check('판매 사이트를 골랐으면 모달 없음', !needsSalesSiteConfirm('amazon', false));
-const memory = new Map();
-const storage = { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v) };
-check('처음에는 기억 없음', !readSalesSiteConfirmSkipped(storage));
-writeSalesSiteConfirmSkipped(storage);
-check('기억은 계정 정보 없이 키 하나만 둔다', readSalesSiteConfirmSkipped(storage) && [...memory.keys()].join() === SALES_SITE_CONFIRM_SKIP_KEY);
-const blocked = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } };
-writeSalesSiteConfirmSkipped(blocked);
-check('저장소를 쓸 수 없으면 기억 없음으로 본다(모달이 다시 뜬다)', !readSalesSiteConfirmSkipped(blocked) && !readSalesSiteConfirmSkipped(null));
+check('미선택이면 확인 모달 — 매번(「다음부터 보지 않기」 없음 · PM 12-02)', needsSalesSiteConfirm(null));
+check('판매 사이트를 골랐으면 모달 없음', !needsSalesSiteConfirm('amazon'));
+check('건너뛰기 기억 함수를 두지 않는다(브라우저 저장 · 읽기 없음)', !('readSalesSiteConfirmSkipped' in salesSiteModule) && !('writeSalesSiteConfirmSkipped' in salesSiteModule) && !('SALES_SITE_CONFIRM_SKIP_KEY' in salesSiteModule));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

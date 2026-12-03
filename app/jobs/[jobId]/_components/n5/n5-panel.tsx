@@ -49,6 +49,8 @@ import type { N5ViewMode } from '@/lib/n5/viewport';
 import { isUnexpectedConfirmStep } from '@/lib/n5/confirm-response';
 import {
   editTranslationDraft,
+  previewRetryBlockedReason,
+  sectionIdsWithUnsavedDrafts,
   type TranslationDraft,
 } from '@/lib/n5/failed-drafts';
 import { useModalDialog } from '@/app/_components/use-modal-dialog';
@@ -291,6 +293,8 @@ const CELL_STATUS_TEXT = {
   imageBoundary: '글자가 이미지 밖으로 잘립니다',
   // 겹침(자리 맞춤 판정) — PM 12-01 확정 문구 「⚠ 다른 요소와 겹칩니다」(⚠ 는 CellFailureMessage 의 AlertGlyph 하나). 확정을 막지 않고 확인창에서 확인한다
   overlap: '다른 요소와 겹칩니다',
+  // A+ 모듈 글끼리 겹침(PM 12-02 · lib/aplus/overlap.ts APLUS_TEXT_OVERLAP_MESSAGE) — 원본 규격 겹침 문구와 따로 둔다. 개발 검수 화면만 쓴다
+  textOverlap: '다른 글자와 겹칩니다',
 } as const;
 
 export function CellFailureMessage({ kind }: { kind: keyof typeof CELL_STATUS_TEXT }) {
@@ -540,9 +544,9 @@ function TranslationEditor({
                 {previewFailure && (
                   <>
                     <CellFailureMessage kind="preview" />
-                    {/* 마지막으로 성공한 미리보기를 그대로 보이고 있다 — 지금 화면이 수정 전 결과임을 알린다 */}
+                    {/* 서버가 마지막으로 만든 미리보기를 그대로 보이고 있다(입력 중 로컬 조판은 서버 이미지 재생성이 아니다) */}
                     <p data-testid={`n5-block-preview-stale-${block.id}`} className="pl-5 text-[12px] leading-[normal] font-light tracking-[-0.48px] text-[#707070]">
-                      왼쪽 미리보기는 수정 전 결과입니다
+                      마지막으로 생성된 미리보기를 표시하고 있습니다.
                     </p>
                   </>
                 )}
@@ -587,12 +591,15 @@ function TranslationEditor({
             {/* 미리보기 갱신 실패의 [다시 시도] — [확인] 옆(Figma 1244:8238). 미리보기만 다시 그린다 — 서버 저장·재검사는 [확인]에서만이다.
                 계약상 재시도는 실패한 렌더 task 를 다시 도는 것(API-JOB-06, 서버에 저장된 입력)뿐이다. 「저장하지 않은 입력값으로 서버 미리보기를
                 다시 그리는」 계약은 없어 지원하지 않는다(미리보기 전용 요청 없음 — BE 계약 대기). 입력 중인 글은 왼쪽 로컬 조판에 이미 보인다.
-                번역 실패 칸에는 재시도 버튼을 두지 않는다 — 번역 재시도는 이후 기능이다(PM) */}
+                번역 실패 칸에는 재시도 버튼을 두지 않는다 — 번역 재시도는 이후 기능이다(PM).
+                PM 12-02 — [다시 시도]는 서버에 마지막으로 저장된 번역문을 다시 렌더한다. 저장하지 않은 초안이 있거나 저장 중이면 막는다
+                (초안을 자동 저장 · PATCH 하지 않는다). 초안을 저장값으로 되돌리거나 [확인] 저장이 성공하면 다시 서버 retryable·taskId 로 판단한다 */}
             {previewFailure && (
                 <TaskRetryButton
                   label="다시 시도"
                   testId={`n5-block-preview-retry-${block.id}`}
                   target={previewFailure}
+                  blockedReason={previewRetryBlockedReason({ hasUnsavedDraft: isDirty, saving: isSaving })}
                   // 새 재렌더 시도를 이 칸의 재렌더로 이어 추적한다(「재렌더링 중…」 → 끝나면 미리보기 재조회)
                   onRetried={(task) => {
                     if (task.taskId != null) {
@@ -1220,6 +1227,8 @@ export function N5Panel({
     }),
   );
   const returnedIssues = reviewReturned && !allSectionsExcluded ? buildIssuesNow(renderUnsavedDraftIds) : [];
+  // 섹션 안내의 [미리보기 다시 시도]도 서버 저장값만 다시 렌더한다 — 그 섹션에 미저장 초안이 있으면 막는다(PM 12-02)
+  const unsavedDraftSectionIds = sectionIdsWithUnsavedDrafts(translationDrafts, blocks);
   // 저장하지 않은 번역문이 남은 채 새로고침 · 창 닫기 → 브라우저 기본 경고(문구는 브라우저가 정함, PRD v3.6.6 F-CFM-02).
   // 작업 나가기(뒤로 가기 · 상단 메뉴)는 F-JOB-07 확인창이 맡는다 — 이 경고는 페이지를 떠나는 경우만이다
   const hasUnsavedDrafts = renderUnsavedDraftIds.size > 0;
@@ -1480,6 +1489,10 @@ export function N5Panel({
                   sectionOrder={group.sectionOrder}
                   status={sectionStatusById.get(group.sectionId) as SectionStatusViewModel}
                   trackedRerenderTaskIds={trackedRerenderTaskIds}
+                  previewRetryBlockedReason={previewRetryBlockedReason({
+                    hasUnsavedDraft: unsavedDraftSectionIds.has(group.sectionId),
+                    saving: false,
+                  })}
                 />
               )}
               {/* 9/23 디테일 보정 — block 카드 사이 간격을 이전 gap-4(16px)에서

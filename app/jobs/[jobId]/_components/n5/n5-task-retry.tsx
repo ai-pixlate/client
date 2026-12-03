@@ -16,6 +16,7 @@ import { pixlateKeys, refreshN5Snapshot, useN5TaskStatusQuery } from '@/lib/quer
 //   → 끝나면(done·failed·cancelled·목록에서 사라짐) /blocks·/preview 를 한 쌍으로 다시 받고 /tasks 를 갱신한다
 //   요청 실패(409 등)·재시도 실패 → 서버가 주는 실패 상태가 그대로 남는다
 // 미리보기 갱신 실패·섹션 렌더 실패는 각자의 자리와 상태를 그대로 두고 이 버튼만 같이 쓴다.
+// 재시도는 서버에 마지막으로 저장된 입력을 다시 렌더한다(PM 12-02) — 그 칸에 저장하지 않은 초안이 있으면 호출한 자리가 blockedReason 으로 막는다.
 // 번역 실패 칸에는 [다시 시도]를 두지 않는다(이후 기능 — n5-panel.tsx). 인페인팅은 재시도 계약이 없어 버튼이 없다.
 // ─────────────────────────────────────────────────────────────────
 
@@ -25,7 +26,7 @@ export function N5TaskRetryProvider({ jobId, children }: { jobId: string; childr
   return <N5JobIdContext.Provider value={jobId}>{children}</N5JobIdContext.Provider>;
 }
 
-function useN5TaskRetry(target: RetryTarget | null, onRetried?: (task: ApiJobAsyncTaskItem) => void) {
+function useN5TaskRetry(target: RetryTarget | null, blocked: boolean, onRetried?: (task: ApiJobAsyncTaskItem) => void) {
   const jobId = useContext(N5JobIdContext);
   const queryClient = useQueryClient();
   const [trackedTaskId, setTrackedTaskId] = useState<number | null>(null);
@@ -53,7 +54,8 @@ function useN5TaskRetry(target: RetryTarget | null, onRetried?: (task: ApiJobAsy
   }, [finishedTaskId, jobId, queryClient]);
 
   const busy = mutation.isPending || trackedTaskId != null;
-  const canRetry = jobId != null && target != null && target.retryable && target.taskId != null && !busy;
+  // blocked — 호출한 자리가 지금 재시도를 막는다(예: 미저장 초안). 재시도는 서버에 저장된 입력만 다시 돌리므로 초안을 저장하지도 보내지도 않는다
+  const canRetry = jobId != null && target != null && target.retryable && target.taskId != null && !busy && !blocked;
   const retry = () => {
     if (!canRetry || !target) return;
     mutation.mutate(target.taskId, {
@@ -79,6 +81,7 @@ export function TaskRetryButton({
   testId,
   target,
   onRetried,
+  blockedReason,
 }: {
   label: string;
   testId: string;
@@ -86,16 +89,20 @@ export function TaskRetryButton({
   target: RetryTarget | null;
   /** 재시도 요청이 받아들여진 뒤(새 시도) — 같은 칸의 재렌더 추적을 새 taskId 로 잇는 데 쓴다 */
   onRetried?: (task: ApiJobAsyncTaskItem) => void;
+  /** 재시도를 막는 사유(있으면 비활성 · title 로 안내). 서버 retryable · taskId · 진행 상태 판단은 그대로 함께 본다 */
+  blockedReason?: string | null;
 }) {
-  const { canRetry, busy, retry, failed } = useN5TaskRetry(target, onRetried);
+  const blocked = blockedReason != null;
+  const { canRetry, busy, retry, failed } = useN5TaskRetry(target, blocked, onRetried);
   return (
     <button
       type="button"
       data-testid={testId}
       data-retry-state={busy ? 'retrying' : failed ? 'request-failed' : 'idle'}
+      data-retry-blocked={blocked || undefined}
       disabled={!canRetry}
       aria-busy={busy || undefined}
-      title={canRetry || busy ? undefined : '다시 시도할 수 없습니다.'}
+      title={canRetry || busy ? undefined : (blockedReason ?? '다시 시도할 수 없습니다.')}
       onClick={(e) => {
         e.stopPropagation();
         retry();

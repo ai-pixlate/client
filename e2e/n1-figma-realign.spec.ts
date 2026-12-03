@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { salesSiteConfirmDialog, submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // N1 Figma 재정합 — 카테고리 창 고정 크기·단별 스크롤(1094:10968), 사이즈 선택 구조(1093:10288),
@@ -357,7 +358,7 @@ test.describe('사이즈 선택 — Figma 1093:10288', () => {
     await page.getByRole('tab', { name: '사이즈 변경' }).click();
     await page.getByRole('tab', { name: '원본 유지' }).click();
     await expect(page.locator('#n1-size-error')).toHaveCount(0);
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await expect(page).toHaveURL(/\/jobs\/1$/, { timeout: 30_000 });
     expect(patches).toHaveLength(1);
     expect(patches[0].specType).toBe('original');
@@ -388,7 +389,11 @@ test.describe('[다음] — 보관함에서 진입(brandId 는 GET /brands 로 �
     await expect(nextButton(page)).toBeDisabled();
     await fillRequired(page);
     await expect(nextButton(page)).toBeEnabled();
+    // [다음] 두 번 눌러도 확인 모달 ①은 하나 · 작업은 만들지 않는다 → [이대로 진행]으로 POST /jobs 1회
     await nextButton(page).dblclick();
+    await expect(salesSiteConfirmDialog(page)).toHaveCount(1);
+    expect(posts).toHaveLength(0);
+    await salesSiteConfirmDialog(page).getByRole('button', { name: '이대로 진행' }).click();
     await expect(page).toHaveURL(/\/jobs\/1$/, { timeout: 30_000 });
     expect(posts).toHaveLength(1);
     expect(JSON.parse(posts[0])).toEqual({ brandId: 101 });
@@ -454,7 +459,7 @@ test('analyze 뒤 화면 이동이 늦어도 [다음]을 다시 보낼 수 없�
   await nextButton(page).hover();
   await nextButton(page).focus();
   await expect(page.getByTestId('n1-next-tooltip')).toHaveCount(0);
-  await nextButton(page).click();
+  await submitN1WithoutSalesSite(page, nextButton(page));
   const pending = page.getByRole('button', { name: '생성 중...' });
   await expect(pending).toBeDisabled();
   await page.waitForTimeout(500);

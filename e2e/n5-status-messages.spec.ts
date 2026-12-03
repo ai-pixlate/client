@@ -65,11 +65,11 @@ test('C 미리보기 실패 — 이 칸 저장의 재렌더가 실패하면 「�
   await page.getByTestId('n5-block-save-9102').click();
   await expect(row(page, 9102).getByTestId('n5-cell-failure-preview')).toHaveText('미리보기를 갱신하지 못했습니다', { timeout: 20_000 });
   // 마지막으로 성공한 미리보기를 유지하고 있음을 알린다 · [다시 시도]와 [확인]이 함께 남는다
-  await expect(row(page, 9102).getByTestId('n5-block-preview-stale-9102')).toHaveText('왼쪽 미리보기는 수정 전 결과입니다');
+  await expect(row(page, 9102).getByTestId('n5-block-preview-stale-9102')).toHaveText('마지막으로 생성된 미리보기를 표시하고 있습니다.');
   await expect(page.getByTestId('n5-block-preview-retry-9102')).toHaveText('다시 시도');
   await expect(page.getByTestId('n5-block-preview-retry-9102')).toBeEnabled(); // 재렌더 task 의 retryable=true
   await expect(page.getByTestId('n5-block-save-9102')).toBeVisible();
-  // 저장하지 않은 수정이 있어도 [다시 시도]는 미리보기 재시도만 보낸다 — 서버 저장(PATCH)·재검사는 [확인]에서만이다
+  // 저장하지 않은 수정이 있으면 [다시 시도]는 막힌다(PM 12-02 — 서버에 저장된 문장만 다시 렌더한다). 서버 저장(PATCH)·재시도 요청 모두 없다
   const writes: string[] = [];
   page.on('request', (req) => {
     const path = new URL(req.url()).pathname;
@@ -78,10 +78,9 @@ test('C 미리보기 실패 — 이 칸 저장의 재렌더가 실패하면 「�
   });
   await page.getByTestId('n5-block-editor-9102').fill('실패유도 문장 다시');
   await expect(page.getByTestId('n5-block-unsaved-9102')).toBeVisible();
-  await page.getByTestId('n5-block-preview-retry-9102').click();
-  await expect.poll(() => writes).toContain('RETRY');
+  await expect(page.getByTestId('n5-block-preview-retry-9102')).toBeDisabled();
   await page.waitForTimeout(500);
-  expect(writes.filter((w) => w.startsWith('PATCH'))).toEqual([]);
+  expect(writes).toEqual([]);
   // 입력은 그대로 남고 「저장하지 않은 수정」도 그대로다
   await expect(page.getByTestId('n5-block-editor-9102')).toHaveValue('실패유도 문장 다시');
   await expect(page.getByTestId('n5-block-unsaved-9102')).toBeVisible();
