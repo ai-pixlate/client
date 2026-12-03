@@ -65,8 +65,9 @@ function toRequest(m: AplusModuleValue): AplusInternalRenderRequest {
 }
 
 async function openRenderer(page: Page) {
-  // 글꼴 CDN 같은 외부 요청에 토큰이 실리지 않게 내부 경로 요청에만 붙인다
-  await page.route('**/internal/**', (r) => r.continue({ headers: { ...r.request().headers(), [TOKEN_HEADER]: TOKEN } }));
+  // 글꼴 CDN·이미지 같은 다른 요청(외부의 /internal/ 경로 포함)에 토큰이 실리지 않게 이 서버의 내부 경로에만 붙인다
+  const origin = new URL(test.info().project.use.baseURL!).origin;
+  await page.route((u) => u.origin === origin && u.pathname.startsWith('/internal/'), (r) => r.continue({ headers: { ...r.request().headers(), [TOKEN_HEADER]: TOKEN } }));
   const response = await page.goto(ROUTE);
   expect(response?.status()).toBe(200);
   await expect(page.locator('html')).toHaveAttribute('data-internal-render', 'ready');
