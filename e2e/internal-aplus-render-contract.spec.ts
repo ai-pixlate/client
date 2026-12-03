@@ -90,8 +90,8 @@ const REQ_2A = (patch: { head?: Text['layoutAdjust']; bullet?: Text['layoutAdjus
   );
 
 async function open(page: Page, before?: () => Promise<void>) {
-  // 토큰은 같은 출처(FE 서버) 요청에만 붙는다 — 이 spec 은 외부 요청을 하지 않는다
-  await page.setExtraHTTPHeaders({ 'x-pixlate-internal-render': TOKEN });
+  // 글꼴 CDN 같은 외부 요청에 토큰이 실리지 않게 내부 경로 요청에만 붙인다
+  await page.route('**/internal/**', (r) => r.continue({ headers: { ...r.request().headers(), 'x-pixlate-internal-render': TOKEN } }));
   await before?.();
   expect((await page.goto('/internal/aplus-render'))?.status()).toBe(200);
   await expect(page.locator('html')).toHaveAttribute('data-internal-render', 'ready');
