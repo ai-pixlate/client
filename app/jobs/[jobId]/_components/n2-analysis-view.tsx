@@ -10,14 +10,13 @@ import { useDisplayedProgress } from './processing/use-displayed-progress';
 // 레이아웃(rail/헤더/회색 패널/비주얼/로그/progress)은 N4와 같아 ./processing/processing-stage-layout.tsx로
 // 뺐다. 이 파일에는 N2 고유의 것만 남는다:
 // - copy(화면명/로그/단계 라벨/안내문 텍스트)
-// - N2의 backend stage(ocr/section/verify)·analysisProgress → 사용자 단계 묶음(01·02·03) 상태 해석
+// - N2의 backend stage(ocr/section/verify)·analysisProgress → 사용자 단계 묶음(01·02) 상태 해석
 // - 관측 단계 → 표시 % 상한(숫자 자체는 ./processing/use-displayed-progress.ts)
 //
-// 사용자 단계는 Figma 묶음 3개다(01 = 콘텐츠 영역 나누기·전체 텍스트 인식·문단별 역할 파악 / 02 / 03).
+// 사용자 단계는 묶음 2개다(01 = 콘텐츠 영역 나누기·전체 텍스트 인식·문단별 역할 파악 / 02 = 규제·현지 적합성 확인).
+// 제품 라벨 판정은 N4 에서 하므로 N2 목록에 두지 않는다(BE 12/3 확정 · 2f36a0d app/flows/downstream.py — Figma 3묶음과 다르다).
 // 묶음 안에 label 이 여러 줄이어도 번호·dot·상태 글자는 하나이고, 「진행 중」은 항상 최대 1개다.
-// 서버가 두 묶음을 가르는 정보를 주지 않는 구간(judge = 02·03)은 앞 묶음만 진행 중, 다음은 대기로 둔다 —
-// top-level progress 로 경계를 지어내지 않는다. 서버 API·stage 는 바꾸지 않는다. 기본 mock 의 단일 'analyze' stage는
-// ocr(01 진행 중)로 둔다.
+// 서버 API·stage 는 바꾸지 않는다. 기본 mock 의 단일 'analyze' stage는 ocr(01 진행 중)로 둔다.
 //
 // 이 해석 로직은 N4와 공유하지 않는다 — N4는 backend stage 어휘 자체가 다르다(inpaint/translate/verify/render).
 //
@@ -29,26 +28,22 @@ const AUTO_ADVANCE_NOTICE = '분석이 끝나면 섹션 확인 단계로 자동 
 // 전체 실패 안내(Figma 793:4890). 서버 응답에 사용자용 문구가 없어(errorCode 뿐) 실패 단계를 추측하지 않고 이 문구를 쓴다
 const N2_ERROR = { sectionLabel: 'ANALYSIS STATUS', title: '분석을 완료하지 못했습니다', description: '이미지 분석 중 오류가 발생했습니다.' };
 
-// Figma 1821:46419 · 1821:47209(N2 분석중, PM 승인) — 사용자 단계 묶음은 3개다. 01 묶음은 label 3줄이지만 번호·dot·상태 글자는
-// 하나다. 「진행 중」은 항상 최대 1개다.
-// 02 라벨 — Figma 에는 01 첫 줄과 같은 「콘텐츠 영역 나누기」가 들어 있어(복사 오류로 보인다) 지금 의미 있는 라벨을 유지한다
-// (PM 확인 항목). 01·03 라벨은 Figma 그대로다.
+// Figma 1821:46419 · 1821:47209 의 묶음 중 「제품 라벨 자동 제외」를 뺀 2개(BE 12/3 확정). 01 묶음은 label 3줄이지만
+// 번호·dot·상태 글자는 하나다. 「진행 중」은 항상 최대 1개다.
 const STAGE_GROUP_META: Omit<ProcessingStageGroup, 'state'>[] = [
   { no: '01', labels: ['콘텐츠 영역 나누기', '전체 텍스트 인식', '문단별 역할 파악'] },
-  { no: '02', labels: ['제품 라벨 자동 제외'] },
-  { no: '03', labels: ['규제 · 현지 적합성 확인'] },
+  { no: '02', labels: ['규제 · 현지 적합성 확인'] },
 ];
 
-type GroupStates = readonly [ProcessingStepState, ProcessingStepState, ProcessingStepState];
+type GroupStates = readonly [ProcessingStepState, ProcessingStepState];
 
-// coarse stage(ocr/section/verify) → 3개 묶음 상태(analysisProgress 가 없는 레거시 응답).
-// 기존 5행 해석을 묶음으로 옮긴 것이다 — ocr·section 은 01 묶음(구조·텍스트·역할), verify 는 02·03 묶음이다.
-// verify 는 02·03 을 가르는 정보가 없어 앞 묶음(02)만 진행 중, 03 은 대기다(서버가 주지 않는 경계를 만들지 않는다).
+// coarse stage(ocr/section/verify) → 2개 묶음 상태(analysisProgress 가 없는 레거시 응답).
+// ocr·section 은 01 묶음(구조·텍스트·역할), verify 는 02 묶음이다.
 const GROUP_STATES_BY_COARSE_STAGE: Record<'ocr' | 'section' | 'verify' | 'done', GroupStates> = {
-  ocr: ['active', 'pending', 'pending'],
-  section: ['active', 'pending', 'pending'],
-  verify: ['done', 'active', 'pending'],
-  done: ['done', 'done', 'done'],
+  ocr: ['active', 'pending'],
+  section: ['active', 'pending'],
+  verify: ['done', 'active'],
+  done: ['done', 'done'],
 };
 
 // coarse stage → LOG 현재 상태. 오른쪽 목록이 참조하는 것과 같은 coarse stage 값을 그대로 쓴다 — ocr·section 은 01 묶음,
@@ -103,8 +98,7 @@ function buildStageGroups(states: GroupStates): ProcessingStageGroup[] {
 // - 실제 세부 작업(ANALYSIS LOG 설명 줄): 원본·영역 위치와 split/ocr/merge 등 지금 하는 일, 또는 판정 수치
 // - 큰 묶음(단계 묶음): 분석 묶음(analyze) / 정리(finalize) / 영역별 판정(judge)
 // 원본마다 split → (영역마다) ocr → merge 가 반복되고 그 뒤 finalize · judge 다. analyze running 동안은 01 묶음
-// 하나가 진행 중이다 — split/ocr/merge 중 어느 것인지는 LOG 설명 줄에서만 보인다. judge 에는 02·03 을 가르는 하위
-// 단계가 없어 앞 묶음(02)만 진행 중, 03 은 대기다(진행 중은 항상 최대 1개).
+// 하나가 진행 중이다 — split/ocr/merge 중 어느 것인지는 LOG 설명 줄에서만 보인다. judge running 은 02 묶음이다.
 // - null 은 정보 없음이다 — 0·완료·이전 값·추정값으로 채우지 않고 그 조각을 빼고 쓴다.
 // - 이전 poll 값을 state 에 쌓지 않는다(재시도·새 시도 때 이전 detail 이 남지 않는다).
 // - 표시 % 는 status.progress 가 아니다. phase 가 상한만 연다(analyze 69 · finalize 79 · judge 99) — 숫자는
@@ -184,26 +178,26 @@ function describeDetailLine(detail: ApiAnalysisProgress): string {
   return parts.join(' · ');
 }
 
-const ALL_PENDING: GroupStates = ['pending', 'pending', 'pending'];
+const ALL_PENDING: GroupStates = ['pending', 'pending'];
 
 // analyze·running 의 activity → 묶음 상태. split/ocr/merge 는 원본마다 반복되는 한 묶음(01)이라 원본이 바뀌어도
 // 01 진행 중 그대로다. finalize 는 모든 원본의 split/ocr/merge 뒤라 01 완료를 계약상 알 수 있다.
-const ANALYZE_BUNDLE_ACTIVE: GroupStates = ['active', 'pending', 'pending'];
+const ANALYZE_BUNDLE_ACTIVE: GroupStates = ['active', 'pending'];
 const GROUP_STATES_BY_ACTIVITY: Record<NonNullable<ApiAnalysisProgress['activity']>, GroupStates> = {
   split: ANALYZE_BUNDLE_ACTIVE,
   ocr: ANALYZE_BUNDLE_ACTIVE,
   merge: ANALYZE_BUNDLE_ACTIVE,
-  finalize: ['done', 'pending', 'pending'],
+  finalize: ['done', 'pending'],
 };
 
 /**
  * analysisProgress 가 있을 때의 묶음 상태 — 계약으로 확실히 알 수 있는 것만 표시한다.
  * - analyze: status=running 이고 activity 가 있을 때만 01 진행 중. waiting/retrying/activity=null 은 전부 대기.
- * - judge: analyze 가 끝났으므로 01 완료. 02·03 을 가르는 하위 단계가 없어 running 이면 앞 묶음(02)만 진행 중, 03 은
- *   대기다. 그 외(waiting/retrying/failed)는 둘 다 대기. 02·03 은 실제 완료(N3 응답) 뒤 완료 표시에서 함께 완료가 된다.
+ * - judge: analyze 가 끝났으므로 01 완료. running 이면 02 진행 중, 그 외(waiting/retrying/failed)는 02 대기다.
+ *   02 는 실제 완료(N3 응답) 뒤 완료 표시에서 완료가 된다.
  */
 function resolveAnalysisProgressGroupStates(detail: ApiAnalysisProgress): GroupStates {
-  if (detail.phase === 'judge') return detail.status === 'running' ? ['done', 'active', 'pending'] : ['done', 'pending', 'pending'];
+  if (detail.phase === 'judge') return detail.status === 'running' ? ['done', 'active'] : ['done', 'pending'];
   if (detail.status === 'running' && detail.activity) return GROUP_STATES_BY_ACTIVITY[detail.activity];
   return ALL_PENDING;
 }

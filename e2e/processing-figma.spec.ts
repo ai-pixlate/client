@@ -34,8 +34,9 @@ const nearBox = (box: { x: number; y: number; width: number; height: number }, e
 
 for (const c of [
   // Figma x/y/w/h. 로그(「Frame 300」)는 두 화면 모두 패널 세로 가운데(중심 y 558.5)라 높이만 다르다.
+  // N2 는 BE 12/3 확정으로 「제품 라벨 자동 제외」 묶음(80)이 빠져 높이 571 → 491 · y 261 → 301 이다.
   // groupHeights: 「N2 / Step List」 Step 칸 높이(위아래 12 + 번호·label·상태 줄, 세로 gap 4)
-  { step: 'N2', title: '이미지 분석', logLabel: 'ANALYSIS LOG', log: [1397, 261, 403, 571], groupHeights: [122, 80, 80] },
+  { step: 'N2', title: '이미지 분석', logLabel: 'ANALYSIS LOG', log: [1397, 301, 403, 491], groupHeights: [122, 80] },
   // N4 공통 헤더 · 화면 읽기용 h1 모두 「번역 진행 중」(Figma 2062:54098 · PM 확정)
   { step: 'N4', title: '번역 진행 중', logLabel: 'TRANSLATION LOG', log: [1397, 231.5, 403, 630], groupHeights: [101, 80, 80, 80] },
 ] as const) {

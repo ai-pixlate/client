@@ -160,11 +160,11 @@ test.describe('1920×1080 — header 1809:42006 작업용', () => {
         nearBox(actual, expected, testId);
       }
       if (step === 'N2' || step === 'N4') {
-        // 처리 화면 단계 목록 — Figma 1821:46419 · 1821:48003 로그(「Frame 300」) y + 122(N2 261 · N4 231.5 — 2026-11-30 패널 y72 기준). 로그는 패널 세로 가운데다
+        // 처리 화면 단계 목록 — Figma 1821:46419 · 1821:48003 로그(「Frame 300」) y + 122(N2 301 — BE 12/3 확정 2묶음 · N4 231.5 — 2026-11-30 패널 y72 기준). 로그는 패널 세로 가운데다
         const list = await box(page, 'processing-step-list');
         console.log(`[${step}] processing-step-list`, JSON.stringify(list));
         near(list.x, 1397, 'step list x');
-        near(list.y, step === 'N2' ? 261 + 122 : 231.5 + 122, 'step list y');
+        near(list.y, step === 'N2' ? 301 + 122 : 231.5 + 122, 'step list y');
       }
 
       for (const text of REMOVED_DESCRIPTIONS) await expect(page.getByText(text)).toHaveCount(0);

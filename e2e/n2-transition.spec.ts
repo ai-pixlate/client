@@ -3,12 +3,12 @@ import { test, expect, type Page } from '@playwright/test';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 // ─────────────────────────────────────────────────────────────────
-// N2 → N3 전환 때 화면 단계 묶음 중 마지막 묶음(02·03)이 한 번도 보이지 않고 건너뛰어지는지 검증.
+// N2 → N3 전환 때 화면 단계 묶음 중 마지막 묶음(02)이 한 번도 보이지 않고 건너뛰어지는지 검증.
 //
 // 서버가 마지막 stage 를 끝낸 바로 그 poll 에서 currentStep=N3 를 돌려주면, page.tsx 는 N2 를
-// 그 즉시 그리지 않는다. 그 전 poll 이 아직 앞 단계였다면 02·03 은 사용자에게 한 번도 보이지
+// 그 즉시 그리지 않는다. 그 전 poll 이 아직 앞 단계였다면 02 은 사용자에게 한 번도 보이지
 // 않는다. 이 파일은 그 응답 순서를 mock 에서 그대로 만들고(lib/msw/handlers.ts
-// __pixlateMockN2Script — stage key 는 이 테스트가 넘긴다), 실제 DOM 에 02·03 이 진행 중 또는
+// __pixlateMockN2Script — stage key 는 이 테스트가 넘긴다), 실제 DOM 에 02 이 진행 중 또는
 // 완료로 한 번이라도 그려졌는지를 MutationObserver 로 기록해 확인한다.
 // N3 응답 뒤 완료 표시(100% 와 모든 묶음 완료)는 page.tsx 가 짧게 보여 준다 — 표시 % 흐름 자체는
 // n2-analysis-progress.spec.ts 의 'N2 로딩 표현'에서 확인한다.
@@ -32,9 +32,9 @@ async function installStepRecorder(page: Page) {
     const w = window as unknown as { __n2StepLog: Record<string, string>[] };
     w.__n2StepLog = [];
     const snapshot = () => {
-      // 사용자 단계 묶음(Figma 1821:46419 — 01·02·03) 번호 → 상태 글자
+      // 사용자 단계 묶음(Figma 1821:46419 — 01·02) 번호 → 상태 글자
       const groups = Array.from(document.querySelectorAll('[data-testid="processing-step"]'));
-      if (groups.length !== 3) return;
+      if (groups.length !== 2) return;
       const states: Record<string, string> = {};
       groups.forEach((g) => {
         const no = g.querySelector('[data-testid="processing-step-no"]')?.textContent?.trim() ?? '';
@@ -50,7 +50,7 @@ async function installStepRecorder(page: Page) {
   });
 }
 
-test('N2 마지막 stage 가 끝나자마자 currentStep=N3 가 와도 02·03 이 화면에 한 번은 그려진 뒤 N3 로 넘어간다', async ({
+test('N2 마지막 stage 가 끝나자마자 currentStep=N3 가 와도 02 이 화면에 한 번은 그려진 뒤 N3 로 넘어간다', async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -81,22 +81,21 @@ test('N2 마지막 stage 가 끝나자마자 currentStep=N3 가 와도 02·03 �
     log.map((s) => s[no]).filter((v, i, arr) => v !== undefined && v !== arr[i - 1]);
   console.log(
     'N2 상태 시퀀스',
-    JSON.stringify(Object.fromEntries(['01', '02', '03'].map((no) => [no, sequenceOf(no)]))),
+    JSON.stringify(Object.fromEntries(['01', '02'].map((no) => [no, sequenceOf(no)]))),
   );
 
   // 진행 중은 어느 순간에도 최대 1개다(section 진행 중에도 01 묶음 하나만)
   for (const s of log) expect(Object.values(s).filter((v) => v === '진행 중').length, JSON.stringify(s)).toBeLessThanOrEqual(1);
-  // 마지막 stage 가 running 으로 한 번도 오지 않았으므로 02·03 은 "진행 중" 없이 대기 → 완료로 바뀐다.
+  // 마지막 stage 가 running 으로 한 번도 오지 않았으므로 02 은 "진행 중" 없이 대기 → 완료로 바뀐다.
   // N3 응답 뒤에 FE 가 진행 중 상태를 새로 만들지 않는다.
   expect(sequenceOf('02')).toEqual(['대기', '완료']);
-  expect(sequenceOf('03')).toEqual(['대기', '완료']);
   // N3 로 넘어가기 직전 모든 묶음 완료 상태가 최소 한 번 그려졌다
-  const allDone = (s: Record<string, string>) => ['01', '02', '03'].every((no) => s[no] === '완료');
+  const allDone = (s: Record<string, string>) => ['01', '02'].every((no) => s[no] === '완료');
   expect(log.some(allDone), JSON.stringify(log)).toBe(true);
   expect(allDone(log[log.length - 1]), '마지막으로 그린 N2 상태는 전부 완료').toBe(true);
   // 어느 단계도 뒤로 가지 않는다(진행 중을 반드시 거칠 필요는 없다 — 짧은 stage 는 polling 에 안 잡힐 수 있다)
   const rank: Record<string, number> = { 대기: 0, '진행 중': 1, 완료: 2 };
-  for (const no of ['01', '02', '03']) {
+  for (const no of ['01', '02']) {
     const seq = sequenceOf(no).map((v) => rank[v] ?? -1);
     for (let i = 1; i < seq.length; i += 1) expect(seq[i], `${no}: ${sequenceOf(no).join(' → ')}`).toBeGreaterThan(seq[i - 1]);
   }
@@ -172,9 +171,9 @@ test('N2 에서 currentStep=N1 로 돌아가면 5단계 완료 표시 없이 바
 
   const log = await page.evaluate(() => (window as unknown as { __n2StepLog: Record<string, string>[] }).__n2StepLog);
   // 모든 묶음 완료 presentation 이 한 번도 그려지지 않았다
-  const allDone = (s: Record<string, string>) => ['01', '02', '03'].every((no) => s[no] === '완료');
+  const allDone = (s: Record<string, string>) => ['01', '02'].every((no) => s[no] === '완료');
   expect(log.length).toBeGreaterThan(0);
   expect(log.some(allDone), JSON.stringify(log)).toBe(false);
-  // 서버가 끝내지 않은 02·03 은 완료로 바뀌지 않았다
+  // 서버가 끝내지 않은 02 은 완료로 바뀌지 않았다
   expect(log.some((s) => s['02'] === '완료' || s['03'] === '완료'), JSON.stringify(log)).toBe(false);
 });
