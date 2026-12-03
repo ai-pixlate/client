@@ -145,11 +145,11 @@ console.log('\n[5] 선택 — 개별 / 복수 / 전체선택·해제');
   check('결과 = 전체면 결과 밖 0', countHiddenSelected(new Set([1, 2]), all, all) === 0);
 
   // 선택 개수 문구
-  check('선택 없음 -> 숨김(null)', getSelectionSummary(0, 0) === null);
+  check('선택 없음 -> "선택된 카드: 0개"', getSelectionSummary(0, 0).visible === '선택된 카드: 0개' && getSelectionSummary(0, 0).hidden === null);
   const onlyVisible = getSelectionSummary(3, 0);
-  check('현재 결과만 -> "선택 3개"', onlyVisible?.visible === '선택 3개' && onlyVisible.hidden === null);
+  check('현재 결과만 -> "선택된 카드: 3개"', onlyVisible?.visible === '선택된 카드: 3개' && onlyVisible.hidden === null);
   const both = getSelectionSummary(2, 12);
-  check('둘 다 -> "선택 2개" + "다른 조건에서 12개 선택됨"', both?.visible === '선택 2개' && both.hidden === '다른 조건에서 12개 선택됨');
+  check('둘 다 -> "선택된 카드: 2개" + "다른 조건에서 12개 선택됨"', both?.visible === '선택된 카드: 2개' && both.hidden === '다른 조건에서 12개 선택됨');
   const onlyHidden = getSelectionSummary(0, 14);
   check('결과 밖만 -> "다른 조건에서 14개 선택됨"', onlyHidden?.visible === null && onlyHidden.hidden === '다른 조건에서 14개 선택됨');
 

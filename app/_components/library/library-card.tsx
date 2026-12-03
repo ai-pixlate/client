@@ -116,68 +116,63 @@ export function LibraryCard({
 }
 
 /**
- * F-LST-07 "이미지 추가 생성하기" — Figma FileUploader(1833:54561).
- *   frame: white, border #EAEAEA, radius 8, px 24 / py 32, 높이 264, 내용 중앙
- *   내부 세로 gap 20: Icon Button Circle 40(Plus 16) / 제목(16 Medium, -0.48)·보조(12 Regular, -0.12) gap 8 /
- *   Button Primary MD 107×37(px 20, label px 8, 14 Medium, -0.42)
+ * F-LST-07 새 작업 카드 — 12/3 최종 시안(M1 네 장면 공통): 원형 50 + Plus · 「새 이미지 생성」(18 Medium) · 설명(14 Regular), 사이 12.
+ * 별도 버튼 없이 카드 전체가 N1 진입 링크다(예전 「이미지 추가 생성하기」 · [이미지 생성] 버튼은 쓰지 않는다).
  *
  * 갈 곳은 GET /brands 로 정한다(resolveNewJobEntry — 0개 등록 · 1개 N1?brandId · 2개 이상은 링크 없음). 임의 brandId 를 만들지 않는다.
- * 목록을 받는 동안은 버튼을 잠그고, 받지 못하면 brandId 없이 N1 으로 보내지 않고 안내만 한다.
- * 브랜드가 여러 개면 이 전체 보관함에는 브랜드 맥락이 없다 — 최종 동작(브랜드별 M1 새 작업 → 그 브랜드 N1)은 브랜드별 보관함 계약 대기라
- * 잘못 귀속하지 않도록 잠그고 이유를 보인다.
+ * 목록을 받는 동안은 카드를 잠그고, 받지 못하면 brandId 없이 N1 으로 보내지 않고 안내만 한다.
+ * 브랜드가 여러 개면 이 전체 보관함에는 브랜드 맥락이 없다 — 잘못 귀속하지 않도록 잠그고 이유를 보인다(새 작업은 브랜드별 M1 에서).
  */
+const ADD_CARD_FRAME = 'flex h-[264px] w-full min-w-0 flex-col items-center justify-center rounded-[8px] border border-[#eaeaea] bg-white px-6 py-8';
+
 export function LibraryAddCard({ entry }: { entry: NewJobEntry | 'loading' | 'error' }) {
   const href = typeof entry === 'object' ? entry.href : null;
+  const needsBrand = typeof entry === 'object' && entry.kind === 'needs-brand-scope';
+  const content = (
+    <span className="flex w-full flex-col items-center justify-center gap-3 leading-[normal]">
+      <span className={`flex size-[50px] items-center justify-center rounded-full border border-[#eaeaea] bg-white ${href ? '' : 'opacity-40'}`}>
+        <PlusGlyph16 />
+      </span>
+      <span className={`text-[18px] font-medium tracking-[-0.54px] whitespace-nowrap text-[#171717] ${href ? '' : 'opacity-40'}`}>새 이미지 생성</span>
+      {entry === 'error' ? (
+        <span role="alert" data-testid="library-add-card-error" className="text-[12px] tracking-[-0.12px] text-red-500">
+          브랜드 정보를 불러오지 못해 작업을 시작할 수 없습니다.
+        </span>
+      ) : needsBrand ? (
+        <span id="library-add-card-scope" data-testid="library-add-card-scope" className="max-w-[300px] text-center text-[12px] tracking-[-0.12px] break-keep text-[#707070]">
+          브랜드가 여러 개일 때는 브랜드별 보관함에서 작업을 시작할 수 있습니다(준비 중).
+        </span>
+      ) : (
+        <span className="text-center text-[14px] tracking-[-0.14px] break-keep text-[#707070]">새로운 이미지를 등록하고 번역 작업을 시작하세요.</span>
+      )}
+    </span>
+  );
   return (
-    <div
-      data-testid="library-add-card"
-      className="flex h-[264px] w-full min-w-0 flex-col items-center justify-center rounded-[8px] border border-[#eaeaea] bg-white px-6 py-8"
-    >
-      <div className="flex w-full flex-col items-center justify-center gap-5">
-        <div className="flex size-10 items-center justify-center rounded-full border border-[#eaeaea] bg-white">
-          <PlusGlyph16 />
-        </div>
-        <div className="flex flex-col items-center gap-2 leading-[normal] whitespace-nowrap">
-          <p className="text-[16px] font-medium tracking-[-0.48px] text-[#171717]">이미지 추가 생성하기</p>
-          {entry === 'error' ? (
-            <p role="alert" data-testid="library-add-card-error" className="text-[12px] tracking-[-0.12px] text-red-500">
-              브랜드 정보를 불러오지 못해 작업을 시작할 수 없습니다.
-            </p>
-          ) : typeof entry === 'object' && entry.kind === 'needs-brand-scope' ? (
-            <p id="library-add-card-scope" data-testid="library-add-card-scope" className="max-w-[300px] text-center text-[12px] tracking-[-0.12px] whitespace-normal text-[#707070]">
-              브랜드가 여러 개일 때는 브랜드별 보관함에서 작업을 시작할 수 있습니다(준비 중).
-            </p>
-          ) : (
-            <p className="text-[12px] tracking-[-0.12px] text-[#707070]">생성하러 가기</p>
-          )}
-        </div>
-        {href ? (
-          <Link
-            href={href}
-            data-testid="library-add-card-link"
-            data-entry={typeof entry === 'object' ? entry.kind : undefined}
-            className="flex h-[37px] w-[107px] items-center justify-center rounded-[6px] bg-[#171717] px-5 py-2.5 hover:opacity-90"
-          >
-            <span className="px-2 text-[14px] leading-[17px] font-medium tracking-[-0.42px] whitespace-nowrap text-white">
-              이미지 생성
-            </span>
-          </Link>
-        ) : (
-          // 목록 조회 중·실패 — 같은 자리·모습의 잠긴 버튼(새 레이아웃 없음)
-          <button
-            type="button"
-            disabled
-            aria-busy={entry === 'loading' || undefined}
-            aria-describedby={typeof entry === 'object' && entry.kind === 'needs-brand-scope' ? 'library-add-card-scope' : undefined}
-            data-testid="library-add-card-link"
-            className="flex h-[37px] w-[107px] cursor-not-allowed items-center justify-center rounded-[6px] bg-[#171717] px-5 py-2.5 opacity-40"
-          >
-            <span className="px-2 text-[14px] leading-[17px] font-medium tracking-[-0.42px] whitespace-nowrap text-white">
-              이미지 생성
-            </span>
-          </button>
-        )}
-      </div>
+    <div data-testid="library-add-card" className="w-full min-w-0">
+      {href ? (
+        <Link
+          href={href}
+          aria-label="새 이미지 생성"
+          data-testid="library-add-card-link"
+          data-entry={typeof entry === 'object' ? entry.kind : undefined}
+          className={`${ADD_CARD_FRAME} hover:bg-[#fafafa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]`}
+        >
+          {content}
+        </Link>
+      ) : (
+        // 목록 조회 중·실패 · 브랜드 맥락 없음 — 같은 모습의 잠긴 카드
+        <button
+          type="button"
+          disabled
+          aria-busy={entry === 'loading' || undefined}
+          aria-label="새 이미지 생성"
+          aria-describedby={needsBrand ? 'library-add-card-scope' : undefined}
+          data-testid="library-add-card-link"
+          className={`${ADD_CARD_FRAME} cursor-not-allowed`}
+        >
+          {content}
+        </button>
+      )}
     </div>
   );
 }
