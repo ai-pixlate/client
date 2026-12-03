@@ -70,8 +70,8 @@ test('Figma 1792:20008 — 1920×1080 헤더 · 필터 · 첫 칸 브랜드 추�
 
 test('브랜드 데이터는 API 응답이다 — 로고는 첫 로고를 비율 그대로, 로고가 없으면 영문명 워드마크', async ({ page }) => {
   await page.goto(MULTI);
-  await expect(page.getByTestId('brand-card-name-101')).toHaveText('픽슬레이트');
-  await expect(page.getByTestId('brand-card-name-102')).toHaveText('두 번째 브랜드');
+  await expect(page.getByTestId('brand-card-name-101')).toHaveText('픽슬레이트 · Pixlate');
+  await expect(page.getByTestId('brand-card-name-102')).toHaveText(/^두 번째 브랜드 · .+/);
   const logo = page.getByTestId('brand-card-logo-101');
   await expect(logo).toHaveAttribute('src', '/brand/mock/wordmark.png');
   await expect(logo).toHaveCSS('object-fit', 'contain');
@@ -141,7 +141,8 @@ test('브랜드 추가 — 브랜드가 있어도 없어도 M2 신규 등록으�
   await page.goto('/brand/select?mockScenario=m2-no-brand');
   const link = page.getByTestId('brand-add-card-link');
   await expect(link).toHaveAttribute('href', '/brand?mode=create&from=brands');
-  await expect(page.getByTestId('brand-add-card-help')).toHaveText('추가하러 가기');
+  await expect(link).toContainText('새 브랜드 추가');
+  await expect(page.getByTestId('brand-add-card-help')).toHaveText('브랜드 정보를 등록하고 작업을 시작하세요.');
   await link.click();
   await expect(page).toHaveURL(/\/brand\?mode=create&from=brands$/);
   await expect(page.getByTestId('m2-brand')).toHaveAttribute('data-m2-status', 'create');

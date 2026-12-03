@@ -6,6 +6,7 @@
 
 import {
   filterBrands,
+  getBrandCardName,
   getBrandDisplayName,
   BRANDS_SERVER_ORDER_RELEASED,
   getBrandWordmark,
@@ -36,6 +37,14 @@ console.log('\n[1] toM0Brands — id 없는 항목은 뺀다');
 {
   const result = toM0Brands([brand(1), { nameKo: 'x', nameEn: 'y' }, brand(2)]);
   check('id 있는 2건만', result.length === 2 && result[0].id === 1 && result[1].id === 2);
+}
+
+console.log('\n[1-1] getBrandCardName — M0 카드 한글명 · 영문명(PM 12-03)');
+{
+  check('둘 다 → 한글 · 영문', getBrandCardName(brand(1, { nameKo: '아누아', nameEn: 'ANUA' })) === '아누아 · ANUA');
+  check('한글 없음 → 영문만', getBrandCardName(brand(1, { nameKo: null, nameEn: 'ANUA' })) === 'ANUA');
+  check('영문 없음 → 한글만', getBrandCardName(brand(1, { nameKo: '아누아', nameEn: ' ' })) === '아누아');
+  check('같은 이름은 한 번', getBrandCardName(brand(1, { nameKo: 'ANUA', nameEn: 'ANUA' })) === 'ANUA');
 }
 
 console.log('\n[2] filterBrands — 한글·영문 부분 일치, 대소문자·공백 무시');
