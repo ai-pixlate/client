@@ -998,7 +998,10 @@ test('다운로드 모달 — 열기, dim, 크기, 문구, 산출물 4행과 초
     else await expect(input).not.toBeChecked();
     // 개별 다운로드 — 서버가 활성이라 한 images · csv 만(HTML · PSD 정책 비활성)
     if (key === 'images' || key === 'csv') await expect(page.getByTestId(`library-download-single-${key}`)).toBeEnabled();
-    else await expect(page.getByTestId(`library-download-single-${key}`)).toBeDisabled();
+    else {
+      await expect(page.getByTestId(`library-download-single-${key}`)).toHaveCount(0);
+      await expect(page.getByTestId(`library-download-coming-soon-${key}`)).toHaveText('준비 중');
+    }
   }
   await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
 
@@ -1307,7 +1310,8 @@ test('다운로드 — 생성 실패는 성공처럼 보이지 않고 다시 누
   await page.getByTestId('library-download').click();
   await expect(page.getByTestId('library-download-multiple-notice')).toHaveText('여러 작업을 한 번에 내려받는 기능은 준비 중입니다. 작업을 하나만 선택해 주세요.');
   await expect(page.getByTestId('library-download-confirm')).toBeDisabled();
-  for (const key of ['images', 'html', 'csv', 'psd']) await expect(page.getByTestId(`library-download-single-${key}`)).toBeDisabled();
+  for (const key of ['images', 'csv']) await expect(page.getByTestId(`library-download-single-${key}`)).toBeDisabled();
+  for (const key of ['html', 'psd']) await expect(page.getByTestId(`library-download-single-${key}`)).toHaveCount(0);
   expect(requests.length).toBe(before);
 });
 

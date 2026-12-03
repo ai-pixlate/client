@@ -60,7 +60,7 @@ test('render → deliverables → validation → export → download → save �
   expect(requests.some((r) => r.method === 'GET' && r.path === `/jobs/${MOCK_JOB_ID}/validation`)).toBe(true);
 
   // 기본 선택: DEFAULT_SELECTED_TYPES(images/ + content.csv, PM 확정 — n6-result-view.tsx 참고).
-  // HTML·PSD 는 1.0.0 에서 제공하지 않아 비활성·미체크이고, 행 우측에 "12월 제공 예정"만 보인다.
+  // HTML·PSD 는 1.0.0 에서 제공하지 않아 비활성·미체크이고, 행 우측에 "준비 중"만 보인다.
   await expect(page.locator('#artifact-images')).toBeChecked();
   await expect(page.locator('#artifact-csv')).toBeChecked();
   await expect(page.locator('#artifact-html')).not.toBeChecked();
@@ -72,9 +72,9 @@ test('render → deliverables → validation → export → download → save �
     page
       .locator('[data-testid="n6-export-panel"] div.flex.w-full.items-center.gap-4')
       .filter({ has: page.locator(`#artifact-${type}`) });
-  await expect(page.getByText('12월 제공 예정')).toHaveCount(2);
-  await expect(artifactRow('html')).toContainText('12월 제공 예정');
-  await expect(artifactRow('psd')).toContainText('12월 제공 예정');
+  await expect(page.getByText('준비 중')).toHaveCount(2);
+  await expect(artifactRow('html')).toContainText('준비 중');
+  await expect(artifactRow('psd')).toContainText('준비 중');
   // HTML·PSD 행에는 개별 다운로드 컨트롤이 없다
   await expect(page.getByTestId('n6-download-row-html')).toHaveCount(0);
   await expect(page.getByTestId('n6-download-row-psd')).toHaveCount(0);
