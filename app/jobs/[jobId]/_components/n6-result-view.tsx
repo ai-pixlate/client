@@ -882,7 +882,7 @@ function PendingExportPanel({ selected, onToggle }: { selected: Set<string>; onT
             type="button"
             disabled
             data-testid="n6-pending-save"
-            className="flex h-[45px] w-full cursor-not-allowed items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white px-8 text-[14px] font-medium tracking-[-0.42px] text-[#999]"
+            className="flex h-[45px] w-full cursor-not-allowed items-center justify-center rounded-[6px] bg-[#f5f5f5] px-8 text-[14px] font-medium tracking-[-0.42px] text-[#999]"
           >
             저장하고 보관함으로 가기
           </button>
