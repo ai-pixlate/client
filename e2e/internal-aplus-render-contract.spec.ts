@@ -187,6 +187,7 @@ test('실패 — 한 칸 실패는 fieldPath, 칸으로 정할 수 없으면 nul
   // 어떤 글꼴도 그리지 못하는 글자 — ink 를 null 로 두지 않고 모듈 실패
   const glyph = await expectFailed(page, REQ_2A({ headText: 'Firmer ͸ skin' }), 'measure-failed', 'headline');
   save('failure-ink-measure.json', glyph);
+  if (OUT) save('failure-ink-measure-page.png', await page.screenshot());
   await expectFailed(page, { ...req, template: '4A', layout: 'vcenter', texts: [req.texts[0]] }, 'unsupported-variant', null);
 });
 
