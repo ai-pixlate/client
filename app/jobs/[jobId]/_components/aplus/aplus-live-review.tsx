@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { AplusModule } from '@/app/_components/aplus/aplus-module';
@@ -8,7 +8,8 @@ import { ModuleCanvas, ModuleTag, type ModuleRender, SourceCard, ZOOM_STEP, clam
 import { JobMetaTags } from '@/app/jobs/[jobId]/_components/job-meta-tags';
 import { BlockNumberBadge, CellFailureMessage, ReviewIssuesDialog } from '@/app/jobs/[jobId]/_components/n5/n5-panel';
 import { SignalRows } from '@/app/jobs/[jobId]/_components/n5/n5-section-status';
-import { ZoomControls } from '@/app/jobs/[jobId]/_components/n5/n5-toolbar';
+import { UndoRedoControls, ZoomControls } from '@/app/jobs/[jobId]/_components/n5/n5-toolbar';
+import { isTypingTarget } from '@/app/jobs/[jobId]/_components/n5/use-n5-edit-session';
 import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
 import { aplusVisualDiagnostics } from '@/lib/aplus/diagnostics';
@@ -17,12 +18,12 @@ import {
   type AplusLayoutSemantics,
   aplusAdjustStart,
   aplusAppliedToRenderLayout,
-  aplusLayoutDraftPatchFor,
   applyAplusRenderTexts,
   readAplusAutoAdjust,
   resolveAplusAppliedLayout,
 } from '@/lib/aplus/applied-layout';
 import { aplusLayoutAdjustUnsupported, applyAplusSellerLayouts } from '@/lib/aplus/internal-render';
+import { type AplusLayoutDraft, type AplusLayoutStepKind, type AplusSlotLayoutContext, aplusContinueDraft, aplusDraftForSellerLayout, aplusDraftPatch, aplusSellerLayoutOf, sameAplusSellerLayout } from '@/lib/aplus/live-history';
 import { isAplusAutoAdjustEnabled, isAplusSlotC1Enabled } from '@/lib/aplus/live-release';
 import { type AplusBox, type AplusRenderModel, buildAplusModule } from '@/lib/aplus/layout';
 import {
@@ -40,7 +41,7 @@ import { aplusTextOverlaps } from '@/lib/aplus/overlap';
 import { type AplusPublicModule, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
 import { type AplusLayoutAdjust, type AplusReviewField, type AplusReviewKey, type AplusReviewModule, aplusRequiredEmptyFields, applyAplusTextEdits } from '@/lib/aplus/review';
-import { type AplusSlotLayout, type AplusSlotLayoutPatch, checkAplusSlotBox, mergeAplusSlotLayout, planAplusSlotSave } from '@/lib/aplus/slot-save';
+import { type AplusSlotLayout, type AplusSlotLayoutPatch, checkAplusSlotBox, planAplusSlotSave } from '@/lib/aplus/slot-save';
 import { APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
 import { createIdempotencyKey } from '@/lib/api/idempotency';
 import type { ApiJob, ApiReviewSignal } from '@/lib/api/n5-schema';
@@ -58,6 +59,19 @@ import {
   toJobMetaViewModel,
   toSignalBadges,
 } from '@/lib/n5/adapter';
+import {
+  INITIAL_N5_EDIT_SESSION,
+  type N5EditCommand,
+  type N5EditEvent,
+  type N5EditSession,
+  canRedo,
+  canUndo,
+  peekRedo,
+  peekUndo,
+  reduceN5EditSession,
+} from '@/lib/n5/history';
+import { N5_SAVE_NOTICE_MESSAGES } from '@/lib/n5/messages';
+import { isN5GeneralHistoryEnabled } from '@/lib/n5/release-scope';
 import type { N5ReviewIssue } from '@/lib/n5/review-issues';
 import {
   pixlateKeys,
@@ -85,7 +99,10 @@ import {
 // - 모듈 [제외하기] · [되돌리기] = PATCH modules(action · revision). 원본 규격 N5 의 섹션 제외 표시(Figma 1821:49608 · 1898:45712 · 1860:48214)를 그대로 쓴다.
 // - [저장하러 가기] = 원본 규격과 같은 정책(PRD F-CFM-09 — lib/aplus/live-review.ts): 막을 것이 있으면 이유를 보이고, 배치 초안을 먼저 저장하고,
 //   [확인]하지 않은 번역문 · 겹침은 확인창 항목으로 보인 뒤 POST /jobs/{jobId}/confirm. A+ 전용 확정 API 를 만들지 않는다.
-// - 「번역 전」 보기(대조용 원본) · 되돌리기/다시하기는 이번 범위에 넣지 않았다.
+// - 「번역 전」 보기(대조용 원본)는 이번 범위에 넣지 않았다.
+// - 실행 취소 · 다시 실행(F-CFM-03 · F-CFM-14 ⑦⑧ — PM 12-02): 원본 규격 N5 와 같은 이력 엔진(lib/n5/history.ts) · 버튼(UndoRedoControls — Figma 1816:36079) ·
+//   단축키. 번역문 [확인] · 모듈 제외 · [되돌리기]는 서버 저장 성공 뒤 한 단계, 배치(끌기 · 손잡이 · [+][−])는 조작 한 번이 한 단계(셀러 값 그대로 —
+//   lib/aplus/live-history.ts). 자동값 복귀(셀러 값 해제)는 일반 실행 취소와 다른 동작이라 넣지 않았다(신규 UI 결정 필요).
 // ─────────────────────────────────────────────────────────────────
 
 /** 이 FE 번들의 판 — 작업에 고정된 판(job.aplus)과 대조한다 */
@@ -133,8 +150,8 @@ interface LiveModuleRender extends ModuleRender {
   /** 확정 기준 모델 — 저장하지 않은 문구 초안이 있는 모듈만(없으면 model 과 같다) */
   confirmModel: AplusRenderModel | null;
   hasTextDraft: boolean;
-  /** 칸 키 → 조작 시작값(셀러 → 자동 → 기본). C-1 저장 의미가 「시작값과 달라진 항목」을 고를 때 쓴다 */
-  starts?: Map<string, { bbox: AplusBox; fontScale: number }>;
+  /** 칸 키 → 배치 저장 · 이력 기준(저장값 · 자동값 · 기본 상자 · 조작 시작값 · 저장 의미). 조정할 수 있는 칸만 */
+  layoutCtx?: Map<string, AplusSlotLayoutContext>;
 }
 
 /** 공개 모듈 → 화면 모델. layouts 를 내부 렌더와 같은 함수로 적용한다(A+ 결과 화면도 쓴다) */
@@ -174,7 +191,14 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const moduleBySlot = useMemo(() => new Map((result?.modules ?? []).map((m) => [m.position, m])), [result]);
 
   const [drafts, setDrafts] = useState<Map<string, string>>(new Map());
-  const [layoutDrafts, setLayoutDrafts] = useState<Map<string, AplusLayoutAdjust>>(new Map());
+  const [layoutDrafts, setLayoutDrafts] = useState<Map<string, AplusLayoutDraft>>(new Map());
+  // 실행 취소 · 다시 실행(F-CFM-03 · F-CFM-14 ⑦⑧) — 원본 규격 N5 와 같은 이력 엔진(lib/n5/history.ts). 화면 메모리에만 둔다(나가면 비워진다)
+  const [historySession, setHistorySession] = useState<N5EditSession>(INITIAL_N5_EDIT_SESSION);
+  const historyRef = useRef<N5EditSession>(INITIAL_N5_EDIT_SESSION);
+  const dispatchHistory = useCallback((event: N5EditEvent) => {
+    historyRef.current = reduceN5EditSession(historyRef.current, event);
+    setHistorySession(historyRef.current);
+  }, []);
   const [zoom, setZoom] = useState(1);
   const [selectedKey, setSelectedKey] = useState<AplusReviewKey | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
@@ -228,16 +252,27 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           if (auto) autos.set(f.key, auto);
         }
         const defaultBoxes = new Map<string, AplusBox>();
+        const layoutCtx = new Map<string, AplusSlotLayoutContext>();
         const startOf = (key: string, box: AplusBox) => aplusAdjustStart(resolveAplusAppliedLayout(savedLayouts.get(key) ?? null, autos.get(key) ?? null), box);
+        const ctxOf = (key: string, box: AplusBox): AplusSlotLayoutContext => ({
+          semantics: layoutSemantics,
+          saved: savedLayouts.get(key) ?? null,
+          auto: autos.get(key) ?? null,
+          defaultBox: box,
+          start: startOf(key, box),
+        });
         // 확정 기준 배치 = (저장값 ⊕ 배치 초안) → 자동값 → 기본값. [저장하러 가기]가 초안을 먼저 저장한다
         const layoutsFor = (baseModel: AplusRenderModel) => {
           const out = new Map<string, AplusSlotLayout>();
           for (const f of m.fields) {
             const saved = savedLayouts.get(f.key) ?? null;
             const box = aplusAdjustableTextBox(baseModel, f.fieldPath);
-            if (box) defaultBoxes.set(f.key, box);
+            if (box) {
+              defaultBoxes.set(f.key, box);
+              layoutCtx.set(f.key, ctxOf(f.key, box));
+            }
             const draft = layoutDrafts.get(f.key);
-            const seller = draft && box ? mergeAplusSlotLayout(saved, aplusLayoutDraftPatchFor(layoutSemantics, draft, saved, box, startOf(f.key, box))) : saved;
+            const seller = draft && box ? aplusSellerLayoutOf(draft, ctxOf(f.key, box)) : saved;
             const render = aplusAppliedToRenderLayout(resolveAplusAppliedLayout(seller, autos.get(f.key) ?? null));
             if (render) out.set(f.fieldPath, render);
           }
@@ -262,7 +297,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           const saved = buildLiveModel(m, new Map(), layoutsFor, lineBreakPaths(new Map()));
           confirmModel = saved.ok ? saved.model : null;
         }
-        return { review: m, baseModel: preview.baseModel, model: preview.model, reason: null, savedLayouts, defaultBoxes, adjusts, confirmModel, hasTextDraft, starts: new Map([...defaultBoxes].map(([k, b]) => [k, startOf(k, b)])) };
+        return { review: m, baseModel: preview.baseModel, model: preview.model, reason: null, savedLayouts, defaultBoxes, adjusts, confirmModel, hasTextDraft, layoutCtx };
       }),
     [review, drafts, layoutDrafts, savedLayoutRaw, autoAdjustRaw, layoutSemantics],
   );
@@ -314,8 +349,8 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     const draft = layoutDrafts.get(f.key);
     const box = r.defaultBoxes.get(f.key);
     const saved = r.savedLayouts.get(f.key) ?? null;
-    const start = r.starts?.get(f.key);
-    const draftLayout: AplusSlotLayoutPatch | undefined = draft && box && start ? aplusLayoutDraftPatchFor(layoutSemantics, draft, saved, box, start) : undefined;
+    const ctx = r.layoutCtx?.get(f.key);
+    const draftLayout: AplusSlotLayoutPatch | undefined = draft && box && ctx ? aplusDraftPatch(draft, ctx) : undefined;
     return planAplusSlotSave({ savedText: f.text, draftText: withText ? drafts.get(f.key) : undefined, savedLayout: saved, draftLayout, autoBox: null, defaultBox: box ?? CANVAS_BOX });
   };
   const isTextDirty = (f: AplusReviewField) => drafts.has(f.key) && drafts.get(f.key) !== f.text;
@@ -366,9 +401,12 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     });
 
   type SlotBody = { revision: number; text?: string; layoutAdjust?: AplusSlotLayoutPatch };
+  /** 실행 취소 · 다시 실행으로 보내는 저장이면 그 명령(성공해야 이력 위치를 옮긴다) */
+  type HistoryRun = { direction: 'undo' | 'redo'; command: N5EditCommand };
+  type SlotSaveVars = { key: string; textSlotId: number; body: SlotBody; sentLayout: AplusLayoutAdjust | undefined; prevText?: string; history?: HistoryRun };
   /** 칸 저장 — 바뀐 것만. 결과를 알 수 없으면(연결 끊김) 같은 키 · 같은 본문으로 한 번 다시 보낸다. 그래도 모르면 저장 실패로 둔다(초안 유지) */
   const saveSlot = useMutation({
-    mutationFn: async ({ textSlotId, body }: { key: string; textSlotId: number; body: SlotBody; sentLayout: AplusLayoutAdjust | undefined }) => {
+    mutationFn: async ({ textSlotId, body }: SlotSaveVars) => {
       const idempotencyKey = createIdempotencyKey();
       if (!idempotencyKey) throw new Error(SAVE_FAILED);
       try {
@@ -382,7 +420,12 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
       setFlag(setSavingKeys, key, true);
       setMapEntry<string, string>(setFieldErrors, key, null);
     },
-    onSuccess: (res, { key, body, sentLayout }) => {
+    onSuccess: (res, { key, body, sentLayout, prevText, textSlotId, history }) => {
+      // 이력 — 서버가 확인한 저장만. 번역문 한 단계 = 저장 전 문구 → 저장한 문구(배치는 조작할 때 이미 한 단계로 남았다)
+      if (history) dispatchHistory({ type: history.direction === 'undo' ? 'undo-succeeded' : 'redo-succeeded', command: history.command });
+      else if (body.text !== undefined && prevText !== undefined && prevText !== body.text) {
+        dispatchHistory({ type: 'edit-succeeded', command: { kind: 'translation', target: { type: 'block', id: textSlotId }, before: prevText, after: body.text } });
+      }
       const next = res.replayed ? null : replaceAplusTextSlot(queryClient.getQueryData(pixlateKeys.aplusResult(jobId)), res.data.textSlot);
       if (next) queryClient.setQueryData(pixlateKeys.aplusResult(jobId), next);
       else void refetchResult();
@@ -404,8 +447,10 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
         });
       }
     },
-    onError: (error, { key }) => {
+    onError: (error, { key, history }) => {
       const failure = toSaveFailure(error);
+      // 실행 취소 · 다시 실행 저장 실패 — 이력 위치와 화면은 그대로, 안내만(F-CFM-03 ⑩)
+      if (history) dispatchHistory({ type: history.direction === 'undo' ? 'undo-failed' : 'redo-failed' });
       setMapEntry<string, string>(setFieldErrors, key, failureText(failure));
       // 충돌 · 상태 오류 · 결과 불명 — 서버 정본을 다시 받는다. 초안은 지우지 않는다
       void refetchResult();
@@ -416,7 +461,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
 
   /** 모듈 [제외하기] · [되돌리기] — bucket 만 바뀐다(문구 · 배치 · state 그대로). 응답은 모듈 전체 */
   const patchModule = useMutation({
-    mutationFn: async ({ moduleId, body }: { slot: number; moduleId: number; body: { action: 'exclude' | 'restore'; revision: number } }) => {
+    mutationFn: async ({ moduleId, body }: { slot: number; moduleId: number; body: { action: 'exclude' | 'restore'; revision: number }; history?: HistoryRun }) => {
       const idempotencyKey = createIdempotencyKey();
       if (!idempotencyKey) throw new Error(SAVE_FAILED);
       try {
@@ -431,13 +476,23 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
       setMapEntry<number, string>(setModuleErrors, slot, null);
       setConfirmError(null);
     },
-    onSuccess: (res) => {
+    onSuccess: (res, { moduleId, body, history }) => {
+      // 이력 — 제외 · [되돌리기] 각각 한 단계(F-CFM-14 ⑦⑧)
+      if (history) dispatchHistory({ type: history.direction === 'undo' ? 'undo-succeeded' : 'redo-succeeded', command: history.command });
+      else {
+        const after = body.action === 'exclude' ? 'exclude' : 'include';
+        dispatchHistory({
+          type: 'edit-succeeded',
+          command: { kind: body.action === 'exclude' ? 'section-exclude' : 'section-restore', target: { type: 'section', id: moduleId }, before: after === 'exclude' ? 'include' : 'exclude', after },
+        });
+      }
       const next = res.replayed ? null : replaceAplusModule(queryClient.getQueryData(pixlateKeys.aplusResult(jobId)), res.data);
       if (next) queryClient.setQueryData(pixlateKeys.aplusResult(jobId), next);
       else void refetchResult();
     },
-    onError: (error, { slot }) => {
+    onError: (error, { slot, history }) => {
       const failure = toSaveFailure(error);
+      if (history) dispatchHistory({ type: history.direction === 'undo' ? 'undo-failed' : 'redo-failed' });
       setMapEntry<number, string>(setModuleErrors, slot, failureText(failure));
       void refetchResult();
     },
@@ -445,7 +500,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   });
 
   const toggleModule = (m: AplusPublicModule) => {
-    if (typeof m.moduleId !== 'number' || m.revision === null || savingModules.has(m.position) || finalizingRef.current) return;
+    if (typeof m.moduleId !== 'number' || m.revision === null || savingModules.has(m.position) || finalizingRef.current || historyRef.current.inFlight) return;
     patchModule.mutate({ slot: m.position, moduleId: m.moduleId, body: { action: m.bucket === 'exclude' ? 'restore' : 'exclude', revision: m.revision } });
   };
 
@@ -459,6 +514,8 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   };
 
   const confirmSlot = (r: LiveModuleRender, f: AplusReviewField) => {
+    // 실행 취소 · 다시 실행 저장 중에는 새 저장을 시작하지 않는다(저장은 한 번에 하나 — 원본 규격 N5 와 같다)
+    if (historyRef.current.inFlight) return;
     const req = slotRequestOf(r, f, true);
     if (req.kind === 'invalid') {
       setMapEntry<string, string>(setFieldErrors, f.key, req.reason === 'out-of-canvas' ? LAYOUT_OUT_OF_CANVAS : LAYOUT_INVALID);
@@ -470,13 +527,121 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
       setMapEntry<string, AplusLayoutAdjust>(setLayoutDrafts, f.key, null);
       return;
     }
-    saveSlot.mutate({ key: f.key, textSlotId: req.textSlotId, body: req.body, sentLayout: req.body.layoutAdjust ? layoutDrafts.get(f.key) : undefined });
+    saveSlot.mutate({ key: f.key, textSlotId: req.textSlotId, body: req.body, sentLayout: req.body.layoutAdjust ? layoutDrafts.get(f.key) : undefined, prevText: f.text });
   };
 
+  // 배치 조작 — 화면 초안만 바꾼다. 조작 한 단계(끌기 · 손잡이는 놓을 때, [+][−] 는 한 번)가 끝나면 셀러 값 전 → 후를 이력에 남긴다
+  const layoutDraftsRef = useRef(layoutDrafts);
+  useLayoutEffect(() => {
+    layoutDraftsRef.current = layoutDrafts;
+  }, [layoutDrafts]);
+  const gestureRef = useRef(new Map<string, { before: AplusLayoutDraft | undefined; last: AplusLayoutDraft | undefined }>());
   const onAdjust = useCallback((key: AplusReviewKey, next: AplusLayoutAdjust) => {
-    if (finalizingRef.current) return;
-    setLayoutDrafts((prev) => new Map(prev).set(key, next));
+    if (finalizingRef.current || historyRef.current.inFlight) return;
+    const g = gestureRef.current.get(key) ?? { before: layoutDraftsRef.current.get(key), last: undefined };
+    // 이력으로 되돌린 정확한 셀러 값에서 이어 조작하면 손대지 않은 항목은 그 값을 지킨다(aplusContinueDraft)
+    const draft = aplusContinueDraft(g.last ?? g.before, next);
+    gestureRef.current.set(key, { ...g, last: draft });
+    setLayoutDrafts((prev) => new Map(prev).set(key, draft));
   }, []);
+
+  const latestRef = useRef({ renders, result, drafts, savingCount: 0, confirming: false });
+  useLayoutEffect(() => {
+    latestRef.current = { renders, result, drafts, savingCount: savingKeys.size + savingModules.size, confirming: confirmMutation.isPending };
+  });
+  /** textSlotId → 그 칸 · 모듈 렌더(최신) */
+  const slotOf = (textSlotId: number) => {
+    for (const r of latestRef.current.renders) {
+      const f = r.review.fields.find((x) => x.server?.textSlotId === textSlotId);
+      if (f) return { r, f };
+    }
+    return null;
+  };
+
+  const onAdjustEnd = useCallback((key: AplusReviewKey, kind: AplusLayoutStepKind, cancelled: boolean) => {
+    const g = gestureRef.current.get(key);
+    gestureRef.current.delete(key);
+    if (!g) return;
+    if (cancelled) {
+      // 시스템이 끌기를 취소 — 시작 전 초안으로 돌리고 이력에 남기지 않는다
+      setMapEntry<string, AplusLayoutDraft>(setLayoutDrafts, key, g.before ?? null);
+      return;
+    }
+    for (const r of latestRef.current.renders) {
+      const f = r.review.fields.find((x) => x.key === key);
+      const ctx = f && r.layoutCtx?.get(key);
+      if (!f || !ctx || typeof f.server?.textSlotId !== 'number') continue;
+      const before = aplusSellerLayoutOf(g.before, ctx);
+      const after = aplusSellerLayoutOf(g.last, ctx);
+      if (!sameAplusSellerLayout(before, after)) dispatchHistory({ type: 'edit-succeeded', command: { kind, target: { type: 'block', id: f.server.textSlotId }, before, after } });
+      return;
+    }
+  }, [dispatchHistory]);
+
+  /**
+   * 실행 취소 · 다시 실행 — 원본 규격 N5(use-n5-edit-session runHistory)와 같은 규칙.
+   * - 번역문 · 모듈 제외/되돌리기: 그 값을 다시 PATCH(새 Idempotency-Key · 실행 시점의 최신 revision). 저장에 성공해야 이력 위치를 옮긴다.
+   *   그 칸에 저장하지 않은 번역문이 있으면 서버값만 바뀌어 화면과 어긋나므로 시도하지 않는다(실패 안내).
+   * - 배치: 셀러 값 그대로의 초안(exact)으로 바꾼다 — 서버 저장은 칸 [확인] · [저장하러 가기]. null · 1.0 · 기본 상자 명시를 합치지 않는다.
+   * 저장 중 · 끌기 중 · 확정 중에는 버튼 · 단축키 모두 움직이지 않는다.
+   */
+  const runHistory = useCallback(
+    (direction: 'undo' | 'redo') => {
+      if (!isN5GeneralHistoryEnabled() || finalizingRef.current || gestureRef.current.size > 0) return;
+      const latest = latestRef.current;
+      if (historyRef.current.inFlight || latest.savingCount > 0 || latest.confirming) return;
+      const { history } = historyRef.current;
+      const command = direction === 'undo' ? peekUndo(history) : peekRedo(history);
+      if (!command) return;
+      const value = direction === 'undo' ? command.before : command.after;
+      const failed = () => dispatchHistory({ type: direction === 'undo' ? 'undo-failed' : 'redo-failed' });
+      const succeeded = () => dispatchHistory({ type: direction === 'undo' ? 'undo-succeeded' : 'redo-succeeded', command });
+
+      if (command.kind === 'section-exclude' || command.kind === 'section-restore') {
+        const m = latest.result?.modules.find((x) => x.moduleId === command.target.id);
+        if (!m || typeof m.moduleId !== 'number' || m.revision === null) return failed();
+        document.querySelector(`[data-testid="aplus-review-module-${m.position}"]`)?.scrollIntoView({ block: 'nearest' });
+        if (m.bucket === value) return succeeded();
+        dispatchHistory({ type: 'save-started', operation: direction });
+        patchModule.mutate({ slot: m.position, moduleId: m.moduleId, body: { action: value === 'exclude' ? 'exclude' : 'restore', revision: m.revision }, history: { direction, command } });
+        return;
+      }
+      const found = slotOf(command.target.id);
+      if (!found) return failed();
+      const { r, f } = found;
+      selectField(f.key, 'right');
+      if (command.kind === 'translation') {
+        const draft = latest.drafts.get(f.key);
+        const revision = f.server?.revision ?? null;
+        if ((draft !== undefined && draft !== f.text) || revision === null || typeof f.server?.textSlotId !== 'number') return failed();
+        dispatchHistory({ type: 'save-started', operation: direction });
+        saveSlot.mutate({ key: f.key, textSlotId: f.server.textSlotId, body: { revision, text: value as string }, sentLayout: undefined, history: { direction, command } });
+        return;
+      }
+      const ctx = r.layoutCtx?.get(f.key);
+      if (!ctx) return failed();
+      setMapEntry<string, AplusLayoutDraft>(setLayoutDrafts, f.key, aplusDraftForSellerLayout(value as AplusSlotLayout, ctx));
+      succeeded();
+    },
+    [dispatchHistory, patchModule, saveSlot], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const undo = useCallback(() => runHistory('undo'), [runHistory]);
+  const redo = useCallback(() => runHistory('redo'), [runHistory]);
+
+  // 단축키 — 입력칸의 글자 실행 취소와 열린 확인창은 가로채지 않는다(F-CFM-03 ⑥ · 원본 규격 N5 와 같다)
+  useEffect(() => {
+    if (!isN5GeneralHistoryEnabled()) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'z') return;
+      if (isTypingTarget(e.target) || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [redo, undo]);
+  const historyBusy = historySession.inFlight !== null || savingKeys.size > 0 || savingModules.size > 0 || confirmMutation.isPending || finalizing;
 
   const issueField = (r: LiveModuleRender, f: AplusReviewField) => ({ slot: r.review.slot, moduleNumber: r.review.moduleNumber, number: f.number, key: f.key });
 
@@ -640,6 +805,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                       onClearSelection={() => setSelectedKey(null)}
                       onSelectModule={(slot) => selectModule(slot, 'left')}
                       onAdjust={onAdjust}
+                      onAdjustEnd={onAdjustEnd}
                       registerOverlay={(k, el) => (el ? overlayRefs.current.set(k, el) : overlayRefs.current.delete(k))}
                       layoutEditable={!excluded && !finalizing}
                       canAdjustField={(f) =>
@@ -715,6 +881,21 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
               ))}
             </div>
           </div>
+          {/* Figma 1816:36079 「After」 — 원본 규격 N5(544:3168 · 1512:23333)와 같은 실행 취소 · 다시 실행 그룹 · 같은 자리(캔버스 왼쪽 24px · 아래 31px) */}
+          {isN5GeneralHistoryEnabled() && (
+            <div data-testid="n5-undo-redo-wrap" className="absolute bottom-[31px] left-6 z-10">
+              {historySession.notice && (
+                <p
+                  role="alert"
+                  data-testid="n5-history-notice"
+                  className="absolute bottom-[56px] left-0 w-[280px] rounded-[6px] border border-[#eaeaea] bg-white px-3 py-2 text-[11px] text-red-500"
+                >
+                  {N5_SAVE_NOTICE_MESSAGES[historySession.notice]}
+                </p>
+              )}
+              <UndoRedoControls canUndo={!historyBusy && canUndo(historySession.history)} canRedo={!historyBusy && canRedo(historySession.history)} onUndo={undo} onRedo={redo} />
+            </div>
+          )}
         </div>
 
         {/* 오른쪽 패널 — 원본 규격 N5Panel 과 같은 폭 · 여백 */}

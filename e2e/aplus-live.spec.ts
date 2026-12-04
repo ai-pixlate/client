@@ -293,3 +293,109 @@ test('6. 자동 조판값(Mock) — 셀러 → 자동 → 템플릿 적용 · �
   await expect.poll(() => headlineFontPx(c1)).toBeCloseTo(basePx, 1);
   await c1.close();
 });
+
+const slotPatch = (page: Page, id: number) => page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(`/aplus/text-slots/${id}`));
+const modulePatch = (page: Page, id: number) => page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(`/aplus/modules/${id}`));
+
+test('7. 실행 취소 · 다시 실행 — 번역문 · 모듈 제외/되돌리기 · 배치가 각각 한 단계(원본 규격 N5 와 같은 버튼 · 단축키)', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await openLiveN5(page, {});
+  const undo = page.getByTestId('n5-undo');
+  const redo = page.getByTestId('n5-redo');
+  await expect(page.getByTestId('n5-undo-redo-wrap')).toBeVisible();
+  await expect(undo).toBeDisabled();
+
+  // 번역문 [확인] = 한 단계 → 실행 취소는 원래 문구를 다시 PATCH(새 키 · 최신 revision)
+  const key = 'aplus:m7101/t7202';
+  await page.getByTestId(`aplus-review-editor-${key}`).fill('+ Pore care');
+  const save = slotPatch(page, 7202);
+  await page.getByTestId(`aplus-review-confirm-${key}`).click();
+  const saved = await save;
+  expect(saved.postDataJSON()).toEqual({ revision: 1, text: '+ Pore care' });
+  await expect(undo).toBeEnabled();
+  const undone = slotPatch(page, 7202);
+  await undo.click();
+  const undoReq = await undone;
+  expect(undoReq.postDataJSON()).toEqual({ revision: 2, text: '+ Pores' });
+  expect(undoReq.headers()['idempotency-key']).not.toBe(saved.headers()['idempotency-key']);
+  await expect(page.getByTestId(`aplus-review-editor-${key}`)).toHaveValue('+ Pores');
+  const redone = slotPatch(page, 7202);
+  await redo.click();
+  expect((await redone).postDataJSON()).toEqual({ revision: 3, text: '+ Pore care' });
+  await expect(page.getByTestId(`aplus-review-editor-${key}`)).toHaveValue('+ Pore care');
+
+  // 저장하지 않은 번역문이 있는 칸은 실행 취소하지 않는다(초안 보호 · 안내)
+  await page.getByTestId(`aplus-review-editor-${key}`).fill('+ unsaved draft');
+  await page.getByTestId('aplus-live-review').click({ position: { x: 5, y: 5 } });
+  const before = await page.evaluate(() => performance.getEntriesByType('resource').length);
+  await undo.click();
+  await expect(page.getByTestId('n5-history-notice')).toContainText('실행 취소를 하지 못했습니다');
+  await expect(page.getByTestId(`aplus-review-editor-${key}`)).toHaveValue('+ unsaved draft');
+  expect(await page.evaluate(() => performance.getEntriesByType('resource').length)).toBe(before);
+  await page.getByTestId(`aplus-review-editor-${key}`).fill('+ Pore care');
+
+  // 모듈 제외 · [되돌리기] — 각각 한 단계
+  const ex = modulePatch(page, 7102);
+  await page.getByTestId('aplus-live-module-exclude-3').click();
+  expect((await ex).postDataJSON()).toMatchObject({ action: 'exclude' });
+  await expect(page.getByTestId('aplus-live-module-excluded-3')).toBeVisible();
+  const undoEx = modulePatch(page, 7102);
+  await undo.click();
+  expect((await undoEx).postDataJSON()).toMatchObject({ action: 'restore' });
+  await expect(page.getByTestId('aplus-live-module-excluded-3')).toHaveCount(0);
+  const redoEx = modulePatch(page, 7102);
+  await redo.click();
+  expect((await redoEx).postDataJSON()).toMatchObject({ action: 'exclude' });
+  await expect(page.getByTestId('aplus-live-module-excluded-3')).toBeVisible();
+  // 단축키(칸 밖) — 되돌리기도 한 단계
+  const undoKey = modulePatch(page, 7102);
+  await page.getByTestId('aplus-live-review').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('ControlOrMeta+z');
+  expect((await undoKey).postDataJSON()).toMatchObject({ action: 'restore' });
+  await expect(page.getByTestId('aplus-live-module-excluded-3')).toHaveCount(0);
+
+  // 배치 [+] 한 번 = 한 단계 — 실행 취소 · 다시 실행은 화면 초안만(PATCH 없음). 서버 저장은 칸 [확인]
+  const head = 'aplus:m7101/t7201';
+  await page.getByTestId(`aplus-review-hit-${head}`).click();
+  await page.getByTestId('n5-font-scale-increase').click();
+  await expect(page.getByTestId(`aplus-review-unsaved-${head}`)).toBeVisible();
+  let patches = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && r.url().includes('/aplus/')) patches += 1;
+  });
+  await undo.click();
+  await expect(page.getByTestId(`aplus-review-unsaved-${head}`)).toHaveCount(0);
+  await redo.click();
+  await expect(page.getByTestId(`aplus-review-unsaved-${head}`)).toBeVisible();
+  expect(patches).toBe(0);
+});
+
+test('8. 실행 취소(C-1 · 자동값 Mock) — 1.0 으로 저장한 뒤 되돌리면 null 로 보내고, 1.0 · 1.1 · null 을 합치지 않는다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await openLiveN5(page, { [AUTO_KEY]: 'on', [C1_KEY]: 'on' });
+  const key = 'aplus:m7101/t7201';
+  const autoPx = await headlineFontPx(page);
+  // 자동 0.9 → [+][+] = 셀러 1.0(두 단계) → [확인] 저장
+  const first = await stepHeadlineUp(page);
+  expect(first.layoutAdjust.fontScale).toBe(1);
+  // [+] 한 번 더 = 1.05 → [확인]
+  await page.getByTestId('n5-font-scale-increase').click();
+  const p105 = slotPatch(page, 7201);
+  await page.getByTestId(`aplus-review-confirm-${key}`).click();
+  expect((await p105).postDataJSON().layoutAdjust.fontScale).toBeCloseTo(1.05, 6);
+  // 실행 취소 한 번 → 셀러 1.0(저장값 1.05 와 다름 → 미저장) → [확인] 은 1.0 을 그대로 보낸다
+  await page.getByTestId('n5-undo').click();
+  await expect(page.getByTestId(`aplus-review-unsaved-${key}`)).toBeVisible();
+  const back10 = slotPatch(page, 7201);
+  await page.getByTestId(`aplus-review-confirm-${key}`).click();
+  expect((await back10).postDataJSON().layoutAdjust.fontScale).toBe(1);
+  // 두 번 더 실행 취소 → 처음(셀러 값 없음 — box null · fontScale null) → [확인] 은 null 로 해제(1.0 아님)
+  await page.getByTestId('n5-undo').click();
+  await page.getByTestId('n5-undo').click();
+  const cleared = slotPatch(page, 7201);
+  await page.getByTestId(`aplus-review-confirm-${key}`).click();
+  const body = (await cleared).postDataJSON();
+  expect(body.layoutAdjust).toEqual({ box: null, fontScale: null });
+  // 해제하면 자동 0.9 로 그린다
+  await expect.poll(() => headlineFontPx(page)).toBeCloseTo(autoPx, 1);
+});

@@ -157,7 +157,7 @@ export interface ModuleRender {
 
 type DragState =
   | { kind: 'move'; key: AplusReviewKey; start: AplusLayoutAdjust; client: { x: number; y: number }; moved: boolean; pointerId: number }
-  | { kind: 'resize'; key: AplusReviewKey; handle: ResizeHandle; start: AplusLayoutAdjust; client: { x: number; y: number }; pointerId: number };
+  | { kind: 'resize'; key: AplusReviewKey; handle: ResizeHandle; start: AplusLayoutAdjust; client: { x: number; y: number }; pointerId: number; moved?: boolean };
 
 /** 편집 상자: 조정값이 있으면 그것, 없으면 배치 상자(흐름 글은 잰 상자) */
 function editBoxOf(field: AplusReviewField, render: ModuleRender, adjust: AplusLayoutAdjust | undefined, measured: Record<string, AplusBox | null> | undefined): AplusBox | null {
@@ -197,6 +197,7 @@ export function ModuleCanvas({
   onClearSelection,
   onSelectModule,
   onAdjust,
+  onAdjustEnd,
   registerOverlay,
   layoutEditable = true,
   interactive = true,
@@ -216,6 +217,11 @@ export function ModuleCanvas({
   onClearSelection: () => void;
   onSelectModule: (slot: number) => void;
   onAdjust: (key: AplusReviewKey, next: AplusLayoutAdjust) => void;
+  /**
+   * 조작 한 단계가 끝났다(실행 취소 이력 단위 — 원본 규격 N5 와 같다): 끌기 · 손잡이는 손을 놓을 때, [+][−] 는 한 번 누를 때.
+   * cancelled = 시스템이 끌기를 취소했다(pointercancel — 이력에 남기지 않고 시작 전으로 돌린다). 없으면 알리지 않는다(개발 화면)
+   */
+  onAdjustEnd?: (key: AplusReviewKey, kind: 'box-move' | 'box-resize' | 'font-scale', cancelled: boolean) => void;
   registerOverlay: (key: AplusReviewKey, el: HTMLElement | null) => void;
   /** 배치 조정(끌기 · 손잡이 · [+][−]) — 실제 작업 N5 는 layoutAdjust 저장을 아직 연결하지 않아 false */
   layoutEditable?: boolean;
@@ -247,11 +253,17 @@ export function ModuleCanvas({
       onAdjust(d.key, moveAplusSlot(d.start, delta));
     } else {
       const next = resizeAplusSlot(d.start, d.handle, delta);
-      if (next) onAdjust(d.key, next);
+      if (next) {
+        d.moved = true;
+        onAdjust(d.key, next);
+      }
     }
   };
   const onPointerEnd = (e: React.PointerEvent) => {
-    if (drag.current?.pointerId === e.pointerId) drag.current = null;
+    const d = drag.current;
+    if (d?.pointerId !== e.pointerId) return;
+    drag.current = null;
+    if (d.moved) onAdjustEnd?.(d.key, d.kind === 'move' ? 'box-move' : 'box-resize', e.type === 'pointercancel');
   };
 
   return (
@@ -368,11 +380,17 @@ export function ModuleCanvas({
                               canDecrease={!!cur && canStepAplusSlotFont(cur, 'decrease')}
                               onIncrease={() => {
                                 const next = cur && stepAplusSlotFont(cur, 'increase');
-                                if (next) onAdjust(f.key, next);
+                                if (next) {
+                                  onAdjust(f.key, next);
+                                  onAdjustEnd?.(f.key, 'font-scale', false);
+                                }
                               }}
                               onDecrease={() => {
                                 const next = cur && stepAplusSlotFont(cur, 'decrease');
-                                if (next) onAdjust(f.key, next);
+                                if (next) {
+                                  onAdjust(f.key, next);
+                                  onAdjustEnd?.(f.key, 'font-scale', false);
+                                }
                               }}
                             />
                           );
