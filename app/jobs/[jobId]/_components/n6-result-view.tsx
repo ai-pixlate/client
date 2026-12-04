@@ -325,9 +325,14 @@ function PixMark() {
   );
 }
 
-function CompletionBanner() {
+/** 완료 배너. A+ 결과 화면(aplus-live-result.tsx)은 같은 배너에 문구만 바꿔 쓴다(산출물 계약 전이라 「내려받을 수 있습니다」를 말하지 않는다) */
+export function CompletionBanner({
+  eyebrow = 'READY TO EXPORT',
+  lines = ['최종 결과물을 원하는 형식으로 내려받거나', '보관함에 저장할 수 있습니다.'],
+  testId = 'n6-completion-banner',
+}: { eyebrow?: string; lines?: [string, string]; testId?: string } = {}) {
   return (
-    <div data-testid="n6-completion-banner" className="relative h-[150px] w-[447px] max-w-full shrink-0 overflow-hidden rounded-[8px] bg-[#171717]">
+    <div data-testid={testId} className="relative h-[150px] w-[447px] max-w-full shrink-0 overflow-hidden rounded-[8px] bg-[#171717]">
       <div className="absolute left-[310px] top-[-38px] size-[170px]">
         <div className="absolute inset-[-21.18%]">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -343,11 +348,11 @@ function CompletionBanner() {
           높이를 바꾸는 대신 Figma가 실제로 쓰는 타이트한 line-height(eyebrow/
           description 14px, title 24px)를 그대로 맞췄다. */}
       <div className="absolute left-6 top-5 flex w-[300px] flex-col gap-6">
-        <p className="text-[12px] leading-[14px] font-light tracking-[-0.04em] text-[#b8b8b8]">READY TO EXPORT</p>
+        <p className="text-[12px] leading-[14px] font-light tracking-[-0.04em] text-[#b8b8b8]">{eyebrow}</p>
         <p className="text-[20px] leading-[24px] font-semibold tracking-[-0.02em] text-white">번역이 완료되었습니다.</p>
         <div className="text-[12px] leading-[14px] font-light tracking-[-0.04em] text-[#b8b8b8]">
-          <p>최종 결과물을 원하는 형식으로 내려받거나</p>
-          <p>보관함에 저장할 수 있습니다.</p>
+          <p>{lines[0]}</p>
+          <p>{lines[1]}</p>
         </div>
       </div>
       <div className="absolute right-5 top-5">
@@ -597,7 +602,7 @@ const DEFAULT_SELECTED_TYPES = new Set(['images', 'csv']);
 const COMING_SOON_TYPES = new Set(['html', 'psd']);
 
 /** Figma Checkbox(28:77) — checked(white+orange border)/unchecked(white+gray border)/disabled(gray fill) 3종. */
-function ArtifactCheckbox({
+export function ArtifactCheckbox({
   id,
   checked,
   disabled,
@@ -637,10 +642,10 @@ function ArtifactCheckbox({
  * 행 높이 — Figma 643:5523 Frame 321: 첫 행(Output Row 인스턴스 787:5995)은 글 39 아래 20 뒤 구분선(행 60),
  * 둘째 행부터는 16 뒤 구분선(행 56). 행 사이는 20(gap-5). 이름 줄은 17(Output Name h17)
  */
-const ROW_DIVIDER_GAP = (first: boolean) => (first ? 'gap-5' : 'gap-4');
+export const ROW_DIVIDER_GAP = (first: boolean) => (first ? 'gap-5' : 'gap-4');
 
 /** 행 오른쪽 동작 칸(Figma Button XS 폭 97). 다운로드·안내 문구가 모두 같은 가운데 축에 놓인다 */
-function ArtifactActionSlot({ type, children }: { type: string; children: React.ReactNode }) {
+export function ArtifactActionSlot({ type, children }: { type: string; children: React.ReactNode }) {
   return (
     <div data-testid={`n6-action-slot-${type}`} className="flex w-[97px] shrink-0 items-center justify-center">
       {children}
@@ -648,7 +653,7 @@ function ArtifactActionSlot({ type, children }: { type: string; children: React.
   );
 }
 
-function ComingSoonLabel() {
+export function ComingSoonLabel() {
   return <span className="text-center leading-[normal] text-[12px] font-light tracking-[-0.04em] whitespace-nowrap text-[#999]">준비 중</span>;
 }
 
@@ -768,14 +773,14 @@ function SelectionSummary({ selectedTypes }: { selectedTypes: string[] }) {
   );
 }
 
-const EXPORT_PANEL_CLASS = 'flex min-h-0 w-[456px] shrink-0 flex-col justify-between gap-5 self-stretch';
+export const EXPORT_PANEL_CLASS = 'flex min-h-0 w-[456px] shrink-0 flex-col justify-between gap-5 self-stretch';
 
 /**
  * 패널 위쪽(배너·산출물 목록·요약) 스크롤 영역 — 화면이 낮아(1440×900 등) 내용이 남으면 이 영역 안에서만 스크롤한다.
  * 아래에 더 볼 내용이 남아 있을 때만 하단 경계에 흰 페이드(72 — N5 패널 Figma 1069:10284 와 같은 표현)를 얹어, 잘린 줄이
  * CTA 에 가려진 것처럼 보이지 않게 경계를 드러낸다. 끝까지 내리면 페이드가 사라진다. 페이드는 누르기를 가로채지 않는다(2026-11-30 로컬 검수).
  */
-function ExportScrollArea({ children }: { children: React.ReactNode }) {
+export function ExportScrollArea({ children }: { children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [moreBelow, setMoreBelow] = useState(false);
   const update = useCallback(() => {

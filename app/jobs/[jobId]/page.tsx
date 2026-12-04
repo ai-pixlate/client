@@ -19,7 +19,7 @@ import { N2AnalysisView } from './_components/n2-analysis-view';
 import { N3View } from './_components/n3/n3-view';
 import { N4ProcessingView } from './_components/n4-processing-view';
 import { N5View } from './_components/n5/n5-view';
-import { N6ResultView } from './_components/n6-result-view';
+import { N6Gate } from './_components/aplus/aplus-live-result';
 
 // ─────────────────────────────────────────────────────────────────
 // N2 — 분석 진행 화면은 ./_components/n2-analysis-view.tsx로 분리됨
@@ -261,7 +261,7 @@ export default function Page({
               )}
               {displayStep === 'N5' && <N5View jobId={jobId} />}
               {displayStep === 'N6' && (
-                <N6ResultView
+                <N6Gate
                   jobId={jobId}
                   abort={{ onAbort: () => void jobAbort.abort('N6'), abortPending: jobAbort.pending, abortNotice: jobAbort.notice }}
                 />
