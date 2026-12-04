@@ -86,6 +86,33 @@ test('C 미리보기 실패 — 이 칸 저장의 재렌더가 실패하면 「�
   await expect(page.getByTestId('n5-block-unsaved-9102')).toBeVisible();
 });
 
+/** /blocks 응답에서 지정한 블록의 자동 조정 글자 배율을 바꿔 돌려준다 */
+async function overrideFontScale(page: Page, blockIds: number[], fontScale: number) {
+  await page.addInitScript(
+    ({ blockIds, fontScale }) => {
+      const original = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const response = await original(input, init);
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+        if ((init?.method ?? 'GET').toUpperCase() !== 'GET' || !/^\/jobs\/[^/]+\/blocks$/.test(url.pathname) || !response.ok) return response;
+        const blocks = (await response.clone().json()) as { id: number; autoAdjust?: unknown }[];
+        const next = blocks.map((block) => (blockIds.includes(block.id) ? { ...block, autoAdjust: { font_scale: fontScale, fontScale, line_break_applied: false } } : block));
+        return new Response(JSON.stringify(next), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+    },
+    { blockIds, fontScale },
+  );
+}
+
+test('E 자동 조정 — 겹친 블록에는 「글자를 줄여 맞췄습니다」가 없고, 정상 블록에만 보인다', async ({ page }) => {
+  await overrideFontScale(page, [9101, 9102], 0.9);
+  await reachN5(page, { mockScenario: 'n5-overlap' });
+  await expect(row(page, 9102).getByTestId('n5-cell-failure-overlap')).toBeVisible({ timeout: 20_000 });
+  await expect(row(page, 9102).getByTestId('n5-cell-info-auto-adjust-9102')).toHaveCount(0);
+  await expect(row(page, 9101).getByTestId('n5-cell-info-auto-adjust-9101')).toHaveText('글자를 줄여 맞췄습니다');
+  await expect(row(page, 9101).getByTestId('n5-cell-failure-overlap')).toHaveCount(0);
+});
+
 test('D·E — 서버 overflow=true 여도 일반 넘침 셀 상태는 없고, 줄여 맞춰도 넘친 블록에 「글자를 줄여 맞췄습니다」를 보이지 않는다', async ({ page }) => {
   await reachN5(page);
   const r = row(page, 9104);

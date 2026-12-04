@@ -749,9 +749,9 @@ export function publishN5Snapshot(queryClient: QueryClient, jobId: string, snaps
   return true;
 }
 
-/** 재렌더 완료 등으로 화면 snapshot 을 새로 받는다 — /blocks·/preview 를 함께 받아 한 번에 넣는다 */
-export async function refreshN5Snapshot(queryClient: QueryClient, jobId: string): Promise<void> {
-  publishN5Snapshot(queryClient, jobId, await fetchN5Snapshot(jobId));
+/** 재렌더 완료 등으로 화면 snapshot 을 새로 받는다 — /blocks·/preview 를 함께 받아 한 번에 넣는다. 화면에 넣었는지 돌려준다(publishN5Snapshot) */
+export async function refreshN5Snapshot(queryClient: QueryClient, jobId: string): Promise<boolean> {
+  return publishN5Snapshot(queryClient, jobId, await fetchN5Snapshot(jobId));
 }
 
 /**

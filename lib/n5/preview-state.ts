@@ -217,6 +217,12 @@ export function resolvePreviewRenderState(
   return { ...withParts, kind: 'missing', refetch: inputKind === 'ready' && attempt == null ? 'once' : 'none' };
 }
 
+/** 채택 대기(d) 하나의 서명 — 같은 시도라도 저장 입력이 바뀌면 다른 대기다. 채택 대기가 아니면 null */
+export function adoptionPendingKey(sectionId: number, render: Pick<PreviewRenderState, 'staleReason' | 'attempt'>, inputFingerprint: string | null): string | null {
+  if (render.staleReason !== 'adoption-pending' || !render.attempt) return null;
+  return `${sectionId}:${render.attempt.taskId}:${inputFingerprint ?? ''}`;
+}
+
 /**
  * 블록 하나의 미리보기 반영 상태(pendingBlockIds 해석 — 순수 판정만 · 화면 노출은 PM 합의 전).
  * - reflected: 지금 보이는 미리보기에 이 블록의 저장 입력이 반영됨. 근거(BE 3bb23ed app/flows/preview_view.py pending_block_ids):

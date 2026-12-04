@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 
+import { getAuthEpoch } from '@/lib/auth/session-store';
 import type { PreviewViewModel, SectionInputSync } from '@/lib/n5/adapter';
-import { diagnosePreviewSection } from '@/lib/n5/preview-state';
+import { adoptionPendingKey, diagnosePreviewSection } from '@/lib/n5/preview-state';
 import { n5TaskStatusQueryOptions, pixlateKeys, refreshN5Snapshot } from '@/lib/queries/pixlate';
 
 // ─────────────────────────────────────────────────────────────────
@@ -17,12 +18,22 @@ import { n5TaskStatusQueryOptions, pixlateKeys, refreshN5Snapshot } from '@/lib/
 // ② 판정 d·e — 같은 상태(서명)마다 한 번만 다시 받는다. 그대로면 그 응답으로 표시를 이어간다.
 // ③ 판정 g — 5초 간격 최대 12회. 한도에 닿으면 멈춘다(서버 등록 실패로 확정하지 않는다).
 // ④ 지문 A≠B — 같은 (A, B) 쌍마다 /blocks·/preview 를 한 번만 다시 받는다. 계속 다르면 연결하지 않은 채 둔다(무한 재조회 없음).
+// 판정 중(자리 맞춤)이 쓸 두 값을 돌려준다 — settledAdoptionKeys: 다시 받기를 마친 채택 대기(그대로면 채택 거절로 끝낸다),
+//   refreshedTaskIds: 끝난 뒤 재조회까지 마친 task(그 전에는 화면이 이전 결과라 판정 중이다). 재조회가 실패해도 마친 것으로 본다(끝나지 않는 로딩 없음).
 // 서버 최신성(render.isCurrent)을 FE 가 다시 계산하지 않는다.
 // ─────────────────────────────────────────────────────────────────
 
 const LIMITED_REFETCH_INTERVAL_MS = 5_000;
 const LIMITED_REFETCH_MAX = 12;
+const RESYNC_MAX_ATTEMPTS = 3;
 const TERMINAL = new Set(['done', 'failed', 'cancelled']);
+
+export interface N5PreviewSyncState {
+  settledAdoptionKeys: ReadonlySet<string>;
+  refreshedTaskIds: ReadonlySet<number>;
+}
+
+const addAll = <T,>(prev: ReadonlySet<T>, values: readonly T[]): ReadonlySet<T> => new Set([...prev, ...values]);
 
 export function useN5PreviewSync(
   jobId: string,
@@ -30,7 +41,7 @@ export function useN5PreviewSync(
   syncBySection: ReadonlyMap<number, SectionInputSync> | null,
   /** 이 화면의 저장(PATCH)이 만든 재렌더 task — null(no-op 저장)은 넣지 않는다 */
   savedTaskIds: readonly number[] = [],
-) {
+): N5PreviewSyncState {
   const queryClient = useQueryClient();
   const sections = preview?.sections ?? [];
   // 끝난 것으로 본 task — 다시 추적(polling)하지 않는다. 재조회는 아래 effect 가 task 마다 한 번만 한다(handledTasksRef)
@@ -38,12 +49,25 @@ export function useN5PreviewSync(
   const handledTasksRef = useRef(new Set<number>());
 
   // /blocks·/preview 를 한 쌍으로 다시 받는다. 받지 못하면 기존처럼 각 query 를 무효화해 오류 표시·재시도를 query 에 맡긴다
-  const resync = useCallback(() => {
-    refreshN5Snapshot(queryClient, jobId).catch(() => {
-      void queryClient.invalidateQueries({ queryKey: pixlateKeys.n5Preview(jobId) });
-      void queryClient.invalidateQueries({ queryKey: pixlateKeys.n5Blocks(jobId) });
-    });
-  }, [jobId, queryClient]);
+  const [settledAdoptionKeys, setSettledAdoptionKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [refreshedTaskIds, setRefreshedTaskIds] = useState<ReadonlySet<number>>(() => new Set());
+  const resync = useCallback(
+    async (): Promise<void> => {
+      const epoch = getAuthEpoch();
+      try {
+        // 받는 사이 다른 저장이 끝나면 이 쌍은 화면에 들어가지 않는다 — 다시 받아야 「재조회를 마쳤다」고 할 수 있다(횟수 제한)
+        for (let i = 0; i < RESYNC_MAX_ATTEMPTS; i += 1) {
+          if ((await refreshN5Snapshot(queryClient, jobId)) || getAuthEpoch() !== epoch) return;
+        }
+      } catch {
+        await Promise.allSettled([
+          queryClient.invalidateQueries({ queryKey: pixlateKeys.n5Preview(jobId) }),
+          queryClient.invalidateQueries({ queryKey: pixlateKeys.n5Blocks(jobId) }),
+        ]);
+      }
+    },
+    [jobId, queryClient],
+  );
 
   // ① 진행 중인 시도 · 이 화면 저장의 재렌더 task 추적(이미 처리한 task 는 더 보지 않는다 — polling 도 멈춘다)
   const attemptTaskIds = new Set(
@@ -72,7 +96,7 @@ export function useN5PreviewSync(
     const fresh = [...finishedTaskIds].filter((taskId) => !handledTasksRef.current.has(taskId));
     if (fresh.length === 0) return;
     for (const taskId of fresh) handledTasksRef.current.add(taskId);
-    resync();
+    void resync().then(() => setRefreshedTaskIds((prev) => addAll(prev, fresh)));
     void queryClient.invalidateQueries({ queryKey: pixlateKeys.tasks(jobId) }); // 이전 재렌더 실패 표시를 지운다
     // finishedKey 가 바뀔 때만 다시 본다
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,12 +118,14 @@ export function useN5PreviewSync(
     return sigs;
   });
   const onceKey = onceSignatures.join('|');
+  const adoptionKeys = sections.flatMap((section) => adoptionPendingKey(section.id, section.renderState, section.input.fingerprint) ?? []);
   const handledOnceRef = useRef(new Set<string>());
   useEffect(() => {
     const fresh = onceSignatures.filter((sig) => !handledOnceRef.current.has(sig));
     if (fresh.length === 0) return;
     for (const sig of fresh) handledOnceRef.current.add(sig);
-    resync();
+    // 이 조회를 시작할 때 보이던 채택 대기만 끝난 것으로 본다 — 그 사이 새로 생긴 대기는 자기 재조회를 기다린다
+    void resync().then(() => setSettledAdoptionKeys((prev) => addAll(prev, adoptionKeys)));
     // onceKey 가 바뀔 때만 다시 본다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onceKey, resync]);
@@ -119,7 +145,7 @@ export function useN5PreviewSync(
         return;
       }
       limitedCountRef.current.set(limitedKey, count + 1);
-      resync();
+      void resync();
     }, LIMITED_REFETCH_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [limitedKey, resync]);
@@ -138,4 +164,6 @@ export function useN5PreviewSync(
     // diagnosticKey 가 바뀔 때만 다시 본다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [diagnosticKey]);
+
+  return { settledAdoptionKeys, refreshedTaskIds };
 }

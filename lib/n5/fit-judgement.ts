@@ -108,8 +108,10 @@ export interface N5FitRenderInput {
   kind: 'current' | 'waiting' | 'running' | 'failed' | 'stale' | 'missing' | 'excluded' | 'invalid-contract';
   attempt: { taskId: number } | null;
   result: { taskId: number } | null;
-  /** stale 일 때 이유(preview-state.ts) — adoption-pending 만 「끝난 시도의 채택 대기」라 진행 중이다 */
+  /** stale · missing 일 때 이유(preview-state.ts) — adoption-pending 만 「끝난 시도의 채택 대기」라 진행 중이다 */
   staleReason?: 'adoption-pending' | 'renderer-changed' | 'input-changed' | null;
+  /** 이 채택 대기를 계약대로 한 번 다시 받았는데 그대로다(reviewPreview 렌더 판정 d — 채택 거절). 판정을 끝낸다 */
+  adoptionSettled?: boolean;
 }
 
 export type N5SectionFitSignal =
@@ -124,7 +126,7 @@ export type N5SectionFitSignal =
 
 /**
  * 섹션 렌더 상태를 판정 신호로 바꾼다. 시도 번호는 서버 taskId 라 늦게 온 이전 시도 결과는 reduceN5FitStates 가 버린다.
- * stale 은 끝난 시도의 채택 대기(adoption-pending)만 진행 중이다. 새 시도가 없는 stale(입력 변경 · 렌더러 갱신)은 서버가 렌더를
+ * stale · missing(표시 결과 없음)은 끝난 시도의 채택 대기(adoption-pending)만 진행 중이고, 한 번 다시 받아도 그대로면(채택 거절) 실패와 같이 끝낸다. 새 시도가 없는 stale(입력 변경 · 렌더러 갱신)은 서버가 렌더를
  * 시작하지 않은 상태라 판정 중으로 두지 않는다(끝나지 않는 로딩 · 확정 잠금을 만들지 않는다). 저장 직후의 진행은 호출부가 재렌더 task 로 더한다.
  */
 export function n5SectionFitSignal(render: N5FitRenderInput): N5SectionFitSignal {
@@ -137,10 +139,39 @@ export function n5SectionFitSignal(render: N5FitRenderInput): N5SectionFitSignal
     case 'failed':
       return render.attempt ? { kind: 'failed', attempt: render.attempt.taskId } : { kind: 'none' };
     case 'stale':
-      return render.staleReason === 'adoption-pending' && render.attempt ? { kind: 'judging', attempt: render.attempt.taskId } : { kind: 'none' };
+    case 'missing':
+      if (render.staleReason !== 'adoption-pending' || !render.attempt) return { kind: 'none' };
+      return { kind: render.adoptionSettled ? 'failed' : 'judging', attempt: render.attempt.taskId };
     default:
       return { kind: 'none' };
   }
+}
+
+/** 판정 신호를 한 번만 처리하기 위한 서명. 완료는 측정기 준비 세대가 바뀌면 다시 판정한다 */
+export function n5FitSignalKey(signal: Exclude<N5SectionFitSignal, { kind: 'none' }>, measureGen: number): string {
+  return signal.kind === 'completed' ? `${signal.kind}:${signal.attempt}:${measureGen}` : `${signal.kind}:${signal.attempt}`;
+}
+
+/**
+ * 이 신호의 판정이 아직 끝나지 않았는가(화면 파생 — effect 로 판정을 기록하기 전의 렌더도 판정 중으로 본다).
+ * completed 는 다른 시도의 기록이 있을 때만 — 첫 진입의 첫 판정과 측정기 재준비는 로딩으로 보이지 않는다.
+ */
+export function isN5FitSignalUnsettled(signal: N5SectionFitSignal, processedKey: string | undefined): boolean {
+  if (signal.kind === 'judging') return true;
+  return signal.kind === 'completed' && processedKey !== undefined && !processedKey.startsWith(`completed:${signal.attempt}:`);
+}
+
+/** 번역문 칸 자리 맞춤 표시(F-CFM-05 ⑤ 네 단계) — 하나만. 경계 이탈(확정 차단) > 겹침 > 줄여서 맞췄음 > 맞음(표시 없음) */
+export type N5FitDisplay = 'image-boundary' | 'overlap' | 'shrunk' | 'none';
+
+/**
+ * F-TRN-04 ⑫ — 「글자를 줄여 맞췄습니다」는 폰트 축소가 남아 있고 넘침 · 겹침 · 이미지 경계 이탈이 없는 블록에만.
+ * 넘침은 표시하지 않지만 축소 안내는 막는다. 표시만 정한다 — 확정 차단 · 확인 항목은 issues 전체를 그대로 쓴다.
+ */
+export function n5FitDisplay(input: { issues: readonly N5FitIssueKind[]; overflowing: boolean; fontScale: number }): N5FitDisplay {
+  if (input.issues.includes('image-boundary')) return 'image-boundary';
+  if (input.issues.includes('overlap')) return 'overlap';
+  return !input.overflowing && input.fontScale < 1 ? 'shrunk' : 'none';
 }
 
 /** 판정 하나에 쓰는 블록 값 — 저장된 입력(서버 렌더 입력과 같은 글 · 박스 · 배율)으로 잰 값 */
