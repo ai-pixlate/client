@@ -38,6 +38,7 @@ import {
   completeExportDownload,
   saveJob,
   getLibrary,
+  getRecentJobs,
   getMasterCountries,
   getMasterLanguages,
   getMasterCategories,
@@ -97,6 +98,7 @@ import {
 } from '@/lib/n6/first-download';
 import { isN6FirstDownloadEnabled } from '@/lib/n6/release-scope';
 import { assertLibraryBrandScope } from '@/lib/library/adapter';
+import { parseRecentJobsResponse } from '@/lib/home/recent-jobs';
 import type { LibraryDeleteResult } from '@/lib/library/delete';
 import { classifyLibraryDownloadFailure, isUsableLibraryDownloadLink, type LibraryDownloadFailure } from '@/lib/library/download';
 import { subscribeJobStateConflict } from '@/lib/api/job-state-conflict';
@@ -141,6 +143,8 @@ export const pixlateKeys = {
   masterChannelSpecs: () => ['pixlate', 'master', 'channel-specs'] as const,
   masterSalesSites: () => ['pixlate', 'master', 'sales-sites'] as const,
   brands: () => ['pixlate', 'brands'] as const,
+  /** H0 최근 작업(GET /jobs) — 계정이 바뀌면 app/providers.tsx 가 캐시 전체를 비운다 */
+  recentJobs: () => ['pixlate', 'recent-jobs'] as const,
   brand: (brandId: number) => ['pixlate', 'brands', brandId] as const,
   brandLogos: (brandId: number) => ['pixlate', 'brands', brandId, 'logos'] as const,
 };
@@ -1065,6 +1069,15 @@ export function useSaveJobMutation(jobId: string) {
 // 맡고 이 hook은 원본 LibraryCard[]만 캐시한다(N5의 blocks/preview query와 같은 방식).
 // ─────────────────────────────────────────────
 
+/** H0 최근 작업(GET /jobs). 서버 순서 그대로이고 형식이 다르면 오류다(0건으로 보지 않는다) */
+export function useRecentJobsQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: pixlateKeys.recentJobs(),
+    queryFn: async () => parseRecentJobsResponse(await getRecentJobs()),
+    enabled,
+  });
+}
+
 export function useLibraryQuery(enabled = true, brandId: number | null = null) {
   return useQuery({
     queryKey: pixlateKeys.libraryList(brandId),
@@ -1274,7 +1287,7 @@ export function useLibraryDownloadMutation(jobId: number | null) {
 // M1 결과물 카드 삭제(F-LST-04) — 카드마다 DELETE /library/{jobId}(BE libraryDelete · lib/library/delete.ts 가 켤 때만).
 // 한 장씩 차례로 보내 카드마다 결과를 모은다(원자성 · 부분 성공 형식 가정 없음). 끝나면 성공 · 실패와 관계없이 보관함을 다시 받는다 —
 // 목록은 서버 정본으로만 바뀐다. 삭제한 작업은 브랜드 최근 시각 · 순서(GET /brands)에서도 빠지므로 브랜드 목록도 다시 받는다
-// (H0 최근 작업은 지금 보관함 목록에서 만든다 — lib/home/view.ts). 계정이 바뀌면(AuthSessionChangedError) 남은 요청을 보내지 않고 결과를 버린다.
+// H0 최근 작업(GET /jobs)도 다시 받는다(BE libraryDelete — 끝나면 보관함 · 최근 작업 · 브랜드 목록 재조회). 계정이 바뀌면(AuthSessionChangedError) 남은 요청을 보내지 않고 결과를 버린다.
 // ─────────────────────────────────────────────
 
 export class LibraryDeleteAbandonedError extends Error {
@@ -1305,6 +1318,7 @@ export function useLibraryDeleteMutation() {
       if (error instanceof LibraryDeleteAbandonedError) return;
       void queryClient.invalidateQueries({ queryKey: pixlateKeys.library() });
       void queryClient.invalidateQueries({ queryKey: pixlateKeys.brands() });
+      void queryClient.invalidateQueries({ queryKey: pixlateKeys.recentJobs() });
     },
   });
 }

@@ -562,6 +562,14 @@ export function saveJob(jobId: string, payload?: ApiSaveRequest): Promise<ApiLib
  * M1 보관함 카드 목록 (API-LIB-01). job(is_saved=true) 투영 — 페이지네이션 파라미터 없음.
  * brandId 를 주면 그 브랜드만(서버 8cf2529 — 남의 · 없는 브랜드 404 brand_not_found, 형식 오류 422). null 이면 전체(기존 동작).
  */
+/**
+ * H0 최근 작업(API-JOB-01, GET /jobs — BE `jobList`). 본문 형식 확인은 호출부(lib/home/recent-jobs.ts parseRecentJobsResponse)가 한다 —
+ * 구형 서버 stub 을 0건으로 읽지 않기 위해서다. lib/home/recent-jobs-release.ts 가 켤 때만 부른다.
+ */
+export function getRecentJobs(): Promise<unknown> {
+  return apiFetch<unknown>('/jobs');
+}
+
 export async function getLibrary(brandId: number | null = null): Promise<ApiLibraryCard[]> {
   if (brandId == null) return apiFetch<ApiLibraryCard[]>('/library');
   const res = await authorizedFetch(`/library?brandId=${brandId}`);

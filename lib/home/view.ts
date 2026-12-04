@@ -13,8 +13,9 @@
  *   authenticated 계정 확정 → H0
  *   check-failed  서버·네트워크 문제·자동 복구 중단으로 확인하지 못함 — 로그아웃으로 보지 않는다(랜딩도 H0 도 아님)
  *
- * 최근 작업: 현재 계약에서 작업 목록(GET /jobs)은 🔵12월 stub 이라 쓸 수 없다. 조회 가능한 것은 GET /library(저장 완료 job 투영)뿐이라
- * 그 카드를 savedAt 내림차순으로 보여 주고, 상태는 계약상 모두 「완료」다. 검수·번역중 같은 진행 상태는 만들지 않는다.
+ * 최근 작업: 서버 연결(GET /jobs — lib/home/recent-jobs.ts)은 릴리스 범위(lib/home/recent-jobs-release.ts)가 켜졌을 때만 쓴다.
+ * 꺼져 있으면 지금처럼 GET /library(저장 완료 job 투영) 카드를 savedAt 내림차순으로 보여 주고, 상태는 계약상 모두 「완료」다.
+ * 보관함 카드에서는 검수·번역 중 같은 진행 상태를 만들지 않는다.
  */
 
 import type { AuthStatus } from '../auth/session-store.ts';

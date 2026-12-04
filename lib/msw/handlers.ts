@@ -51,6 +51,15 @@ import {
   type MockN5SectionRender,
 } from '@/lib/mock-api/n5-preview-render';
 import { mockLibraryCards } from '@/lib/mock-api/library-fixtures';
+
+/** H0 최근 작업 Mock(GET /jobs) — 서버가 정한 순서 그대로다. lastChangedAt 은 일부러 시각순이 아니다 */
+const MOCK_RECENT_JOBS = [
+  { jobId: 7104, brandId: 101, brandNameKo: '아누아', brandNameEn: 'ANUA', productName: 'AQUA RELIEF SERUM', targetCountry: 'US', targetLanguage: 'en', userFacingStatus: 'reviewing', lastChangedAt: '2026-11-16T05:20:00Z' },
+  { jobId: 7101, brandId: 102, brandNameKo: '셀리맥스', brandNameEn: 'CELIMAX', productName: 'CICA REPAIR CREAM', targetCountry: 'JP', targetLanguage: 'ja', userFacingStatus: 'translating', lastChangedAt: '2026-11-17T04:47:00Z' },
+  { jobId: 7103, brandId: 103, brandNameKo: '', brandNameEn: 'GOODAL', productName: null, targetCountry: null, targetLanguage: null, userFacingStatus: 'draft', lastChangedAt: '2026-11-15T01:42:00Z' },
+  { jobId: 7102, brandId: 101, brandNameKo: '아누아', brandNameEn: 'ANUA', productName: 'PDRN HYDRATING AMPOULE', targetCountry: 'US', targetLanguage: 'en', userFacingStatus: 'awaiting_save', lastChangedAt: '2026-11-16T00:12:00Z' },
+  { jobId: 7100, brandId: 101, brandNameKo: '아누아', brandNameEn: 'ANUA', productName: '다섯째', targetCountry: 'US', targetLanguage: 'en', userFacingStatus: 'done', lastChangedAt: '2026-11-18T00:00:00Z' },
+];
 import { mockMasterChannelSpecs, mockMasterCountries, mockMasterLanguages } from '@/lib/mock-api/master-fixtures';
 import {
   applyMockLayoutPatch,
@@ -2555,6 +2564,20 @@ export const handlers = [
     if (!mockLibraryCards.some((c) => c.jobId === jobId) || mockDeletedLibraryJobIds.has(jobId)) return notFound(`Library card '${jobId}' not found`);
     mockDeletedLibraryJobIds.add(jobId);
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  // H0 최근 작업(GET /jobs — BE aec69a1 jobList). 검증 스위치(lib/home/recent-jobs-release.ts 와 같은 키)가 있을 때만 FE 가 부른다.
+  // enabled = 서버 순서(시각순이 아님 — FE 재정렬 검증용) 5건(서버는 최대 4건이지만 FE 가 4건까지만 쓰는지 본다) · empty = 0건 · legacy = 구형 stub
+  http.get('/jobs', () => {
+    let mode: string | null = null;
+    try {
+      mode = typeof window !== 'undefined' ? window.sessionStorage.getItem('pixlate:test:recent-jobs') : null;
+    } catch {
+      mode = null;
+    }
+    if (mode === 'legacy') return HttpResponse.json({ message: 'stub' });
+    if (mode === 'empty') return HttpResponse.json({ items: [] });
+    return HttpResponse.json({ items: MOCK_RECENT_JOBS });
   }),
 
   // brandId(서버 8cf2529) — 형식 오류 422, 0 이하 404 brand_not_found, 그 밖에는 그 브랜드 카드만(없으면 [])

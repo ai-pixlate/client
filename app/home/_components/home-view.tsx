@@ -12,9 +12,11 @@ import { getCodeLabel, toNameMap } from '@/lib/library/view';
 import { isBrandServerOrderEnabled } from '@/lib/brand/brand-order-release';
 import { orderBrandsForDisplay, toM0Brands, type M0Brand } from '@/lib/brand/m0-view';
 import { resolveHomeEntry, resolveHomeView, toHomeRecentRows, type HomeRecentRow, type HomeView as HomeViewKind } from '@/lib/home/view';
+import { toHomeRecentRowsFromJobs } from '@/lib/home/recent-jobs';
+import { isRecentJobsServerEnabled } from '@/lib/home/recent-jobs-release';
 import { getAuthMode } from '@/lib/auth/capability';
 import { probeSessionForPublicEntry } from '@/lib/auth/runtime';
-import { useBrandsQuery, useLibraryQuery, useMasterCountriesQuery, useMasterLanguagesQuery } from '@/lib/queries/pixlate';
+import { useBrandsQuery, useLibraryQuery, useMasterCountriesQuery, useMasterLanguagesQuery, useRecentJobsQuery } from '@/lib/queries/pixlate';
 import { AUTH_LOGIN_PATH } from '@/lib/auth/constants';
 import { HOME_PATH, archivePath } from '@/lib/routes';
 import { LEGAL_LINK_TARGET, LEGAL_PRIVACY_URL, LEGAL_TERMS_URL } from '@/lib/legal-links';
@@ -380,12 +382,19 @@ function NewBrandCard() {
 const RECENT_GRID = 'grid grid-cols-[minmax(0,500fr)_minmax(0,320fr)_minmax(0,200fr)_minmax(0,200fr)_minmax(0,262fr)_minmax(0,262fr)] items-center px-7';
 
 function HomeRecentWork() {
-  const libraryQuery = useLibraryQuery();
+  // 서버 최근 작업(GET /jobs)은 릴리스 범위가 켜졌을 때만 — 꺼져 있으면 기존 보관함 카드 목록(GET /library)이다. 둘을 섞지 않는다
+  const [fromServer] = useState(isRecentJobsServerEnabled);
+  const recentJobsQuery = useRecentJobsQuery(fromServer);
+  const libraryQuery = useLibraryQuery(!fromServer);
+  const sourceQuery = fromServer ? recentJobsQuery : libraryQuery;
   const countriesQuery = useMasterCountriesQuery();
   const languagesQuery = useMasterLanguagesQuery();
   const countryNames = useMemo(() => toNameMap(countriesQuery.data), [countriesQuery.data]);
   const languageNames = useMemo(() => toNameMap(languagesQuery.data), [languagesQuery.data]);
-  const rows = useMemo(() => toHomeRecentRows(toLibraryCardViewModels(libraryQuery.data ?? [])), [libraryQuery.data]);
+  const rows = useMemo(
+    () => (fromServer ? toHomeRecentRowsFromJobs(recentJobsQuery.data ?? []) : toHomeRecentRows(toLibraryCardViewModels(libraryQuery.data ?? []))),
+    [fromServer, recentJobsQuery.data, libraryQuery.data],
+  );
 
   return (
     <section data-testid="home-recent" aria-labelledby="home-recent-title" className="flex flex-col gap-5">
@@ -396,11 +405,11 @@ function HomeRecentWork() {
         </div>
       </div>
 
-      {libraryQuery.isError ? (
+      {sourceQuery.isError ? (
         <p role="alert" data-testid="home-recent-error" className="px-5 text-[12px] text-red-500">
           최근 작업을 불러오지 못했습니다.
         </p>
-      ) : libraryQuery.isPending ? (
+      ) : sourceQuery.isPending ? (
         <p role="status" className="sr-only">
           최근 작업을 불러오는 중입니다.
         </p>
@@ -442,6 +451,7 @@ function RecentRow({
 }) {
   const cells = [
     // GET /library LibraryCard.brandName — BE 회신(2026-11-30): 실제 서버는 영문 브랜드명을 준다. Mock 은 null 이라 「—」로 보인다.
+    // GET /jobs 는 한글명(없으면 영문명 — lib/home/recent-jobs.ts recentJobBrandName)
     // 스키마상 nullable 이므로 값이 없으면 브랜드명을 짐작하지 않고 「—」로 둔다
     row.brandName || '—',
     row.targetCountry ? getCodeLabel(row.targetCountry, countryNames) : '',

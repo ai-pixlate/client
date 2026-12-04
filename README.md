@@ -137,6 +137,8 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:library-delete` | M1 결과물 카드 삭제 판단(`lib/library/delete.ts`) — 운영 플래그 false(서버 계약·구현 없음), 성공한 카드만 선택에서 빼고 실패는 남김, 확인창 제목 (브라우저 불필요) |
 | `npm run verify:m0-view` | M0 브랜드 관리·H 브랜드 목록 화면 로직(검색·최신순(updatedAt)·대표 로고·워드마크) 자동 검증. M0 선택/전체선택·국가 필터는 PM 12-02 로 뺐다. 새 브랜드 등록 뒤 이동(브랜드별 보관함 켜짐 → M1 · 꺼짐 → M2 · next=n1 → N1) 검증. 서버 정렬 계약 준비(PM 12-02 — H0·M0 최근 작업 변경 순 · `lastJobChangedAt` · 운영 플래그 false): 새 형식이면 응답 순서 그대로, 구형·일부·형식 밖 응답은 기존 정렬 (브라우저 불필요) |
 | `npm run verify:home-view` | H 홈 사용자 상태별 뷰 판정(랜딩·로그인 후·신규)과 최근 작업 행(GET /library 최신 변경순 4건·「YYYY.MM.DD  HH:mm」) 자동 검증 (브라우저 불필요) |
+| `npm run verify:home-recent-jobs` | H0 최근 작업 서버 연결(GET /jobs · BE aec69a1 jobList · 릴리스 스위치 false) — `{items}` 형식 확인(구형 stub≠0건), 상태 10종 한글(PRD 05_상태_정책), 서버 순서 유지·최대 4건, 한글 브랜드명(없으면 영문) (브라우저 불필요) |
+| `npx playwright test e2e/home-recent-jobs.spec.ts --project=chromium` | 위 연결의 화면 흐름(Mock 스위치 `pixlate:test:recent-jobs`) — 서버 순서 4건, 0건, 구형 stub 오류, 스위치 끔이면 기존 보관함 카드 |
 | `npm run verify:m2-form` | M2 브랜드 정보 화면 로직(dirty 판정·필수값·변경 항목 열거·로고 파일 형식)과 Brand API Adapter(DTO→ViewModel·바뀐 항목만 PATCH·로고 추가/삭제 계획·저장 뒤 정합·brandId 결정) 자동 검증 (브라우저 불필요) |
 | `npm run verify:m2-errors` | M2 브랜드 이름 검증(빈 값·공백·기호/이모지만 거절)과 서버 오류 해석(새 409 DUPLICATE 필드별 충돌 · 400/422 `details.fields[].loc` · 기존 409 CONFLICT) 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/m2-brand.spec.ts --project=chromium` | M2 브랜드 정보 화면(`/brand`) 화면·항상 편집 상태·dirty·이탈 확인(헤더 이동·로그아웃·뒤로가기) 검증 (MSW Mock, Chromium, dev 서버 필요) |
