@@ -173,13 +173,14 @@ test.describe('1920×1080 — header 1809:42006 작업용', () => {
     });
   }
 
-  test('N1 — 최신 Figma 525:3023 국가·언어 행 y72 · 업로드 y123 · 우측 패널 y72, 예전 제목·설명 없음', async ({ page }) => {
+  // 최종 시안 2088:47687(N1 / OTC 의약품) 「Frame 367」 x141 y72 1183×39 — 국가 · 언어 · 판매 사이트가 한 행이고 업로드 폭(1184)과 같다. 1920×1080 기준
+  test('N1 — 최종 Figma 2088:47687 국가·언어·판매 사이트 행 y72 · 업로드 y123 · 우측 패널 y72, 예전 제목·설명 없음', async ({ page }) => {
     await openStep(page, 'N1');
     const row = await box(page, 'n1-target-row');
     console.log('[N1] target row', JSON.stringify(row));
     near(row.x, 141, 'row x');
     near(row.y, 72, 'row y');
-    near(row.width, 810, 'row w');
+    near(row.width, 1184, 'row w');
     near(row.height, 39, 'row h');
     nearBox(await box(page, 'n1-image-dropzone'), [140, 123, 1184, 897], 'uploader');
     const panel = await box(page, 'n1-input-panel');

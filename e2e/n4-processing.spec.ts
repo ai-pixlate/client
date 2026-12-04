@@ -547,8 +547,8 @@ test('N4 E-10 — 01 묶음 stage(inpaint·translate)가 모두 done 이고 veri
 });
 
 // ── 상세 단계 미관측(BE 12/3 확정 · 2f36a0d) — 특정 단계·제품 라벨 판단을 진행 중으로 추정하지 않는다 ──
+// 제품 라벨 · 브랜드 로고 확인 안내 문구는 두지 않는다(PM 12-04 — 최종 시안 · PRD 에 없고 규제 검사로 오해될 수 있음)
 const UNOBSERVED_CAPTION = '번역 처리 중';
-const SCOPE_NOTICE = '번역 과정에서 제품 라벨과 브랜드 로고를 확인합니다.';
 const allPending = ['inpaint', 'translate', 'verify', 'render'].map((key) => n4Stage(key, 'pending'));
 const sectionTask = (status: string, errorCode: string | null = null) => ({ taskId: 9901, taskType: 'section', unitType: 'section', unitId: 501, status, uiStatus: status, retryCount: 0, maxRetry: 2, retryable: false, errorCode, revision: null });
 
@@ -559,13 +559,13 @@ for (const c of [
   { name: '모르는 stage 만 running', tick: { progress: 0.5, stages: [n4Stage('label', 'running')] } },
   { name: 'section task running', tick: { progress: 0, stages: allPending, items: [sectionTask('running')] } },
 ]) {
-  test(`N4 F-1 — ${c.name}: 모든 묶음 대기 · 전체 처리 안내 · 정적 안내만 보인다`, async ({ page }) => {
+  test(`N4 F-1 — ${c.name}: 모든 묶음 대기 · 전체 처리 안내만 보이고 라벨 안내 문구는 없다`, async ({ page }) => {
     test.setTimeout(60_000);
     const rec = await recordProcessing(page);
     await setN4Script(page, [c.tick]);
     await reachN4(page);
     await expect(page.getByTestId('processing-log-status')).toHaveText(UNOBSERVED_CAPTION, { timeout: 10_000 });
-    await expect(page.getByTestId('processing-scope-notice')).toHaveText(SCOPE_NOTICE);
+    await expect(page.getByText('번역 과정에서 제품 라벨과 브랜드 로고를 확인합니다.')).toHaveCount(0);
     await page.waitForTimeout(4_000);
 
     const timeline = formatTimeline(rec);
@@ -580,7 +580,7 @@ for (const c of [
   });
 }
 
-test('N4 F-2 — 미관측 → inpaint running → translate · verify · render → N5 로 이어지고, 완료 표시에서는 정적 안내를 뺀다', async ({ page }) => {
+test('N4 F-2 — 미관측 → inpaint running → translate · verify · render → N5 로 이어진다', async ({ page }) => {
   test.setTimeout(90_000);
   const rec = await recordProcessing(page);
   const pending = { progress: 0, stages: allPending };
@@ -624,30 +624,10 @@ test('N4 F-4 — 시작 기록이 없는 앞 묶음은 대기이고 서버가 ru
   expect(rowSequence(processingSnaps(rec, N4_TITLE, 'N5'))).toEqual(['PAPP']);
 });
 
-test('N4 F-5 — 미관측 중 전체 실패는 기존 오류 화면이고 라벨 안내를 남기지 않는다', async ({ page }) => {
+test('N4 F-5 — 미관측 중 전체 실패는 기존 오류 화면이다', async ({ page }) => {
   test.setTimeout(60_000);
   await setN4Script(page, [{ progress: 0, stages: allPending }, { progress: 0, stages: allPending, items: [sectionTask('failed', 'LABEL_FAILED')], failedCount: 1, fail: true }]);
   await reachN4(page);
   await expect(page.getByTestId('processing-error')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('processing-error-description')).toHaveText('번역 처리 중 오류가 발생했습니다.');
-  await expect(page.getByTestId('processing-scope-notice')).toHaveCount(0);
 });
-
-for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
-  test(`N4 F-6 — ${viewport.width} 정적 안내가 패널 안에 한 줄로 보인다`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    await setN4Script(page, [{ progress: 0, stages: allPending }]);
-    await reachN4(page);
-    const notice = page.getByTestId('processing-scope-notice');
-    await expect(notice).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByTestId('processing-log-status')).toHaveText(UNOBSERVED_CAPTION);
-    const n = (await notice.boundingBox())!;
-    const panel = (await page.getByTestId('processing-panel').boundingBox())!;
-    const log = (await page.getByTestId('processing-log').boundingBox())!;
-    expect(n.y).toBeGreaterThanOrEqual(log.y + log.height);
-    expect(n.y + n.height).toBeLessThanOrEqual(panel.y + panel.height);
-    expect(n.x + n.width).toBeLessThanOrEqual(log.x + log.width);
-    expect(await page.getByTestId('processing-panel').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
-    await page.screenshot({ path: test.info().outputPath(`n4-unobserved-${viewport.width}.png`) });
-  });
-}

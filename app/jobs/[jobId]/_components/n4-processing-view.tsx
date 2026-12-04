@@ -39,8 +39,6 @@ import { hasProcessingFailure, useDisplayedProgress } from './processing/use-dis
 // 처리 안내만 말한다(BE 12/3 확정). progress·items·taskId·errorCode 로 특정 단계나 제품 라벨 판단을 추정하지 않는다.
 // ─────────────────────────────────────────────────────────────────
 
-// 제품 라벨·브랜드 로고 판단은 N4 에서 한다(BE 12/3 확정). 처리 범위 설명일 뿐 진행 상태가 아니다.
-const N4_SCOPE_NOTICE = '번역 과정에서 제품 라벨과 브랜드 로고를 확인합니다.';
 const N4_AUTO_ADVANCE_NOTICE = '완료되면 검수 화면으로 자동 이동합니다.';
 
 // Figma 1821:48015 「N2 / Step List」(N4) — 묶음 4개, 라벨은 Figma 그대로다.
@@ -279,7 +277,6 @@ export function N4ProcessingView({
       steps={steps}
       progressPercent={displayedProgress}
       progressHint={isCompleted ? N4_COMPLETION_COPY.progressHint : N4_AUTO_ADVANCE_NOTICE}
-      scopeNotice={isCompleted ? undefined : N4_SCOPE_NOTICE}
       // 처리 중 [중단] — 완료 표시(isCompleted) 동안은 이미 다음 단계라 누를 수 없다
       abort={isCompleted ? undefined : abort}
       // 부분 실패 항목(unitType·unitId·errorCode)은 내부 진단 정보라 N4 화면에 내지 않는다 — 블록·섹션 오류는 N5 에서 확인한다.
