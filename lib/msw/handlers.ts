@@ -333,6 +333,7 @@ let mockJobSavedAt: string | null = null;
 function buildMockLibraryCardFromJobState(savedAt: string | null): ApiLibraryCard {
   return {
     jobId: jobState.id,
+    brandId: jobState.brandId,
     productName: jobState.productName ?? null,
     brandName: null,
     targetCountry: jobState.targetCountry ?? null,
@@ -2556,10 +2557,14 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 });
   }),
 
-  http.get('/library', () => {
+  // brandId(서버 8cf2529) — 형식 오류 422, 0 이하 404 brand_not_found, 그 밖에는 그 브랜드 카드만(없으면 [])
+  http.get('/library', ({ request }) => {
+    const rawBrandId = new URL(request.url).searchParams.get('brandId');
+    if (rawBrandId !== null && !/^-?\d+$/.test(rawBrandId)) return contractError(422, 'VALIDATION_ERROR', 'request validation failed');
+    if (rawBrandId !== null && Number(rawBrandId) <= 0) return notFound('brand not found');
     const cards: ApiLibraryCard[] = mockLibraryCards.filter((c) => c.jobId == null || !mockDeletedLibraryJobIds.has(c.jobId));
     if (jobState.isSaved) cards.push(buildMockLibraryCardFromJobState(mockJobSavedAt));
-    return HttpResponse.json(cards);
+    return HttpResponse.json(rawBrandId === null ? cards : cards.filter((c) => c.brandId === Number(rawBrandId)));
   }),
 
   // ──────────────────────────────────────────

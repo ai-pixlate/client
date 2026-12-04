@@ -1,14 +1,15 @@
 import { isApiMockingEnabled } from '../api/session.ts';
 
 /**
- * 브랜드별 보관함(M1 · GET /library 브랜드 조건 · LibraryCard.brandId — BE 로컬 구현 회신 · 공개 OpenAPI 미반영 · 실서버 미배포) 릴리스 범위.
+ * 브랜드별 보관함(M1 · GET /library?brandId= · LibraryCard.brandId — BE 8cf2529 dev 배포 · 공개 OpenAPI 미반영) 릴리스 범위.
+ * M1 목록 조회는 연결됐다(library-view.tsx). 이 상수는 M0 카드 · 등록 완료의 이동만 정한다.
  *
  * PM 12-02 #52 리뷰: M0 카드 → 그 브랜드 M1 · 새 브랜드 등록 완료 → 그 브랜드 M1 은 브랜드별 보관함 조회를 연결할 때 함께 켠다.
- * - 실제 API 모드: BRAND_ARCHIVE_SERVER_RELEASED(false)만 따른다 — M0 카드 본문은 이동하지 않고, 등록 완료는 지금처럼 그 브랜드 M2 로 간다.
- * - Mock 모드: 검증용 sessionStorage 스위치('enabled')가 있을 때만 켠다(이동만 — M1 목록은 여전히 「조회 준비 중」이다).
- * 서버 배포 · OpenAPI 확정과 M1 목록 연결을 확인하면 이 상수만 true 로 바꾼다.
+ * - 실제 API 모드: BRAND_ARCHIVE_SERVER_RELEASED(true)만 따른다 — M0 카드 본문 · 등록 완료 모두 그 브랜드 M1 로 간다.
+ * - Mock 모드: 상수를 따르고, 검증용 sessionStorage 스위치('enabled' · 'disabled')로 바꿀 수 있다.
+ * 서버가 브랜드 조건을 모르는 이전 판이면 목록은 오류로 보인다(assertLibraryBrandScope) — 다른 브랜드 카드를 보이지 않는다.
  */
-export const BRAND_ARCHIVE_SERVER_RELEASED = false;
+export const BRAND_ARCHIVE_SERVER_RELEASED = true;
 export const BRAND_ARCHIVE_MOCK_FLAG_KEY = 'pixlate:test:brand-archive';
 
 export function isBrandArchiveEnabled(): boolean {

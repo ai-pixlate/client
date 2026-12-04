@@ -459,8 +459,8 @@ test('Figma 에 없는 [전체 보관함 보기]는 없다 — 브랜드 카드�
   await page.getByTestId('brand-card-link-101').click();
   await expect(page).toHaveURL(/\/archive\?brandId=101$/);
   await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
-  await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
-  await expect(page.getByTestId('library-card-9001')).toHaveCount(0);
+  await expect(page.getByTestId('library-card-9001')).toBeVisible();
+  await expect(page.getByTestId('library-card-9004')).toHaveCount(0);
 });
 
 test('서비스 첫 주소 — 로그인 유지 중이면 / 에서 H0 로, 로고는 H0(/home)', async ({ page }) => {

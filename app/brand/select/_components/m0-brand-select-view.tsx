@@ -30,7 +30,7 @@ import { useBrandsQuery } from '@/lib/queries/pixlate';
 //   pagination — Figma Frame 477 자리. M1 과 같은 쪽 크기(브랜드 7 + 추가 카드 1)를 쓴다. 2쪽 이상일 때만 보인다
 //
 // 카드 동작(요구사항 v3.6.4 M0 · F-ACC-02 · PM 12-02): 본문 클릭 = 그 브랜드의 M1(/archive?brandId= · 카드의 brandId). 브랜드별 보관함
-// 조회와 함께 켠다(lib/library/brand-archive-release.ts — 실서버 false · Mock 스위치). 꺼져 있으면 본문은 이동하지 않는다. [정보 수정] = 그 브랜드 M2.
+// 조회와 함께 켠다(lib/library/brand-archive-release.ts — 운영 true). 꺼져 있으면 본문은 이동하지 않는다. [정보 수정] = 그 브랜드 M2.
 // ─────────────────────────────────────────────────────────────────
 
 const SORT_NEWEST = 'newest';

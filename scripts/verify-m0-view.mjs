@@ -103,7 +103,7 @@ console.log('\n[서버 정렬 계약 준비 — PM 12-02 H0 · M0 최근 작업 
 }
 
 console.log('\n[새 브랜드 등록 뒤 이동 — PM 12-02 · 브랜드별 보관함과 함께 켬]');
-check('운영 플래그 false 유지', BRAND_ARCHIVE_SERVER_RELEASED === false);
+check('운영 플래그 true(브랜드별 보관함 8cf2529 dev 배포)', BRAND_ARCHIVE_SERVER_RELEASED === true);
 check('켜짐 → 서버가 준 brandId 의 M1', createdBrandDestination(42, null, true) === '/archive?brandId=42');
 check('꺼짐 → 지금처럼 그 브랜드 M2', createdBrandDestination(42, undefined, false) === '/brand?brandId=42');
 check('next=n1(M1 작업 시작) → 그 브랜드 N1 (켜짐 · 꺼짐 같음)', createdBrandDestination(42, 'n1', true) === '/jobs/new?brandId=42' && createdBrandDestination(42, 'n1', false) === '/jobs/new?brandId=42');
