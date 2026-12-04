@@ -63,6 +63,7 @@ import {
 import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 import { authHandlers } from './auth-handlers';
 import { m2BrandHandlers } from './m2-brand-handlers';
+import { aplusLiveHandlers, mockAplusChannelRejection, mockAplusChannelRow, mockAplusConfirmRejection, mockAplusJobOverride } from './aplus-live-handlers';
 import type { ApiJob, ApiJobAsyncTaskItem, ApiTextBlock } from '@/lib/api/n5-schema';
 import type { ApiAcceptedTask, ApiAnalysisProgress, ApiJobPatch, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
 import type {
@@ -1553,6 +1554,9 @@ export const handlers = [
     if (jobId !== MOCK_JOB_ID) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
     if (!n1Draft) return contractError(409, 'INVALID_STATE', 'draft 단계에서만 수정할 수 있습니다');
     const patch = await request.json() as ApiJobPatch & { salesSite?: string | null };
+    // 규격 채널(BE 7b009f2 — 보냈을 때 채널 있음 · 활성 · specType 일치, 아니면 400 loc body.channelSpecId)
+    const channelRejection = mockAplusChannelRejection(patch);
+    if (channelRejection) return channelRejection;
     // 판매 사이트 — 서버 지원(Mock 스위치) 때만 받는다. 목록에 없는 값은 400 VALIDATION_ERROR(details.fields[].loc = body.salesSite)
     const salesSiteMode = mockSalesSiteMode();
     if (!salesSiteMode) delete patch.salesSite;
@@ -1600,6 +1604,7 @@ export const handlers = [
       imageType: imageType ?? null,
       ...(otcMode ? { otcMonograph: otcPatch.otcMonograph ?? null } : {}),
       ...(salesSiteMode ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
+      ...('channelSpecId' in n1Draft.patch ? { channelSpecId: n1Draft.patch.channelSpecId ?? null } : {}),
     };
     return HttpResponse.json(response);
   }),
@@ -1921,9 +1926,12 @@ export const handlers = [
         imageType: imageType ?? null,
         ...(mockOtcMonographMode() ? { otcMonograph: (n1Draft.patch as MockOtcPatch).otcMonograph ?? null } : {}),
         ...(mockSalesSiteMode() ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
+        ...('channelSpecId' in n1Draft.patch ? { channelSpecId: n1Draft.patch.channelSpecId ?? null } : {}),
       } satisfies ApiJob);
     }
-    return HttpResponse.json(jobState);
+    // A+ 실사용 Mock(enabled) — 흐름 작업을 A+ 작업(site + A+ 채널 · 고정 판)으로 보인다
+    const aplusOverride = mockAplusJobOverride();
+    return HttpResponse.json(aplusOverride ? { ...jobState, ...aplusOverride } : jobState);
   }),
 
   http.get('/jobs/:jobId/blocks', ({ params, request }) => {
@@ -2310,6 +2318,10 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
+    // A+ 실사용 Mock — 포함 모듈 0개 · INVALID_STATE 스위치(lib/msw/aplus-live-handlers.ts)
+    const aplusRejection = mockAplusConfirmRejection();
+    if (aplusRejection) return aplusRejection;
+
     const hasIncludedSection = n5PreviewSectionState.some((s) => s.bucket === 'include');
     if (!hasIncludedSection) {
       return HttpResponse.json(
@@ -2612,7 +2624,11 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/master/countries', () => HttpResponse.json(mockMasterCountries)),
   http.get('/master/languages', () => HttpResponse.json(mockMasterLanguages)),
-  http.get('/master/channel-specs', () => HttpResponse.json(mockMasterChannelSpecs)),
+  // A+ 실사용 Mock 스위치가 있으면 A+ 행(amazon_us_aplus — 활성 · 비활성)을 덧붙인다(lib/msw/aplus-live-handlers.ts)
+  http.get('/master/channel-specs', () => {
+    const aplus = mockAplusChannelRow();
+    return HttpResponse.json(aplus ? [...mockMasterChannelSpecs, aplus] : mockMasterChannelSpecs);
+  }),
   // N1 카테고리 트리 (API-MST-04) — 실서버와 같은 Category 평면 배열
   http.get('/master/categories', () => HttpResponse.json(mockMasterCategories)),
   // 판매 사이트 목록(BE 12-01 제안 · 미배포) — 스위치가 없으면 지금 서버처럼 경로 없음(404)
@@ -2625,6 +2641,7 @@ export const handlers = [
 
   // M2 — 브랜드 정보·로고 (lib/msw/m2-brand-handlers.ts)
   ...m2BrandHandlers,
+  ...aplusLiveHandlers,
 
   // ──────────────────────────────────────────
   // presigned 다운로드 URL(mock) — 실제로는 S3 객체다. 위 download 응답의 url 이 이 경로를

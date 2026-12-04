@@ -54,6 +54,7 @@
     "verify:aplus-vcenter": "node --experimental-strip-types scripts/verify-aplus-vcenter.mjs",
     "verify:aplus-slot-save": "node --experimental-strip-types scripts/verify-aplus-slot-save.mjs",
     "verify:aplus-overlap": "node --experimental-strip-types scripts/verify-aplus-overlap.mjs",
+    "verify:aplus-live": "node --experimental-strip-types scripts/verify-aplus-live.mjs",
     "verify:login-form": "node --experimental-strip-types scripts/verify-login-form.mjs",
     "verify:m2-form": "node --experimental-strip-types scripts/verify-m2-form.mjs",
     "verify:m2-errors": "node --experimental-strip-types scripts/verify-m2-errors.mjs",

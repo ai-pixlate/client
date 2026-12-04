@@ -70,7 +70,8 @@ test('API-MOCK-1 — 서버 ID 모듈·칸 렌더 · 다중 출처 /blocks 연�
 
   // 검사 상태 — settled 만 칸 신호를 최신 결과로 보인다
   await expect(page.getByTestId(`aplus-review-check-${head}`)).toHaveAttribute('data-check', 'settled');
-  await expect(page.getByTestId(`aplus-review-translation-signals-${head}`)).toContainText('금지 표현');
+  // 판정 유형(regulationVerdict)이 없는 prohibited_expression 은 「규제 경고」(develop 73e0b13 — lib/api/labels.ts REGULATION_SIGNAL_LABELS.common)
+  await expect(page.getByTestId(`aplus-review-translation-signals-${head}`)).toContainText('규제 경고');
   const body3 = KEY('mod-mock-301', 'ts-mock-3003');
   await expect(page.getByTestId(`aplus-review-check-${body3}`)).toHaveAttribute('data-check', 'outdated');
   await expect(page.getByTestId(`aplus-review-check-${body3}`)).toContainText('최신 검사 결과가 아니라 표시하지 않음');

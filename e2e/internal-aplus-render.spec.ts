@@ -148,6 +148,11 @@ test('정상 모듈(GS-02 2A) — [data-render-module] 970×300 · 글꼴 400·6
   await expect(mod.locator('[data-placeholder]')).toHaveCount(0);
   await expect(mod.locator('[data-image-missing]')).toHaveCount(0);
   await expect(mod.locator('img[data-aplus-image]')).toHaveCount(req.images.length);
+  // 촬영 대상(b) — 결과물만 있다: 검수 UI(번호 배지 · 선택 테두리 · 손잡이 · 버튼 · 입력 · 실패 안내 · 진단 표시)가 없고, 모듈 밖 페이지에도 다른 표시가 없다
+  await expect(mod.locator('button, input, textarea, [role="alert"], [role="status"], [data-testid]')).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.innerText.trim() === (document.querySelector('[data-render-module]') as HTMLElement).innerText.trim())).toBe(true);
+  // 배율 1 — 캡처 기준 CSS px(970×300)이 기기 배율과 무관하게 그대로다
+  expect(await mod.evaluate((el) => getComputedStyle(el).transform)).toBe('none');
   await expect(page.locator('html')).toHaveAttribute('data-aplus-design-version', APLUS_DESIGN_SOURCE.version);
 });
 

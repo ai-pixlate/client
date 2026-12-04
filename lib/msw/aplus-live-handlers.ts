@@ -1,0 +1,155 @@
+import { http, HttpResponse } from 'msw';
+
+import { APLUS_LIVE_MOCK_FLAG_KEY } from '@/lib/aplus/live-release';
+import { MOCK_APLUS_CHANNEL_SPEC_ID, MOCK_APLUS_JOB_PINS, createMockAplusResult } from '@/lib/mock-api/aplus-live-fixtures';
+import { createMockIdempotencyStore, mockRequestFingerprint } from '@/lib/mock-api/idempotency-store';
+import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
+
+// ─────────────────────────────────────────────────────────────────
+// A+ 실사용 연결 Mock — BE openapi(7b009f2) aplusGet · aplusTextSlotPatch · aplusModulePatch 의 처리 순서를 흉내 낸다.
+// sessionStorage pixlate:test:aplus-live 가 있을 때만 동작한다(없으면 원본 규격 Mock 그대로). 실서버 동작을 보증하지 않는다.
+//   enabled  — A+ 채널 활성 · 흐름 작업이 A+ 작업(site + A+ 채널 id) · 결과 판 있음
+//   inactive — A+ 채널이 목록에 있으나 비활성(N1 에서 고를 수 없다)
+//   missing  — A+ 채널이 목록에 없다
+// 보조 키 pixlate:test:aplus-live-confirm = invalid-state 이면 다음 확정 한 번을 409 INVALID_STATE(details 없음)로 거절한다
+// (빈 필수 슬롯 확정 거절의 세부 필드는 BE 제안 단계라 Mock 도 싣지 않는다).
+// ─────────────────────────────────────────────────────────────────
+
+export const APLUS_LIVE_CONFIRM_FLAG_KEY = 'pixlate:test:aplus-live-confirm';
+/** = reject 이면 A+ 채널 id 를 보낸 작업 수정을 400(loc body.channelSpecId)으로 거절한다(채널이 그 사이 비활성이 된 경우) */
+export const APLUS_LIVE_CHANNEL_FLAG_KEY = 'pixlate:test:aplus-live-channel';
+
+function readKey(key: string): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function mockAplusLiveMode(): 'enabled' | 'inactive' | 'missing' | null {
+  const v = readKey(APLUS_LIVE_MOCK_FLAG_KEY);
+  return v === 'enabled' || v === 'inactive' || v === 'missing' ? v : null;
+}
+
+/** 채널 목록에 붙일 A+ 행(없으면 null) */
+export function mockAplusChannelRow() {
+  const mode = mockAplusLiveMode();
+  if (mode === null || mode === 'missing') return null;
+  return { id: MOCK_APLUS_CHANNEL_SPEC_ID, code: 'amazon_us_aplus', name: '아마존 A+', specType: 'site' as const, description: null, isActive: mode === 'enabled', release: null };
+}
+
+/** 작업 수정의 channelSpecId 검사(Mock) — 스위치가 없으면 검사하지 않는다(지금 Mock 그대로) */
+export function mockAplusChannelRejection(patch: { channelSpecId?: number | null; specType?: string | null }): Response | null {
+  const mode = mockAplusLiveMode();
+  if (mode === null || patch.channelSpecId == null) return null;
+  const row = mockAplusChannelRow();
+  const ok = row !== null && patch.channelSpecId === row.id && row.isActive && patch.specType === 'site' && readKey(APLUS_LIVE_CHANNEL_FLAG_KEY) !== 'reject';
+  if (ok) return null;
+  return HttpResponse.json(
+    { error: { code: 'VALIDATION_ERROR', message: 'invalid channel', retryable: false, details: { fields: [{ loc: ['body', 'channelSpecId'], msg: 'mock' }] }, traceId: 'mock-aplus-channel' } },
+    { status: 400 },
+  );
+}
+
+/** 흐름 작업(N2 이후)을 A+ 작업으로 보일 덧붙임 — enabled 일 때만 */
+export function mockAplusJobOverride(): Record<string, unknown> | null {
+  return mockAplusLiveMode() === 'enabled' ? { specType: 'site', channelSpecId: MOCK_APLUS_CHANNEL_SPEC_ID, aplus: MOCK_APLUS_JOB_PINS } : null;
+}
+
+type MockResult = ReturnType<typeof createMockAplusResult>;
+let result: MockResult | null = null;
+const current = (): MockResult => (result ??= createMockAplusResult());
+const idempotency = createMockIdempotencyStore();
+
+/** 확정 검사(Mock) — 포함 모듈 0개 = ALL_SECTIONS_EXCLUDED. invalid-state 스위치면 한 번 INVALID_STATE */
+export function mockAplusConfirmRejection(): Response | null {
+  if (mockAplusLiveMode() !== 'enabled') return null;
+  if (!current().modules.some((m) => m.bucket === 'include')) {
+    return HttpResponse.json(
+      { error: { code: 'ALL_SECTIONS_EXCLUDED', message: '모든 모듈이 제외되어 확정할 수 없습니다.', retryable: false, details: null, traceId: 'mock-aplus-confirm' } },
+      { status: 409 },
+    );
+  }
+  if (readKey(APLUS_LIVE_CONFIRM_FLAG_KEY) === 'invalid-state') {
+    try {
+      window.sessionStorage.removeItem(APLUS_LIVE_CONFIRM_FLAG_KEY);
+    } catch {
+      // 무시
+    }
+    return HttpResponse.json(
+      { error: { code: 'INVALID_STATE', message: '확정할 수 없는 상태입니다.', retryable: false, details: null, traceId: 'mock-aplus-confirm' } },
+      { status: 409 },
+    );
+  }
+  return null;
+}
+
+const err = (status: number, code: string, message: string, details: unknown = null) =>
+  HttpResponse.json({ error: { code, message, retryable: false, details, traceId: 'mock-aplus' } }, { status });
+
+async function idempotent(operation: string, targetId: number, key: string | null, body: unknown, apply: () => Response): Promise<Response> {
+  const fingerprint = mockRequestFingerprint(targetId, body);
+  if (key) {
+    const found = idempotency.lookup(operation, MOCK_JOB_ID, key, fingerprint);
+    if (found.kind === 'replay') return HttpResponse.json(found.record.body as Record<string, unknown>, { status: found.record.status, headers: { 'Idempotent-Replayed': 'true' } });
+    if (found.kind === 'duplicate') return err(409, 'DUPLICATE', 'Idempotency-Key was used for a different request', { reason: 'idempotency_key_reused' });
+  }
+  const response = apply();
+  if (key && response.status >= 200 && response.status < 300) {
+    idempotency.save(operation, MOCK_JOB_ID, key, { fingerprint, status: response.status, body: await response.clone().json() });
+  }
+  return response;
+}
+
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+
+export const aplusLiveHandlers = [
+  http.get('/jobs/:jobId/aplus', ({ params }) => {
+    if (params.jobId !== MOCK_JOB_ID) return err(404, 'NOT_FOUND', 'job not found');
+    if (mockAplusLiveMode() !== 'enabled') return HttpResponse.json({ resultId: null, omittedPositions: [], modules: [] });
+    return HttpResponse.json(current());
+  }),
+
+  http.patch('/jobs/:jobId/aplus/text-slots/:textSlotId', async ({ params, request }) => {
+    if (params.jobId !== MOCK_JOB_ID || mockAplusLiveMode() !== 'enabled') return err(404, 'NOT_FOUND', 'not found');
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const allowed = new Set(['text', 'revision', 'layoutAdjust']);
+    if (!body || !isInt(body.revision) || Object.keys(body).some((k) => !allowed.has(k)) || (!('text' in body) && !('layoutAdjust' in body)) || ('text' in body && typeof body.text !== 'string')) {
+      return err(422, 'VALIDATION_ERROR', 'invalid body');
+    }
+    const id = Number(params.textSlotId);
+    return idempotent('aplusTextSlotPatch', id, request.headers.get('Idempotency-Key'), body, () => {
+      const t = current().modules.flatMap((m) => m.texts).find((x) => x.textSlotId === id);
+      if (!t) return err(404, 'NOT_FOUND', 'text slot not found');
+      if (body.revision !== t.revision) return err(409, 'REVISION_CONFLICT', 'revision conflict', { current: t });
+      // 배치(layoutAdjust)는 이 Mock 에서 받지 않는다 — FE 가 아직 보내지 않는다
+      if ('layoutAdjust' in body) return err(422, 'VALIDATION_ERROR', 'layoutAdjust is not supported by this mock');
+      if (body.text === t.text) return HttpResponse.json({ textSlot: t, rerenderTaskId: null });
+      t.text = body.text as string;
+      t.revision += 1;
+      t.edited = true;
+      return HttpResponse.json({ textSlot: t, rerenderTaskId: null });
+    });
+  }),
+
+  http.patch('/jobs/:jobId/aplus/modules/:moduleId', async ({ params, request }) => {
+    if (params.jobId !== MOCK_JOB_ID || mockAplusLiveMode() !== 'enabled') return err(404, 'NOT_FOUND', 'not found');
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!body || !isInt(body.revision) || (body.action !== 'exclude' && body.action !== 'restore') || Object.keys(body).some((k) => k !== 'action' && k !== 'revision')) {
+      return err(422, 'VALIDATION_ERROR', 'invalid body');
+    }
+    const id = Number(params.moduleId);
+    return idempotent('aplusModulePatch', id, request.headers.get('Idempotency-Key'), body, () => {
+      const m = current().modules.find((x) => x.moduleId === id);
+      if (!m) return err(404, 'NOT_FOUND', 'module not found');
+      if (body.revision !== m.revision) return err(409, 'REVISION_CONFLICT', 'revision conflict', { current: m });
+      const target = body.action === 'exclude' ? 'exclude' : 'include';
+      if (m.bucket !== target) {
+        m.bucket = target;
+        m.revision += 1;
+      }
+      return HttpResponse.json(m);
+    });
+  }),
+];

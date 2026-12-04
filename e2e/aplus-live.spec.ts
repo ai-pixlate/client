@@ -1,0 +1,175 @@
+import { type Page, type Request, expect, test } from '@playwright/test';
+
+import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
+import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
+
+// ─────────────────────────────────────────────────────────────────
+// A+ 1.2.0 실사용 연결 — Mock 검증(실서버 동작을 보증하지 않는다).
+// sessionStorage pixlate:test:aplus-live 로 Mock A+ 채널 · 결과 판을 켠다(lib/aplus/live-release.ts · lib/msw/aplus-live-handlers.ts).
+// 운영 상수 APLUS_LIVE_SERVER_RELEASED 는 false — 스위치가 없으면 N1 사이즈 변경은 지금처럼 막히고 N5 는 원본 규격 화면이다.
+// ─────────────────────────────────────────────────────────────────
+
+test.use({ viewport: { width: 1920, height: 1080 } });
+
+const LIVE_KEY = 'pixlate:test:aplus-live';
+const CONFIRM_KEY = 'pixlate:test:aplus-live-confirm';
+const CHANNEL_KEY = 'pixlate:test:aplus-live-channel';
+const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const BLOCKED_TOOLTIP = '사이즈 변경 기능은 아직 작업에 반영할 수 없습니다.';
+
+const nextButton = (page: Page) => page.getByRole('button', { name: '다음', exact: true });
+
+async function withKeys(page: Page, keys: Record<string, string>) {
+  await page.addInitScript((entries) => {
+    for (const [k, v] of entries) window.sessionStorage.setItem(k, v);
+  }, Object.entries(keys));
+}
+
+/** N1 필수 입력 + 사이즈 변경(판매처 맞춤 · Basic A+) */
+async function fillN1WithAplus(page: Page) {
+  await page.goto(`/jobs/new?brandId=${MOCK_BRAND_ID}`);
+  await page.getByPlaceholder('상품 이름을 입력해주세요').fill('A+ 실사용 상품');
+  await page.getByRole('combobox').nth(0).selectOption('US');
+  await page.getByRole('combobox').nth(1).selectOption('en');
+  await pickRegulatoryClass(page, '화장품');
+  await page.getByRole('button', { name: '선택하기' }).click();
+  const modal = page.getByRole('dialog', { name: '카테고리 선택' });
+  await modal.getByRole('button', { name: '선케어', exact: true }).click();
+  await modal.getByRole('button', { name: '선크림', exact: true }).click();
+  await modal.getByRole('button', { name: '확인' }).click();
+  await page.getByRole('checkbox', { name: /외부 AI 서비스로 전송됨을 확인했습니다/ }).check();
+  await page.locator('#image-upload').setInputFiles({ name: 'aplus.png', mimeType: 'image/png', buffer: TINY_PNG });
+  await expect(page.locator('img[alt="aplus.png"]')).toBeVisible();
+  await page.getByTestId('n1-size-tabs').getByRole('tab', { name: '사이즈 변경' }).click();
+  const specs = page.getByRole('radiogroup', { name: '판매처 규격' }).getByRole('radio');
+  await expect(specs.nth(1)).toHaveAttribute('aria-checked', 'true');
+  // 넓히지 않는다 — Premium A+ · Basic 은 그대로 고를 수 없다
+  await expect(specs.nth(0)).toBeDisabled();
+  await expect(specs.nth(2)).toBeDisabled();
+}
+
+function recordJobPatches(page: Page) {
+  const bodies: Record<string, unknown>[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && new URL(r.url()).pathname === `/jobs/${MOCK_JOB_ID}`) bodies.push(r.postDataJSON());
+  });
+  return bodies;
+}
+
+test('1. 스위치가 없거나 A+ 채널이 비활성 · 없으면 사이즈 변경은 지금처럼 막힌다', async ({ page }) => {
+  for (const mode of [null, 'inactive', 'missing'] as const) {
+    if (mode) await withKeys(page, { [LIVE_KEY]: mode });
+    const patches = recordJobPatches(page);
+    await fillN1WithAplus(page);
+    await expect(nextButton(page), `mode=${mode}`).toHaveAttribute('aria-disabled', 'true');
+    await nextButton(page).hover();
+    await expect(page.getByTestId('n1-next-tooltip')).toContainText(BLOCKED_TOOLTIP);
+    await nextButton(page).click({ force: true });
+    await expect(page).toHaveURL(/\/jobs\/new/);
+    expect(patches.filter((b) => 'channelSpecId' in b || b.specType === 'site')).toEqual([]);
+  }
+});
+
+test('2. 채널이 그 사이 비활성이 되어 400(channelSpecId)이면 기존 오류 자리에 알리고 넘어가지 않는다', async ({ page }) => {
+  await withKeys(page, { [LIVE_KEY]: 'enabled', [CHANNEL_KEY]: 'reject' });
+  await fillN1WithAplus(page);
+  await expect(nextButton(page)).not.toHaveAttribute('aria-disabled', 'true');
+  await submitN1WithoutSalesSite(page);
+  await expect(page.locator('#n1-channel-spec-error')).toHaveText('선택한 규격을 지금 사용할 수 없습니다. 원본 유지를 선택하거나 잠시 뒤 다시 시도해 주세요.');
+  await expect(page).toHaveURL(/\/jobs\/new/);
+});
+
+test('3. N1 A+ 선택 → N5 A+ 모듈 검수: 조회 · 문구 저장 · 모듈 제외/되돌리기 · 필수 칸 · 전체 제외 · 확정 409', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await withKeys(page, { [LIVE_KEY]: 'enabled' });
+  const patches = recordJobPatches(page);
+  await fillN1WithAplus(page);
+  await expect(nextButton(page)).not.toHaveAttribute('aria-disabled', 'true');
+  await submitN1WithoutSalesSite(page);
+  await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
+  // 서버 값 그대로 — specType site + A+ 채널 id(Mock 9 · 코드는 code 로 찾는다)
+  expect(patches.some((b) => b.specType === 'site' && b.channelSpecId === 9)).toBe(true);
+
+  await expect(page.getByRole('button', { name: '이대로 진행' })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: '이대로 진행' }).click();
+  await expect(page.getByTestId('aplus-live-review')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('n5-panel')).toHaveCount(0);
+
+  // 모듈 3개(만들지 않은 자리 5 는 모듈로 보이지 않는다) · error 모듈도 그대로 보인다
+  for (const slot of [2, 3, 7]) await expect(page.getByTestId(`aplus-review-canvas-${slot}`)).toBeVisible();
+  await expect(page.getByTestId('aplus-review-canvas-5')).toHaveCount(0);
+  await expect(page.getByTestId('aplus-live-module-images-missing-7')).toBeVisible();
+
+  // 필수 칸 공란(7A headline) — 입력 왼쪽 아래 경고 · 저장 막힘
+  const emptyKey = 'aplus:m7103/t7222';
+  await expect(page.getByTestId(`aplus-review-required-empty-${emptyKey}`)).toContainText('필수 칸이 비어 있습니다');
+  await expect(page.getByTestId('aplus-review-save')).toHaveAttribute('data-blocked', /required-empty/);
+
+  // 문구 저장 — PATCH text-slots { text, revision } + Idempotency-Key
+  const slotPatch = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/aplus/text-slots/7222'));
+  await page.getByTestId(`aplus-review-editor-${emptyKey}`).fill('Our Story');
+  await expect(page.getByTestId('aplus-review-save')).toHaveAttribute('data-blocked', /unsaved/);
+  await page.getByTestId(`aplus-review-confirm-${emptyKey}`).click();
+  const sent: Request = await slotPatch;
+  expect(sent.postDataJSON()).toEqual({ text: 'Our Story', revision: 1 });
+  expect(sent.headers()['idempotency-key']).toBeTruthy();
+  await expect(page.getByTestId(`aplus-review-unsaved-${emptyKey}`)).toHaveCount(0);
+  await expect(page.getByTestId(`aplus-review-required-empty-${emptyKey}`)).toHaveCount(0);
+  await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/);
+
+  // 다시 비우면 경고 · 차단, 모듈을 제외하면 그 모듈은 검사하지 않는다
+  await page.getByTestId(`aplus-review-editor-${emptyKey}`).fill('  ');
+  await expect(page.getByTestId(`aplus-review-required-empty-${emptyKey}`)).toBeVisible();
+  await page.getByTestId(`aplus-review-editor-${emptyKey}`).fill('Our Story');
+
+  // 모듈 제외 — PATCH modules { action, revision }. 회색 덮개 · 「저장 시 제외됩니다」 · 편집 UI 없음
+  const modPatch = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/aplus/modules/7101'));
+  await page.getByTestId('aplus-review-canvas-2').hover();
+  await page.getByTestId('aplus-live-module-exclude-2').click();
+  expect((await modPatch).postDataJSON()).toEqual({ action: 'exclude', revision: 0 });
+  await expect(page.getByTestId('aplus-live-module-excluded-2')).toContainText('저장 시 제외됩니다');
+  await expect(page.getByTestId('aplus-review-ui-layer-2')).toHaveCount(0);
+  await expect(page.getByTestId('aplus-review-group-2')).toHaveAttribute('data-excluded', 'true');
+  // 되돌리기
+  await page.getByTestId('aplus-live-module-restore-2').click();
+  await expect(page.getByTestId('aplus-live-module-excluded-2')).toHaveCount(0);
+  await expect(page.getByTestId('aplus-review-ui-layer-2')).toHaveCount(1);
+
+  // 전체 제외 → 저장 막힘(이유 표시)
+  for (const slot of [2, 3, 7]) {
+    await page.getByTestId(`aplus-review-canvas-${slot}`).hover();
+    await page.getByTestId(`aplus-live-module-exclude-${slot}`).click();
+    await expect(page.getByTestId(`aplus-live-module-excluded-${slot}`)).toBeVisible();
+  }
+  // 초안(공백 아닌 'Our Story' — 이미 저장값과 같다)은 남지 않는다
+  await expect(page.getByTestId('aplus-review-save')).toHaveAttribute('data-blocked', 'all-excluded');
+  // 막힌 버튼(aria-disabled)도 눌러 이유를 볼 수 있다
+  await page.getByTestId('aplus-review-save').click({ force: true });
+  await expect(page.getByTestId('aplus-live-block-all-excluded')).toBeVisible();
+  for (const slot of [2, 3, 7]) {
+    await page.getByTestId(`aplus-live-module-restore-${slot}`).click();
+    await expect(page.getByTestId(`aplus-live-module-excluded-${slot}`)).toHaveCount(0);
+  }
+
+  // 확정 409 INVALID_STATE → 결과 판 다시 조회 · 안내
+  await page.evaluate((k) => window.sessionStorage.setItem(k, 'invalid-state'), CONFIRM_KEY);
+  await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/);
+  const confirmReq = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/jobs/${MOCK_JOB_ID}/confirm`));
+  const refetch = page.waitForRequest((r) => r.method() === 'GET' && r.url().endsWith(`/jobs/${MOCK_JOB_ID}/aplus`));
+  await page.getByTestId('aplus-review-save').click();
+  await confirmReq;
+  await refetch;
+  await expect(page.getByTestId('aplus-live-confirm-error')).toContainText('최신 내용을 다시 불러왔으니');
+});
+
+test('4. 스위치가 꺼져 있으면(disabled) A+ 응답을 부르지 않고 원본 규격 N5 다 — 사이즈 변경도 막힌다', async ({ page }) => {
+  await withKeys(page, { [LIVE_KEY]: 'disabled' });
+  const aplusCalls: string[] = [];
+  page.on('request', (r) => {
+    if (/\/aplus(\/|$)/.test(new URL(r.url()).pathname)) aplusCalls.push(r.url());
+  });
+  await fillN1WithAplus(page);
+  await expect(nextButton(page)).toHaveAttribute('aria-disabled', 'true');
+  expect(aplusCalls).toEqual([]);
+});
