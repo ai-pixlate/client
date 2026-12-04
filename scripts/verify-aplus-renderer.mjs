@@ -552,11 +552,22 @@ console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) �
   const noBlocks = buildAplusPublicReviewModel(r1, spec, c1, null);
   check('/blocks 미수신 → 모든 출처 blocks-not-loaded', noBlocks.modules.flatMap((m) => m.fields.flatMap((f) => f.sources)).every((x) => x.sourceStatus === 'missing' && x.missingReason === 'blocks-not-loaded'));
   check('/blocks 블록 원문 쪽 신호는 블록 값 그대로', head.sources[1].linked.signals[0].code === 'prohibited_expression' && head.sources[0].linked.signals.length === 0);
-  check('revision·edited·textOrigin 서버 값 유지', g2.fields[4].server.revision === 4 && g2.fields[4].server.edited === true && head.server.textOrigin === 'ai_composed');
+  check('revision·edited·textOrigin 서버 값 유지', g2.fields[4].server.revision === 4 && g2.fields[4].server.edited === true && head.server.textOrigin === 'composed');
   const g3 = v1.modules.find((m) => m.server.moduleId === 'mod-mock-301');
   check('sourceBlockIds 비어 있는 칸 = 블록에서 오지 않은 문구', g3.fields[0].fromBlocks === false && g3.fields[0].sources.length === 0);
   check('check 상태 5종 중 settled 만 signals 최신(settled → 표시 · outdated → 숨김)', head.server.signalsCurrent && head.server.signals.length === 1 && g3.fields[2].server.check.state === 'outdated' && !g3.fields[2].server.signalsCurrent);
   check('check null 은 null 로 둔다(검사 정보 없음)', g2.fields[4].server.check === null && g3.fields[0].server.check === null);
+  {
+    const one = (patch, omitted = []) => parseAplusPublicResult({ ...m1.aplus, omittedPositions: omitted, modules: [{ ...m1.aplus.modules[0], ...patch }] });
+    const modOf = (patch) => one(patch).modules[0];
+    check('모듈 state ok·error 만 해석 · 원래 값 유지', modOf({ state: 'ok' }).state === 'ok' && modOf({ state: 'error' }).state === 'error' && modOf({ state: 'ready' }).state === null && modOf({ state: 'ready' }).rawState === 'ready' && modOf({ state: 'ready' }).issues.some((x) => x.startsWith('state ')));
+    check('error 모듈을 제외로 바꾸지 않음(bucket 은 응답 값 · 없으면 null)', modOf({ state: 'error', bucket: 'include', revision: 3 }).bucket === 'include' && modOf({ state: 'error', bucket: 'include', revision: 3 }).revision === 3 && modOf({ state: 'error' }).bucket === null && one({ state: 'error' }).modules.length === 1);
+    check('정상 모듈도 셀러가 제외할 수 있다(state 와 별개)', modOf({ state: 'ok', bucket: 'exclude' }).state === 'ok' && modOf({ state: 'ok', bucket: 'exclude' }).bucket === 'exclude');
+    const om = one({}, [{ position: 5, reason: 'no_material' }, { position: 6, reason: 'other' }]);
+    check('생략 사유 no_material 만 해석 · 모르는 값은 원래 문자열만', om.omittedPositions[0].reason === 'no_material' && om.omittedPositions[1].reason === null && om.omittedPositions[1].rawReason === 'other' && om.issues.some((x) => x.includes('omittedPositions(6)')));
+    const origin = (v) => modOf({ texts: [{ ...m1.aplus.modules[0].texts[0], textOrigin: v }] }).texts[0];
+    check('textOrigin compressed·composed 만 해석 · 모르는 값은 원래 문자열만', origin('compressed').textOrigin === 'compressed' && origin('composed').textOrigin === 'composed' && origin('seller').textOrigin === null && origin('seller').rawTextOrigin === 'seller');
+  }
   const unk = parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], texts: [{ ...m1.aplus.modules[0].texts[0], check: { state: 'queued', inputKey: 'x' } }] }] });
   check('모르는 check.state → state null · rawState 보존 · 문제로 알림', unk.modules[0].texts[0].check.state === null && unk.modules[0].texts[0].check.rawState === 'queued' && unk.modules[0].issues.length === 1);
   const oldName = parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], texts: [{ ...m1.aplus.modules[0].texts[0], check: { status: 'settled', inputKey: 'x' } }] }] });
@@ -580,7 +591,7 @@ console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) �
   const b4a = in4a.ok && buildAplusModule(spec, in4a.value.module, in4a.value.resolve);
   check('appliedFit 없는 선택 이미지(4A mark) → 그리지 않음 · 건너뛴 칸으로 알림 · 모듈은 정상', in4a.ok && in4a.skippedImages[0].startsWith('mark') && b4a.status === 'ok' && !b4a.model.elements.some((e) => e.kind === 'image' && e.field === 'mark'), JSON.stringify(in4a.ok ? in4a.skippedImages : in4a));
   check('appliedFit 없는 필수 이미지 → aiFit 로 대체하지 않고 규격 오류(7A)', v1.invalidSlots.length === 1 && v1.invalidSlots[0].slot === 7 && v1.invalidSlots[0].reasons.some((x) => x.includes('image')));
-  check('omittedPositions 사유 그대로', v1.omittedPositions.length === 1 && v1.omittedPositions[0].position === 5 && v1.omittedPositions[0].reason === 'no_source_content');
+  check('omittedPositions 사유 그대로', v1.omittedPositions.length === 1 && v1.omittedPositions[0].position === 5 && v1.omittedPositions[0].reason === 'no_material');
   // 로컬 수정은 서버 ID 키로
   const keyOf = aplusReviewKeyOf(g2);
   const edited = applyAplusTextEdits(g2.slot, g2.module, new Map([[g2.fields[2].key, 'EDITED']]), keyOf);
@@ -611,7 +622,7 @@ console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) �
     const gs6 = mod('GS-02', 6);
     const img = m1.aplus.modules[0].images[0];
     const m6 = {
-      moduleId: 'mod-pos6', position: 6, displayOrder: 2, state: 'ready', template: '6B', layout: gs6.layout, mode: gs6.mode, mirror: false, render: null,
+      moduleId: 'mod-pos6', position: 6, displayOrder: 2, state: 'ok', template: '6B', layout: gs6.layout, mode: gs6.mode, mirror: false, render: null,
       texts: [
         { textSlotId: 't6h', field: 'headline', itemIndex: null, order: 1, text: gs6.headline.text, sourceBlockIds: [], layoutAdjust: null, check: null, signals: [] },
         { textSlotId: 't6b', field: 'body', itemIndex: null, order: 2, text: gs6.body.text, sourceBlockIds: [], layoutAdjust: null, check: null, signals: [] },
