@@ -192,7 +192,7 @@ function N5Loaded({
     onSectionExcluded: handleSectionExcluded,
   });
   // 재조회 계기(진행 중인 시도·이 화면 저장의 재렌더 task 완료·d/e/g·A≠B)는 여기 한 곳에서 맡는다
-  useN5PreviewSync(
+  const previewSync = useN5PreviewSync(
     jobId,
     preview,
     syncBySection,
@@ -246,6 +246,7 @@ function N5Loaded({
           onSelectBlock={handleSelectBlockFromPanel}
           onSelectSection={handleSelectSectionFromPanel}
           editSession={editSession}
+          previewSync={previewSync}
           productLabels={productLabels}
           highlightedLabelSectionId={highlightedLabelSectionId}
           onSelectProductLabel={handleSelectProductLabelFromPanel}

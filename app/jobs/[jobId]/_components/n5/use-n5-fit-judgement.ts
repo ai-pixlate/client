@@ -9,14 +9,18 @@ import {
   type N5FitEvent,
   type N5FitStates,
   type N5FitView,
+  type N5SectionFitSignal,
   buildN5FinalImageFrames,
+  isN5FitSignalUnsettled,
   judgeN5FitSection,
   n5FitAbsenceOf,
+  n5FitSignalKey,
   n5FitView,
   n5SectionFitSignal,
   reduceN5FitStates,
 } from '@/lib/n5/fit-judgement';
 import { isLayoutRenderTarget } from '@/lib/n5/layout-adjust';
+import { adoptionPendingKey } from '@/lib/n5/preview-state';
 import { buildFinalSectionOffsets } from '@/lib/n5/typeset-final-output';
 
 import type { N5EditSessionApi } from './use-n5-edit-session';
@@ -28,6 +32,7 @@ import type { N5EditSessionApi } from './use-n5-edit-session';
  * - 대상: 섹션의 렌더 대상 블록 전체(경고가 없던 블록도 로딩). 제외 섹션은 판정하지 않는다.
  * - 완료: 서버가 최신 입력과 일치한다고 계산한 채택 결과(isCurrent)가 왔을 때. 넘침은 그 응답의 서버 값, 겹침 · 이미지 경계 이탈은
  *   저장된 입력으로 FE 측정기가 잰 값(경계 이탈 = 섹션 촬영 영역 잘림 또는 최종 합성 이미지 이탈 — §6.6). 섹션 렌더 성공만으로 FE 측정까지 끝났다고 보지 않는다.
+ * - 채택 대기(끝난 시도가 아직 결과가 아님): 판정 중. 계약대로 한 번 다시 받아도 그대로면 채택 거절로 보고 실패처럼 끝낸다(settledAdoptionKeys).
  * - 실패: 로딩을 끝내고 이전 완료 판정을 유지한다. 늦게 온 이전 시도 결과는 reduceN5FitStates 가 버린다(시도 번호 = 서버 taskId).
  * - 작업 · 계정이 바뀌면 기록을 버린다. 새로고침하면 기록이 없다(판정 없음 — 문제 없음과 다르다).
  */
@@ -45,7 +50,11 @@ export interface N5FitJudgementApi {
 
 type Store = { owner: string; states: N5FitStates; processed: ReadonlyMap<number, string> };
 
-
+function sectionSignal(section: PreviewSectionViewModel, settledAdoptionKeys: ReadonlySet<string>): N5SectionFitSignal {
+  const { kind, attempt, result, staleReason } = section.renderState;
+  const pendingKey = adoptionPendingKey(section.id, section.renderState, section.input.fingerprint);
+  return n5SectionFitSignal({ kind, attempt, result, staleReason, adoptionSettled: pendingKey !== null && settledAdoptionKeys.has(pendingKey) });
+}
 
 export function useN5FitJudgement({
   jobId,
@@ -53,6 +62,7 @@ export function useN5FitJudgement({
   blocks,
   editSession,
   rerenderingSectionIds,
+  settledAdoptionKeys,
 }: {
   jobId: string;
   sections: readonly PreviewSectionViewModel[];
@@ -63,6 +73,8 @@ export function useN5FitJudgement({
    * 저장 직후부터 판정 중으로 보이려면 이 값이 필요하다. 마지막 완료 판정은 건드리지 않는다(로딩만 더한다)
    */
   rerenderingSectionIds: ReadonlySet<number>;
+  /** 다시 받기를 마친 채택 대기(use-n5-preview-sync.ts) */
+  settledAdoptionKeys: ReadonlySet<string>;
 }): N5FitJudgementApi {
   const owner = `${jobId}|${getAuthEpoch()}`;
   const [store, setStore] = useState<Store>({ owner, states: new Map(), processed: new Map() });
@@ -86,19 +98,9 @@ export function useN5FitJudgement({
     const events: N5FitEvent[] = [];
     const processed = new Map(base.processed);
     for (const section of included) {
-      const rs = section.renderState as {
-        kind: string;
-        attempt?: { taskId: number } | null;
-        result?: { taskId: number } | null;
-        staleReason?: 'adoption-pending' | 'renderer-changed' | 'input-changed' | null;
-      };
-      const signal = n5SectionFitSignal({
-        kind: rs.kind as Parameters<typeof n5SectionFitSignal>[0]['kind'],
-        attempt: rs.attempt ?? null,
-        result: rs.result ?? null,
-      });
+      const signal = sectionSignal(section, settledAdoptionKeys);
       if (signal.kind === 'none') continue;
-      const key = signal.kind === 'completed' ? `${signal.kind}:${signal.attempt}:${measureGen}` : `${signal.kind}:${signal.attempt}`;
+      const key = n5FitSignalKey(signal, measureGen);
       if (processed.get(section.id) === key) continue;
       const targets = blocks.filter((b) => b.sectionId === section.id && isLayoutRenderTarget(b));
       const ids = targets.map((b) => b.id);
@@ -129,17 +131,21 @@ export function useN5FitJudgement({
     if (events.length === 0 && base === storeRef.current) return;
     const states = events.reduce<N5FitStates>((s, e) => reduceN5FitStates(s, e), base.states);
     setStore({ owner, states, processed });
-  }, [owner, sections, blocks, measureGen]);
+  }, [owner, sections, blocks, measureGen, settledAdoptionKeys]);
 
   return useMemo(() => {
     const states = store.owner === owner ? store.states : new Map();
     const includedSectionIds = new Set(sections.filter((s) => s.bucket !== 'exclude').map((s) => s.id));
+    const processed = store.owner === owner ? store.processed : new Map<number, string>();
+    const unsettledSectionIds = new Set(
+      sections.filter((s) => s.bucket !== 'exclude' && isN5FitSignalUnsettled(sectionSignal(s, settledAdoptionKeys), processed.get(s.id))).map((s) => s.id),
+    );
     const judgingBlockIds = new Set<number>();
     const boundaryBlockIds = new Set<number>();
     for (const block of blocks) {
       if (!includedSectionIds.has(block.sectionId)) continue;
       const view = n5FitView(states.get(block.id));
-      const inFlight = rerenderingSectionIds.has(block.sectionId) && isLayoutRenderTarget(block);
+      const inFlight = (rerenderingSectionIds.has(block.sectionId) || unsettledSectionIds.has(block.sectionId)) && isLayoutRenderTarget(block);
       if (view.loading || inFlight) judgingBlockIds.add(block.id);
       if (view.issues.includes('image-boundary')) boundaryBlockIds.add(block.id);
     }
@@ -170,5 +176,5 @@ export function useN5FitJudgement({
         return block ? (absenceBySection.get(block.sectionId) ?? 'never') : 'never';
       },
     };
-  }, [store, owner, sections, blocks, rerenderingSectionIds]);
+  }, [store, owner, sections, blocks, rerenderingSectionIds, settledAdoptionKeys]);
 }

@@ -3,7 +3,8 @@
  * 실행: npm run verify:n5-fit-judgement
  */
 
-import { N5_FIT_DEV_SCENARIOS, buildN5FinalImageFrames, judgeN5FitSection, n5FitAbsenceOf, n5FitView, n5SectionFitSignal, reduceN5FitStates, runN5FitScenario } from '../lib/n5/fit-judgement.ts';
+import { N5_FIT_DEV_SCENARIOS, buildN5FinalImageFrames, isN5FitSignalUnsettled, judgeN5FitSection, n5FitAbsenceOf, n5FitDisplay, n5FitSignalKey, n5FitView, n5SectionFitSignal, reduceN5FitStates, runN5FitScenario } from '../lib/n5/fit-judgement.ts';
+import { adoptionPendingKey } from '../lib/n5/preview-state.ts';
 import { buildFinalSectionOffsets } from '../lib/n5/typeset-final-output.ts';
 
 let pass = 0;
@@ -63,6 +64,51 @@ console.log('\n[운영 연결] 섹션 렌더 상태 → 판정 신호(/preview a
   check('새 시도 없는 stale(input-changed · renderer-changed) → none(끝나지 않는 로딩을 만들지 않음)', stale('input-changed', null).kind === 'none' && stale('renderer-changed', null).kind === 'none');
   check('excluded · missing(시도 없음) · invalid-contract → none(판정을 만들지 않음)', ['excluded', 'missing', 'invalid-contract'].every((k) => sig(k, null, null).kind === 'none'));
   check('current 인데 결과 없음 → none', sig('current', null, null).kind === 'none');
+  const miss = (extra) => n5SectionFitSignal({ kind: 'missing', attempt: { taskId: 8 }, result: null, ...extra });
+  check('missing 채택 대기(표시 결과 없음) → judging 8 · 이유 없으면 none', miss({ staleReason: 'adoption-pending' }).kind === 'judging' && miss({}).kind === 'none');
+  check('한 번 다시 받아도 그대로(채택 거절) → failed 8', JSON.stringify(miss({ staleReason: 'adoption-pending', adoptionSettled: true })) === JSON.stringify({ kind: 'failed', attempt: 8 }));
+}
+
+console.log('\n[채택 대기] 시작 · 성공 · 거절 · 연속 수정');
+{
+  const LAST = { issues: ['overlap'] };
+  const pending = (attempt, settled = false) => n5SectionFitSignal({ kind: 'stale', attempt: { taskId: attempt }, result: { taskId: 7 }, staleReason: 'adoption-pending', adoptionSettled: settled });
+  const apply = (m, s, ids = [1, 2], judgement = { issues: [] }) => {
+    if (s.kind === 'judging') return reduceN5FitStates(m, { type: 'start', attempt: s.attempt, blockIds: ids });
+    if (s.kind === 'failed') return reduceN5FitStates(m, { type: 'failure', attempt: s.attempt, blockIds: ids });
+    let next = reduceN5FitStates(m, { type: 'start', attempt: s.attempt, blockIds: ids });
+    for (const blockId of ids) next = reduceN5FitStates(next, { type: 'success', attempt: s.attempt, blockId, judgement });
+    return next;
+  };
+  const done = (attempt) => n5SectionFitSignal({ kind: 'current', attempt: { taskId: attempt }, result: { taskId: attempt } });
+  const base = apply(new Map(), done(7), [1, 2], LAST);
+  const wait8 = apply(base, pending(8));
+  check('채택 대기 → 판정 중 · 이전 판정 유지', n5FitView(wait8.get(1)).loading && issues(n5FitView(wait8.get(1))) === 'overlap');
+  const ok8 = apply(wait8, done(8));
+  check('채택 성공 → 최신 판정 반영 · 종료', !n5FitView(ok8.get(1)).loading && issues(n5FitView(ok8.get(1))) === '');
+  const rej8 = apply(wait8, pending(8, true));
+  check('채택 거절 → 마지막 판정 유지 · 종료', !n5FitView(rej8.get(1)).loading && issues(n5FitView(rej8.get(1))) === 'overlap');
+  const wait9 = apply(wait8, n5SectionFitSignal({ kind: 'running', attempt: { taskId: 9 }, result: { taskId: 7 } }));
+  check('이전 입력(8) 거절 → 최신 입력(9) 판정 중 유지', n5FitView(apply(wait9, pending(8, true)).get(1)).loading);
+  check('이전 입력(8)의 늦은 성공 → 최신 입력(9) 판정 중 · 마지막 판정 유지', (() => { const v = n5FitView(reduceN5FitStates(wait9, { type: 'success', attempt: 8, blockId: 1, judgement: { issues: ['image-boundary'] } }).get(1)); return v.loading && issues(v) === 'overlap'; })());
+  const part = reduceN5FitStates(wait9, { type: 'success', attempt: 9, blockId: 1, judgement: { issues: ['image-boundary'] } });
+  check('일부 블록만 완료 → 나머지 판정 중 · 경계 이탈 남음', !n5FitView(part.get(1)).loading && issues(n5FitView(part.get(1))) === 'image-boundary' && n5FitView(part.get(2)).loading);
+  check('채택된 결과를 아직 판정하지 않은 렌더 → 판정 중(중간 활성 구간 없음)', isN5FitSignalUnsettled(done(8), 'judging:8') && isN5FitSignalUnsettled(done(8), 'completed:7:1'));
+  check('판정 기록 뒤 · 첫 진입 · 측정기 재준비 → 판정 중 아님', !isN5FitSignalUnsettled(done(8), n5FitSignalKey(done(8), 1)) && !isN5FitSignalUnsettled(done(8), undefined) && !isN5FitSignalUnsettled(done(8), 'completed:8:0'));
+  check('거절 · 실패 · 신호 없음 → 판정 중 아님', !isN5FitSignalUnsettled(pending(8, true), 'judging:8') && !isN5FitSignalUnsettled({ kind: 'none' }, 'judging:8'));
+  const key = (attempt, fp) => adoptionPendingKey(501, { staleReason: 'adoption-pending', attempt: { taskId: attempt } }, fp);
+  check('대기 서명 — 시도 · 저장 입력이 다르면 다른 대기', new Set([key(8, 'a'), key(9, 'a'), key(8, 'b')]).size === 3 && adoptionPendingKey(501, { staleReason: 'input-changed', attempt: { taskId: 8 } }, 'a') === null);
+}
+
+console.log('\n[표시] 자리 맞춤 네 단계 중 하나(F-CFM-05 ⑤ · F-TRN-04 ⑫)');
+{
+  const d = (issueList, overflowing = false, fontScale = 0.9) => n5FitDisplay({ issues: issueList, overflowing, fontScale });
+  check('축소 없음(줄바꿈 · 폭 조정만 포함) → 표시 없음', d([], false, 1) === 'none');
+  check('축소 + 정상 → 줄여서 맞췄음', d([]) === 'shrunk');
+  check('축소 + 겹침 → 겹침만', d(['overlap']) === 'overlap');
+  check('축소 + 경계 이탈 → 경계 이탈만', d(['image-boundary']) === 'image-boundary');
+  check('축소 + 넘침 → 표시 없음(넘침 미노출)', d(['overflow'], true) === 'none');
+  check('겹침 + 경계 이탈 → 확정을 막는 경계 이탈 하나', d(['overlap', 'image-boundary']) === 'image-boundary');
 }
 
 console.log('\n[운영 연결] 섹션 판정 — 넘침(서버) · 겹침(판정 박스) · 이미지 경계 이탈(실제 ink)');
