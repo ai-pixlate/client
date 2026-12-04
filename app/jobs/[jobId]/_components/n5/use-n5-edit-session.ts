@@ -98,7 +98,7 @@ interface N5TranslationValue {
 }
 
 /** 응답을 받지 못한 저장 뒤 서버 상태를 다시 받는 한 번의 기다림 상한(ms) — FE 구현값. 넘으면 「확인하지 못함」으로 두고 잠금은 유지한다 */
-const N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS = 15_000;
+export const N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS = 15_000;
 
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;

@@ -81,6 +81,11 @@ export interface AplusReviewServerModule {
   renderBlocked: string | null;
   /** 그리지 못한 이미지 칸(url·크기·appliedFit 없음) */
   skippedImages: string[];
+  /**
+   * 비어 있는 필수 이미지 칸(fieldPath) — 실제 작업 N5(tolerateEmptyRequired)에서만 채운다. 공개 응답 images[] 는 아직 늘 빈 배열이라
+   * (A11 미확정) 그 칸을 비운 채 그리고 모듈에 따로 알린다. 개발 화면은 지금처럼 규격 오류로 그리지 않는다(빈 배열)
+   */
+  missingRequiredImages: string[];
   issues: string[];
 }
 

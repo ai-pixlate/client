@@ -1697,16 +1697,19 @@ const N5_REVIEW_ROW_BOTTOM_GAP = 16;
  * [저장하러 가기]로 포커스 복귀)를 쓴다. 항목이 많으면 목록만 스크롤하고 버튼은 남는다. 저장하지 못한 번역문은 Figma에 없는
  * 묶음이라 같은 형식으로 더했다.
  */
-function ReviewIssuesDialog({
+export function ReviewIssuesDialog({
   issues,
   onCancel,
   onContinue,
   returnFocusRef,
+  formatLocation = formatN5ReviewIssueLocation,
 }: {
   issues: N5ReviewIssue[];
   onCancel: () => void;
   onContinue: () => void;
   returnFocusRef: RefObject<HTMLButtonElement | null>;
+  /** 위치 표기 — 기본 「섹션 3 -2」. A+ 모듈 검수(aplus-live-review.tsx)는 「모듈 3 -2」 */
+  formatLocation?: (issue: N5ReviewIssue) => string;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalDialog(dialogRef, { onClose: onCancel, returnFocusRef });
@@ -1774,7 +1777,7 @@ function ReviewIssuesDialog({
                       <div key={`${issue.sectionId}-${issue.blockId ?? issue.stageLabel}-${i}`} data-review-issue className="flex items-center gap-3">
                         <span aria-hidden="true" className={`size-[5px] shrink-0 rounded-full ${group.isWarning ? 'bg-[#ff6a38]' : 'bg-[#707070]'}`} />
                         <div className="flex min-w-0 flex-col gap-0.5 leading-[normal] text-[#707070]">
-                          <p className="text-[14px] tracking-[-0.01em]">{formatN5ReviewIssueLocation(issue)}</p>
+                          <p className="text-[14px] tracking-[-0.01em]">{formatLocation(issue)}</p>
                           {/* 규제 경고는 블록당 1건 — 그 블록의 판정 유형(금지 · 조건부 · 공통)을 같은 줄에 함께 보인다 */}
                           <p className="text-[12px] tracking-[-0.02em]">
                             {issue.regulationLabels && issue.regulationLabels.length > 0 && (

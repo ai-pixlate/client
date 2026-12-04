@@ -6,8 +6,10 @@
  *
  * - ID: moduleId · textSlotId · imageSlotId · sourceBlockIds 는 서버 발급값을 그대로 둔다(문자열·숫자 모두 받음 · 다시 만들지 않음).
  *   position · fieldPath · order · displayOrder 는 표시·매핑용이다. 모듈 이름은 고정 규격 slots[position].name_ko 에서 찾는다(review 쪽).
- * - 모르는 enum 값(module.state · check.state · textOrigin)은 임의로 해석하지 않는다. module.state·textOrigin 은 원래 문자열만 보이고,
- *   check.state 가 5종 밖이면 state=null 로 두고 문제로 알린다. 칸 검사 상태 필드명은 BE 제안대로 `check.state` 다(`status` 는 읽지 않는다).
+ * - 값 목록(FE·BE 12-03 합의 · 서버 OpenAPI 07fcfb8 은 아직 「미결」 표기): module.state = ok|error · omittedPositions[].reason = no_material ·
+ *   textOrigin = compressed|composed. 모르는 값(check.state 포함)은 임의로 해석하지 않는다 — null 로 두고 원래 문자열(raw…)을 남기며 문제로 알린다.
+ * - state(서버가 본 정상·오류)와 bucket(셀러의 포함·제외)은 별개다. error 모듈을 제외로 바꾸지 않는다. 만들지 않은 자리(omittedPositions)와도 다르다.
+ * - 칸 검사 상태 필드명은 BE 제안대로 `check.state` 다(`status` 는 읽지 않는다).
  * - render.attempt 는 내부 필드가 미확정이라 열어 보지 않는다(있는지만 안다).
  * - 이미지: appliedFit 만 렌더에 쓴다. aiFit 은 읽어 두기만 하고 다시 계산하지 않는다.
  * - 판(spec·design·renderer)은 작업 응답의 aplus 에서 온다(readAplusJobVersions). FE 렌더러 호환 여부(checkAplusRenderCompatibility)와
@@ -24,6 +26,22 @@ export type AplusPublicId = string | number;
 
 export const APLUS_CHECK_STATES = ['settled', 'in_progress', 'failed', 'missing', 'outdated'] as const;
 export type AplusCheckState = (typeof APLUS_CHECK_STATES)[number];
+
+/** ok = 정상 · error = 필수 칸이 빠져 N5 에 오류로 보여야 하는 모듈(만들어진 모듈이다) */
+export const APLUS_MODULE_STATES = ['ok', 'error'] as const;
+export type AplusModuleState = (typeof APLUS_MODULE_STATES)[number];
+
+/** no_material = 채울 블록이 없어 모듈을 만들지 않은 자리 */
+export const APLUS_OMITTED_REASONS = ['no_material'] as const;
+export type AplusOmittedReason = (typeof APLUS_OMITTED_REASONS)[number];
+
+/** compressed = 압축 단계에서 채택된 문구 · composed = 구성 단계 문구 그대로 */
+export const APLUS_TEXT_ORIGINS = ['compressed', 'composed'] as const;
+export type AplusTextOrigin = (typeof APLUS_TEXT_ORIGINS)[number];
+
+/** 셀러의 모듈 포함·제외 — state 와 별개 */
+export const APLUS_MODULE_BUCKETS = ['include', 'exclude'] as const;
+export type AplusModuleBucket = (typeof APLUS_MODULE_BUCKETS)[number];
 
 export const APLUS_CUTOUT_STATUSES = ['done', 'failed', 'not_requested'] as const;
 export type AplusCutoutStatus = (typeof APLUS_CUTOUT_STATUSES)[number];
@@ -51,13 +69,16 @@ export interface AplusPublicText {
   fieldPath: string | null;
   order: number | null;
   text: string;
-  /** 원래 문자열 그대로(enum 미확정) */
-  textOrigin: string | null;
+  /** 합의한 2종 밖이면 null(rawTextOrigin 에 원래 값) */
+  textOrigin: AplusTextOrigin | null;
+  rawTextOrigin: string | null;
   sourceBlockIds: AplusPublicId[];
   revision: number | null;
   edited: boolean;
   /** 셀러 배치 조정 — 계약 미확정. 값이 있으면 렌더를 막고 알린다(적용하지 않은 채 그리면 서버 결과와 달라진다) */
   layoutAdjust: unknown;
+  /** 시스템 자동 조판값 — 공개 계약 미게시(BE 7b009f2 AplusTextSlot 에 없음). 원값만 둔다 — 적용은 스위치(isAplusAutoAdjustEnabled)가 켜졌을 때만 */
+  autoAdjust: unknown;
   check: AplusPublicCheck | null;
   signals: AplusPublicSignal[];
 }
@@ -104,8 +125,13 @@ export interface AplusPublicModule {
   moduleId: AplusPublicId;
   position: number;
   displayOrder: number | null;
-  /** 원래 문자열 그대로(오류 모듈 추가 enum 미확정) */
-  state: string | null;
+  /** 합의한 2종 밖이면 null(rawState 에 원래 값) */
+  state: AplusModuleState | null;
+  rawState: string | null;
+  /** 셀러의 포함·제외. 응답에 없거나 모르는 값이면 null(포함으로 추정하지 않는다) */
+  bucket: AplusModuleBucket | null;
+  /** 모듈 제외·복원 전용 revision(글 칸 revision 과 독립). 없으면 null */
+  revision: number | null;
   template: string;
   layout: string;
   mode: string | null;
@@ -119,7 +145,7 @@ export interface AplusPublicModule {
 
 export interface AplusPublicResult {
   resultId: AplusPublicId | null;
-  omittedPositions: { position: number; reason: string | null }[];
+  omittedPositions: { position: number; reason: AplusOmittedReason | null; rawReason: string | null }[];
   /** displayOrder 순(같거나 없으면 position 순) */
   modules: AplusPublicModule[];
   /** 문서 전체 문제 */
@@ -135,6 +161,13 @@ const isId = (v: unknown): v is AplusPublicId => (typeof v === 'string' && v !==
 const fit = (v: unknown): AplusFit | null => (v === 'contain' || v === 'cover' ? v : null);
 const index = (v: unknown): number | null | undefined => (v === null ? null : typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
 const oneOf = <T extends string>(list: readonly T[], v: unknown): T | null => (typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : null);
+
+/** 합의한 값이면 그 값, 아니면 null 로 두고 알린다. 값이 없으면(null·생략) 알리지 않는다 */
+function readEnum<T extends string>(list: readonly T[], v: unknown, where: string, issues: string[]): T | null {
+  const value = oneOf(list, v);
+  if (!value && v != null) issues.push(`${where} ${JSON.stringify(v)} — 알려진 ${list.length}종 밖(해석하지 않음)`);
+  return value;
+}
 
 function readSignals(v: unknown): AplusPublicSignal[] {
   return (Array.isArray(v) ? v : []).filter(isObj).flatMap((s) =>
@@ -174,11 +207,13 @@ function readText(v: unknown, i: number, issues: string[]): AplusPublicText | nu
     fieldPath: nonEmpty(v.fieldPath),
     order: int(v.order),
     text: str(v.text) ?? '',
-    textOrigin: nonEmpty(v.textOrigin),
+    textOrigin: readEnum(APLUS_TEXT_ORIGINS, v.textOrigin, `${where}.textOrigin`, issues),
+    rawTextOrigin: nonEmpty(v.textOrigin),
     sourceBlockIds: ids.filter(isId),
     revision: int(v.revision),
     edited: v.edited === true,
     layoutAdjust: v.layoutAdjust ?? null,
+    autoAdjust: v.autoAdjust ?? null,
     check: readCheck(v.check, where, issues),
     signals: readSignals(v.signals),
   };
@@ -259,7 +294,10 @@ function readModule(v: unknown, i: number, issues: string[]): AplusPublicModule 
     moduleId: v.moduleId,
     position,
     displayOrder: int(v.displayOrder),
-    state: nonEmpty(v.state),
+    state: readEnum(APLUS_MODULE_STATES, v.state, 'state', own),
+    rawState: nonEmpty(v.state),
+    bucket: readEnum(APLUS_MODULE_BUCKETS, v.bucket, 'bucket', own),
+    revision: int(v.revision),
     template: v.template,
     layout: nonEmpty(v.layout) ?? 'default',
     mode: str(v.mode),
@@ -280,7 +318,7 @@ export function parseAplusPublicResult(raw: unknown): AplusPublicResult {
   const modules = (Array.isArray(raw.modules) ? raw.modules : []).flatMap((m, i) => readModule(m, i, issues) ?? []);
   const omittedPositions = (Array.isArray(raw.omittedPositions) ? raw.omittedPositions : []).filter(isObj).flatMap((o) => {
     const position = int(o.position);
-    return position === null ? [] : [{ position, reason: nonEmpty(o.reason) }];
+    return position === null ? [] : [{ position, reason: readEnum(APLUS_OMITTED_REASONS, o.reason, `omittedPositions(${position}).reason`, issues), rawReason: nonEmpty(o.reason) }];
   });
   // 결과 판이 없으면 modules·omittedPositions 도 비어야 한다 — 섞여 오면 그리지 않고 알린다
   if (resultId === null && (modules.length > 0 || omittedPositions.length > 0)) {
@@ -335,7 +373,13 @@ export interface AplusRenderBundleVersions {
  * compatible = 이 FE 렌더러로 그린다 · mismatch = 판이 다르다(그리지 않음 · 대체 없음) · unknown = 판 정보가 없다(그리지 않음).
  * specMatches = 작업에 고정된 규격(specVersion · specSha256)이 FE 고정 사본과 같다 — 같을 때만 slots[position].name_ko 를 모듈 유형명으로 쓴다
  */
-export type AplusCompatibility = { status: 'compatible'; specMatches: true } | { status: 'mismatch' | 'unknown'; problems: string[]; specMatches: boolean };
+/**
+ * rendererOnly — 규격 · 디자인은 맞고 렌더러 판만 다르다. BE 12-04 회신: 렌더러 판 불일치만으로 N5 확정을 막지 않는다.
+ * 그때 실사용 N5 는 FE 렌더러로 미리보기를 그린다(buildAplusPublicReviewModel allowRendererOnlyMismatch). 다른 화면은 그대로 그리지 않는다
+ */
+export type AplusCompatibility =
+  | { status: 'compatible'; specMatches: true }
+  | { status: 'mismatch' | 'unknown'; problems: string[]; specMatches: boolean; rendererOnly?: boolean };
 
 export function checkAplusRenderCompatibility(v: AplusJobVersions, bundle: AplusRenderBundleVersions): AplusCompatibility {
   const absent = (Object.keys(v) as (keyof AplusJobVersions)[]).filter((k) => v[k] === null);
@@ -345,8 +389,9 @@ export function checkAplusRenderCompatibility(v: AplusJobVersions, bundle: Aplus
   if (v.specVersion !== bundle.specVersion || v.specSha256 !== bundle.specSha256) problems.push(`규격 ${v.specVersion} ≠ FE ${bundle.specVersion}(또는 sha256 다름)`);
   else if (!bundle.compatibleSpecVersions.includes(v.specVersion!)) problems.push(`디자인 판이 규격 ${v.specVersion} 과 호환되지 않음`);
   if (v.designVersion !== bundle.designVersion || v.designSha256 !== bundle.designSha256) problems.push(`디자인 ${v.designVersion} ≠ FE ${bundle.designVersion}(또는 sha256 다름)`);
+  const nonRenderer = problems.length;
   if (v.rendererVersion !== bundle.rendererVersion) problems.push(`렌더러 ${v.rendererVersion} ≠ FE ${bundle.rendererVersion}`);
-  return problems.length === 0 ? { status: 'compatible', specMatches: true } : { status: 'mismatch', problems, specMatches };
+  return problems.length === 0 ? { status: 'compatible', specMatches: true } : { status: 'mismatch', problems, specMatches, rendererOnly: nonRenderer === 0 };
 }
 
 // ---------------------------------------------------------------- 렌더 입력
@@ -365,10 +410,14 @@ export interface AplusPublicRenderInput {
  * 공개 모듈 → 렌더러 입력. 그릴 수 없으면 사유를 돌려준다(가짜 값으로 채우지 않는다).
  * 이미지에 url·크기·appliedFit 이 없으면 그 칸을 비운다 — 필수 칸이면 이후 규격 검사가 규격 오류로 막는다.
  */
-export function aplusPublicRenderInput(m: AplusPublicModule): { ok: true; value: AplusPublicRenderInput; skippedImages: string[] } | { ok: false; reason: string } {
+export function aplusPublicRenderInput(
+  m: AplusPublicModule,
+  /** acceptLayoutAdjust — 실제 작업 N5(BE 7b009f2 D6 계약 반영). 저장된 셀러 조정은 화면이 내부 렌더와 같은 규칙(applyAplusSellerLayouts)으로 적용한다. 기본 false — 개발 화면 그대로 */
+  options: { acceptLayoutAdjust?: boolean } = {},
+): { ok: true; value: AplusPublicRenderInput; skippedImages: string[] } | { ok: false; reason: string } {
   const blocked = BLOCKED_TEMPLATES[m.template];
   if (blocked) return { ok: false, reason: blocked };
-  const adjusted = m.texts.filter((t) => t.layoutAdjust !== null);
+  const adjusted = options.acceptLayoutAdjust ? [] : m.texts.filter((t) => t.layoutAdjust !== null);
   if (adjusted.length > 0) return { ok: false, reason: `배치 조정(layoutAdjust) 계약 미확정 — ${adjusted.map((t) => aplusFieldPath(t.field, t.itemIndex)).join(', ')}` };
   const texts: AplusAssemblyText[] = m.texts.map((t) => ({ slotId: t.textSlotId, field: t.field, itemIndex: t.itemIndex, text: t.text }));
   const skippedImages: string[] = [];
