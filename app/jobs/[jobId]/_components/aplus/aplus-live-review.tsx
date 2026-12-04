@@ -3,20 +3,35 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { AplusModule } from '@/app/_components/aplus/aplus-module';
 import { ModuleCanvas, ModuleTag, type ModuleRender, SourceCard, ZOOM_STEP, clampZoom, linkedSourceDetail } from '@/app/_components/aplus/review/aplus-review-screen';
 import { JobMetaTags } from '@/app/jobs/[jobId]/_components/job-meta-tags';
-import { BlockNumberBadge, CellFailureMessage } from '@/app/jobs/[jobId]/_components/n5/n5-panel';
+import { BlockNumberBadge, CellFailureMessage, ReviewIssuesDialog } from '@/app/jobs/[jobId]/_components/n5/n5-panel';
 import { SignalRows } from '@/app/jobs/[jobId]/_components/n5/n5-section-status';
 import { ZoomControls } from '@/app/jobs/[jobId]/_components/n5/n5-toolbar';
 import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
 import { aplusVisualDiagnostics } from '@/lib/aplus/diagnostics';
-import { type AplusBox, buildAplusModule } from '@/lib/aplus/layout';
-import { APLUS_LIVE_BLOCK_MESSAGES, aplusLiveConfirmBlocks, aplusLiveFieldIssue, buildAplusTextSlotPatch, replaceAplusModule, replaceAplusTextSlot } from '@/lib/aplus/live-review';
+import { aplusLayoutAdjustUnsupported, applyAplusSellerLayouts } from '@/lib/aplus/internal-render';
+import { type AplusBox, type AplusRenderModel, buildAplusModule } from '@/lib/aplus/layout';
+import {
+  APLUS_LIVE_BLOCK_MESSAGES,
+  aplusAdjustableTextBox,
+  aplusIssueLocation,
+  aplusLayoutDraftPatch,
+  aplusLiveConfirmBlocks,
+  aplusLiveFieldIssue,
+  aplusSavedAdjustStart,
+  buildAplusLiveConfirmIssues,
+  readAplusSavedLayout,
+  replaceAplusModule,
+  replaceAplusTextSlot,
+} from '@/lib/aplus/live-review';
 import { aplusTextOverlaps } from '@/lib/aplus/overlap';
 import { type AplusPublicModule, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
-import { aplusReviewKeyOf, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
-import { type AplusReviewField, type AplusReviewKey, aplusRequiredEmptyFields, applyAplusTextEdits } from '@/lib/aplus/review';
+import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
+import { type AplusLayoutAdjust, type AplusReviewField, type AplusReviewKey, type AplusReviewModule, aplusRequiredEmptyFields, applyAplusTextEdits } from '@/lib/aplus/review';
+import { type AplusSlotLayout, type AplusSlotLayoutPatch, mergeAplusSlotLayout, planAplusSlotSave } from '@/lib/aplus/slot-save';
 import { APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
 import { createIdempotencyKey } from '@/lib/api/idempotency';
 import type { ApiJob, ApiReviewSignal } from '@/lib/api/n5-schema';
@@ -34,6 +49,7 @@ import {
   toJobMetaViewModel,
   toSignalBadges,
 } from '@/lib/n5/adapter';
+import type { N5ReviewIssue } from '@/lib/n5/review-issues';
 import {
   pixlateKeys,
   useAplusResultQuery,
@@ -52,12 +68,15 @@ import {
 // 개발 fixture 를 쓰지 않는다. 판이 FE 렌더러와 맞지 않거나(정보 없음 포함) 모듈을 그릴 수 없으면 그리지 않고 확정을 막는다.
 //
 // 화면은 개발 검수 화면(app/_components/aplus/review)의 ModuleCanvas · ModuleTag · SourceCard 와 원본 규격 N5 의 번호 배지 ·
-// SignalRows · CellFailureMessage · ZoomControls 를 그대로 쓴다. 새 배지 · 토큰을 만들지 않는다.
-// - 번역문 [확인] = PATCH text-slots(text · revision · Idempotency-Key). 저장값(서버)과 초안(로컬)을 나눠 둔다.
+// SignalRows · CellFailureMessage · ZoomControls · 확인창(ReviewIssuesDialog)을 그대로 쓴다. 새 배지 · 토큰을 만들지 않는다.
+// - 번역문 · 배치 [확인] = PATCH text-slots(바꾼 것만 — text · layoutAdjust · revision · Idempotency-Key). 저장값(서버)과 초안(로컬)을 나눠 둔다.
+// - 배치(layoutAdjust — BE 7b009f2 D6): Figma 1816:36057 의 선택 테두리 · 손잡이(폭) · 끌기(이동) · 「글자크기 [+][−]」. 적용 의미는 내부 렌더
+//   (applyAplusSellerLayouts)와 같아 미리보기 = 산출물 PNG 다. 내부 렌더가 적용하지 못하는 칸(1A·3A 쌓는 글 칸 · 4B 전후 라벨 · 규격 기본 문구)은
+//   조정 도구를 그리지 않는다. 시스템 자동 조정(autoAdjust)은 A+ 계약이 없어 다루지 않는다(자동 조판 미합의).
 // - 모듈 [제외하기] · [되돌리기] = PATCH modules(action · revision). 원본 규격 N5 의 섹션 제외 표시(Figma 1821:49608 · 1898:45712 · 1860:48214)를 그대로 쓴다.
-// - 배치 조정(layoutAdjust)은 연결하지 않는다 — 손잡이 · 끌기 · [+][−] 를 그리지 않는다(남은 계약: 실제 지원 슬롯 · 자동 조판과의 적용 순서).
-// - 확정 = 원본 규격과 같은 POST /jobs/{jobId}/confirm. A+ 전용 확정 API 를 만들지 않는다.
-// - 「번역 전」 보기(대조용 원본)는 이번 범위에 넣지 않았다.
+// - [저장하러 가기] = 원본 규격과 같은 정책(PRD F-CFM-09 — lib/aplus/live-review.ts): 막을 것이 있으면 이유를 보이고, 배치 초안을 먼저 저장하고,
+//   [확인]하지 않은 번역문 · 겹침은 확인창 항목으로 보인 뒤 POST /jobs/{jobId}/confirm. A+ 전용 확정 API 를 만들지 않는다.
+// - 「번역 전」 보기(대조용 원본) · 되돌리기/다시하기는 이번 범위에 넣지 않았다.
 // ─────────────────────────────────────────────────────────────────
 
 /** 이 FE 번들의 판 — 작업에 고정된 판(job.aplus)과 대조한다 */
@@ -73,6 +92,11 @@ const RENDER_BUNDLE = {
 const SAVE_FAILED = '저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
 const SAVE_CONFLICT = '다른 곳에서 먼저 바뀌어 최신 내용을 다시 불러왔습니다. 확인한 뒤 다시 저장해 주세요.';
 const NOT_EDITABLE = '지금은 이 작업을 수정할 수 없습니다. 작업 상태를 다시 확인해 주세요.';
+const LAYOUT_OUT_OF_CANVAS = '이미지 밖으로 나가는 위치는 저장할 수 없습니다. 위치나 크기를 고쳐 주세요.';
+const LAYOUT_INVALID = '이 배치는 저장할 수 없습니다. 위치나 글자 크기를 다시 맞춰 주세요.';
+const PHASE_A_FAILED = '저장하지 못한 수정이 있어 다음 단계로 넘어가지 않았습니다. 표시된 칸을 확인한 뒤 다시 시도해 주세요.';
+/** 배치가 없는 칸의 글만 저장할 때 적용 상자 검사용 — 셀러 상자가 없으면 서버도 검사하지 않는다(D6 7단계) */
+const CANVAS_BOX: AplusBox = { x: 0, y: 0, w: 970, h: 300 };
 
 type SaveFailure = { kind: 'conflict' } | { kind: 'not-editable' } | { kind: 'failed'; message: string };
 
@@ -81,12 +105,42 @@ function toSaveFailure(error: unknown): SaveFailure {
     const parsed = parseApiError(error.body);
     if (parsed && isRevisionConflict(parsed)) return { kind: 'conflict' };
     if (parsed && isInvalidStateError(parsed)) return { kind: 'not-editable' };
+    if (error.status === 400 && parsed?.code === 'VALIDATION_ERROR') return { kind: 'failed', message: LAYOUT_OUT_OF_CANVAS };
     return { kind: 'failed', message: parsed?.message ?? SAVE_FAILED };
   }
   return { kind: 'failed', message: SAVE_FAILED };
 }
 
 const failureText = (f: SaveFailure) => (f.kind === 'conflict' ? SAVE_CONFLICT : f.kind === 'not-editable' ? NOT_EDITABLE : f.message);
+
+/** 모듈 하나의 화면 렌더 — 미리보기(초안 반영)와 확정 기준(저장 문구 + 저장 예정 배치) */
+interface LiveModuleRender extends ModuleRender {
+  /** 칸 키 → 저장된 셀러 조정(있는 칸만) */
+  savedLayouts: Map<string, AplusSlotLayout>;
+  /** 칸 키 → 기본 글 상자(조정할 수 있는 칸만) */
+  defaultBoxes: Map<string, AplusBox>;
+  /** 칸 키 → 화면 조작 시작값(초안 또는 저장값) */
+  adjusts: Map<string, AplusLayoutAdjust>;
+  /** 확정 기준 모델 — 저장하지 않은 문구 초안이 있는 모듈만(없으면 model 과 같다) */
+  confirmModel: AplusRenderModel | null;
+  hasTextDraft: boolean;
+}
+
+/** 공개 모듈 → 화면 모델. layouts 를 내부 렌더와 같은 함수로 적용한다(A+ 결과 화면도 쓴다) */
+export function buildLiveModel(
+  m: AplusReviewModule,
+  textEdits: ReadonlyMap<string, string>,
+  layoutsFor: (baseModel: AplusRenderModel) => Map<string, AplusSlotLayout>,
+): { ok: true; baseModel: AplusRenderModel; model: AplusRenderModel } | { ok: false; reason: string } {
+  const keyOf = aplusReviewKeyOf(m);
+  const built = buildAplusModule(APLUS_SPEC, applyAplusTextEdits(m.slot, m.module, textEdits, keyOf), m.resolve, { tolerateEmptyRequired: true });
+  if (built.status !== 'ok') return { ok: false, reason: built.reason };
+  const layouts = layoutsFor(built.model);
+  const emptyTexts = new Set(m.fields.filter((f) => (textEdits.get(f.key) ?? f.text).trim() === '').map((f) => f.fieldPath));
+  const applied = applyAplusSellerLayouts({ layouts, emptyTexts }, built.model);
+  if (!applied.ok) return { ok: false, reason: applied.detail };
+  return { ok: true, baseModel: built.model, model: applied.model };
+}
 
 /** 결과 판 · 저장 · 확정 */
 export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) {
@@ -101,88 +155,151 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const result = useMemo(() => (resultQuery.data === undefined ? null : parseAplusPublicResult(resultQuery.data)), [resultQuery.data]);
   const compatibility = useMemo(() => checkAplusRenderCompatibility(readAplusJobVersions((job as { aplus?: unknown }).aplus ?? null), RENDER_BUNDLE), [job]);
   const review = useMemo(
-    () => (result ? buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, blocksQuery.data ?? null, { tolerateEmptyRequired: true }) : null),
+    () => (result ? buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, blocksQuery.data ?? null, { tolerateEmptyRequired: true, acceptLayoutAdjust: true }) : null),
     [result, compatibility, blocksQuery.data],
   );
   const moduleBySlot = useMemo(() => new Map((result?.modules ?? []).map((m) => [m.position, m])), [result]);
 
   const [drafts, setDrafts] = useState<Map<string, string>>(new Map());
+  const [layoutDrafts, setLayoutDrafts] = useState<Map<string, AplusLayoutAdjust>>(new Map());
   const [zoom, setZoom] = useState(1);
   const [selectedKey, setSelectedKey] = useState<AplusReviewKey | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [measuredBySlot, setMeasuredBySlot] = useState<Record<number, Record<string, AplusBox | null>>>({});
+  const [confirmMeasuredBySlot, setConfirmMeasuredBySlot] = useState<Record<number, Record<string, AplusBox | null>>>({});
   const [fieldErrors, setFieldErrors] = useState<Map<string, string>>(new Map());
   const [moduleErrors, setModuleErrors] = useState<Map<number, string>>(new Map());
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
   const [savingModules, setSavingModules] = useState<Set<number>>(new Set());
+  const [finalizing, setFinalizing] = useState(false);
+  const finalizingRef = useRef(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [showBlocks, setShowBlocks] = useState(false);
+  const [reviewIssues, setReviewIssues] = useState<N5ReviewIssue[] | null>(null);
+  const confirmButtonRef = useRef<HTMLButtonElement>(null);
   const overlayRefs = useRef(new Map<string, HTMLElement>());
   const rowRefs = useRef(new Map<string, HTMLElement>());
 
   const excludedSlots = useMemo(() => new Set((result?.modules ?? []).filter((m) => m.bucket === 'exclude').map((m) => m.position)), [result]);
-  const noAdjusts = useMemo(() => new Map(), []);
+  /** 칸 키 → 서버 layoutAdjust 원값 */
+  const savedLayoutRaw = useMemo(() => {
+    const out = new Map<string, unknown>();
+    for (const m of result?.modules ?? []) for (const t of m.texts) out.set(aplusPublicReviewKey(m.moduleId, t.textSlotId), t.layoutAdjust);
+    return out;
+  }, [result]);
 
-  const renders: ModuleRender[] = useMemo(
+  const renders: LiveModuleRender[] = useMemo(
     () =>
       (review?.modules ?? []).map((m) => {
-        if (m.server?.renderBlocked) return { review: m, baseModel: null, model: null, reason: m.server.renderBlocked };
-        const r = buildAplusModule(APLUS_SPEC, applyAplusTextEdits(m.slot, m.module, drafts, aplusReviewKeyOf(m)), m.resolve, { tolerateEmptyRequired: true });
-        if (r.status !== 'ok') return { review: m, baseModel: null, model: null, reason: r.reason };
-        return { review: m, baseModel: r.model, model: r.model, reason: null };
+        const empty = { savedLayouts: new Map(), defaultBoxes: new Map(), adjusts: new Map(), confirmModel: null, hasTextDraft: false };
+        if (m.server?.renderBlocked) return { review: m, baseModel: null, model: null, reason: m.server.renderBlocked, ...empty };
+        const savedLayouts = new Map<string, AplusSlotLayout>();
+        for (const f of m.fields) {
+          const saved = readAplusSavedLayout(savedLayoutRaw.get(f.key));
+          if (saved === undefined) return { review: m, baseModel: null, model: null, reason: `${f.fieldPath} 의 저장된 배치 값을 읽을 수 없습니다`, ...empty };
+          if (saved) savedLayouts.set(f.key, saved);
+        }
+        const defaultBoxes = new Map<string, AplusBox>();
+        // 확정 기준 배치 = 저장값 ⊕ 배치 초안([저장하러 가기]가 먼저 저장한다)
+        const layoutsFor = (baseModel: AplusRenderModel) => {
+          const out = new Map<string, AplusSlotLayout>();
+          for (const f of m.fields) {
+            const saved = savedLayouts.get(f.key) ?? null;
+            const box = aplusAdjustableTextBox(baseModel, f.fieldPath);
+            if (box) defaultBoxes.set(f.key, box);
+            const draft = layoutDrafts.get(f.key);
+            const effective = draft && box ? mergeAplusSlotLayout(saved, aplusLayoutDraftPatch(draft, saved, box)) : saved;
+            if (effective && (effective.box !== null || effective.fontScale !== null)) out.set(f.fieldPath, effective);
+          }
+          return out;
+        };
+        const preview = buildLiveModel(m, drafts, layoutsFor);
+        if (!preview.ok) return { review: m, baseModel: null, model: null, reason: preview.reason, ...empty };
+        const adjusts = new Map<string, AplusLayoutAdjust>();
+        for (const f of m.fields) {
+          const box = defaultBoxes.get(f.key);
+          const draft = layoutDrafts.get(f.key);
+          const saved = savedLayouts.get(f.key);
+          if (draft) adjusts.set(f.key, draft);
+          else if (saved && box) adjusts.set(f.key, aplusSavedAdjustStart(saved, box));
+        }
+        const hasTextDraft = m.fields.some((f) => drafts.has(f.key) && drafts.get(f.key) !== f.text);
+        let confirmModel: AplusRenderModel | null = preview.model;
+        if (hasTextDraft) {
+          const saved = buildLiveModel(m, new Map(), layoutsFor);
+          confirmModel = saved.ok ? saved.model : null;
+        }
+        return { review: m, baseModel: preview.baseModel, model: preview.model, reason: null, savedLayouts, defaultBoxes, adjusts, confirmModel, hasTextDraft };
       }),
-    [review, drafts],
+    [review, drafts, layoutDrafts, savedLayoutRaw],
   );
 
-  // 같은 모듈 글끼리 겹침 — 제외 모듈은 보지 않는다
-  const textOverlaps = useMemo(
-    () =>
-      aplusTextOverlaps(
-        renders.flatMap((r) =>
-          r.model
-            ? [
-                {
-                  moduleNumber: r.review.moduleNumber,
-                  excluded: excludedSlots.has(r.review.slot),
-                  texts: r.review.fields.map((f) => ({ key: f.key, number: f.number, box: measuredBySlot[r.review.slot]?.[`text:${f.fieldPath}`] ?? null })),
-                },
-              ]
-            : [],
-        ),
-      ),
-    [renders, measuredBySlot, excludedSlots],
-  );
+  /** 확정 기준 측정 — 문구 초안이 없는 모듈은 미리보기 측정 그대로, 있으면 숨긴 확정 기준 렌더의 측정 */
+  const confirmMeasuredOf = (r: LiveModuleRender) => (r.hasTextDraft ? confirmMeasuredBySlot[r.review.slot] : measuredBySlot[r.review.slot]);
+
+  const overlapModules = (measuredOf: (r: LiveModuleRender) => Record<string, AplusBox | null> | undefined, useConfirm: boolean) =>
+    renders.flatMap((r) =>
+      (useConfirm ? r.confirmModel : r.model)
+        ? [
+            {
+              moduleNumber: r.review.moduleNumber,
+              excluded: excludedSlots.has(r.review.slot),
+              texts: r.review.fields.map((f) => ({ key: f.key, number: f.number, box: measuredOf(r)?.[`text:${f.fieldPath}`] ?? null })),
+            },
+          ]
+        : [],
+    );
+  // 화면 칸 표시(미리보기 = 초안 반영) · 확정 판단(확정 기준)
+  const textOverlaps = useMemo(() => aplusTextOverlaps(overlapModules((r) => measuredBySlot[r.review.slot], false)), [renders, measuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
+  const confirmOverlaps = useMemo(() => aplusTextOverlaps(overlapModules(confirmMeasuredOf, true)), [renders, measuredBySlot, confirmMeasuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 이미지(모듈 970×300) 경계 이탈 — FE 미리보기 측정(module_boundary). 공개 render 의 overflow 로 추정하지 않는다
-  const boundaryKeys = useMemo(() => {
+  const boundaryOf = (useConfirm: boolean) => {
     const out = new Set<string>();
     for (const r of renders) {
-      const measured = measuredBySlot[r.review.slot];
-      if (!r.model || !measured || excludedSlots.has(r.review.slot)) continue;
+      const model = useConfirm ? r.confirmModel : r.model;
+      const measured = useConfirm ? confirmMeasuredOf(r) : measuredBySlot[r.review.slot];
+      if (!model || !measured || excludedSlots.has(r.review.slot)) continue;
       const keyOf = aplusReviewKeyOf(r.review);
-      for (const d of aplusVisualDiagnostics(r.model, measured)) if (d.code === 'module_boundary') out.add(keyOf(d.field));
+      for (const d of aplusVisualDiagnostics(model, measured)) if (d.code === 'module_boundary') out.add(keyOf(d.field));
     }
     return out;
-  }, [renders, measuredBySlot, excludedSlots]);
+  };
+  const boundaryKeys = boundaryOf(false);
+  const confirmBoundaryKeys = boundaryOf(true);
 
-  const requiredEmpty = useMemo(() => (review ? aplusRequiredEmptyFields(review, APLUS_SPEC, drafts, excludedSlots) : []), [review, drafts, excludedSlots]);
-  const requiredEmptyByKey = new Map(requiredEmpty.map((r) => [r.key, r.source]));
+  // 필수 칸 — 확정 판단은 서버 저장값만(초안이 채웠어도 막는다). 칸 경고는 저장값 · 초안 어느 쪽이 비어도 보인다
+  const requiredEmptySaved = useMemo(() => (review ? aplusRequiredEmptyFields(review, APLUS_SPEC, new Map(), excludedSlots) : []), [review, excludedSlots]);
+  const requiredEmptyDraft = useMemo(() => (review ? aplusRequiredEmptyFields(review, APLUS_SPEC, drafts, excludedSlots) : []), [review, drafts, excludedSlots]);
+  const requiredEmptyByKey = new Map<string, 'saved' | 'draft'>([...requiredEmptyDraft.map((r) => [r.key, r.source] as const), ...requiredEmptySaved.map((r) => [r.key, 'saved' as const] as const)]);
 
   const fieldsOf = (slot: number) => review?.modules.find((m) => m.slot === slot)?.fields ?? [];
-  const includedModules = (review?.modules ?? []).filter((m) => !excludedSlots.has(m.slot));
-  const judgingCount = includedModules.flatMap((m) => m.fields).filter((f) => f.server?.check?.state === 'in_progress').length;
-  const unsavedKeys = (review?.modules ?? []).flatMap((m) => m.fields).filter((f) => drafts.has(f.key) && drafts.get(f.key) !== f.text);
+  const includedRenders = renders.filter((r) => !excludedSlots.has(r.review.slot));
+  const judgingCount = includedRenders.flatMap((r) => r.review.fields).filter((f) => f.server?.check?.state === 'in_progress').length;
+
+  const layoutPlanOf = (r: LiveModuleRender, f: AplusReviewField, withText: boolean) => {
+    const draft = layoutDrafts.get(f.key);
+    const box = r.defaultBoxes.get(f.key);
+    const saved = r.savedLayouts.get(f.key) ?? null;
+    const draftLayout: AplusSlotLayoutPatch | undefined = draft && box ? aplusLayoutDraftPatch(draft, saved, box) : undefined;
+    return planAplusSlotSave({ savedText: f.text, draftText: withText ? drafts.get(f.key) : undefined, savedLayout: saved, draftLayout, autoBox: null, defaultBox: box ?? CANVAS_BOX });
+  };
+  const isTextDirty = (f: AplusReviewField) => drafts.has(f.key) && drafts.get(f.key) !== f.text;
+  const isLayoutDirty = (r: LiveModuleRender, f: AplusReviewField) => layoutDrafts.has(f.key) && layoutPlanOf(r, f, false).kind !== 'skip';
+
+  const saving = savingKeys.size > 0 || savingModules.size > 0 || confirmMutation.isPending || finalizing;
   const blocks = aplusLiveConfirmBlocks({
-    includedCount: includedModules.length,
-    requiredEmptyCount: requiredEmpty.length,
+    includedCount: includedRenders.length,
+    requiredEmptyCount: requiredEmptySaved.length,
     judgingCount,
-    boundaryCount: boundaryKeys.size,
-    undrawnIncludedCount: renders.filter((r) => !r.model && !excludedSlots.has(r.review.slot)).length,
-    unsavedCount: unsavedKeys.length,
-    saving: savingKeys.size > 0 || savingModules.size > 0 || confirmMutation.isPending,
+    boundaryCount: confirmBoundaryKeys.size,
+    undrawnIncludedCount: includedRenders.filter((r) => !r.model || !r.confirmModel).length,
+    unmeasuredIncludedCount: includedRenders.filter((r) => r.confirmModel && !confirmMeasuredOf(r)).length,
+    saving,
   });
 
   const onMeasured = useCallback((slot: number, m: Record<string, AplusBox | null>) => setMeasuredBySlot((prev) => ({ ...prev, [slot]: m })), []);
+  const onConfirmMeasured = useCallback((slot: number, m: Record<string, AplusBox | null>) => setConfirmMeasuredBySlot((prev) => ({ ...prev, [slot]: m })), []);
 
   const refetchResult = () => queryClient.invalidateQueries({ queryKey: pixlateKeys.aplusResult(jobId) });
 
@@ -214,9 +331,10 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
       return next;
     });
 
-  /** 번역문 [확인] — 바뀐 글만 저장한다. 결과를 알 수 없으면(연결 끊김) 같은 키 · 같은 본문으로 한 번 다시 보낸다 */
-  const saveText = useMutation({
-    mutationFn: async ({ textSlotId, body }: { key: string; textSlotId: number; body: { text: string; revision: number } }) => {
+  type SlotBody = { revision: number; text?: string; layoutAdjust?: AplusSlotLayoutPatch };
+  /** 칸 저장 — 바뀐 것만. 결과를 알 수 없으면(연결 끊김) 같은 키 · 같은 본문으로 한 번 다시 보낸다. 그래도 모르면 저장 실패로 둔다(초안 유지) */
+  const saveSlot = useMutation({
+    mutationFn: async ({ textSlotId, body }: { key: string; textSlotId: number; body: SlotBody; sentLayout: AplusLayoutAdjust | undefined }) => {
       const idempotencyKey = createIdempotencyKey();
       if (!idempotencyKey) throw new Error(SAVE_FAILED);
       try {
@@ -228,23 +346,33 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     },
     onMutate: ({ key }) => {
       setFlag(setSavingKeys, key, true);
-      setMapEntry(setFieldErrors, key, null);
+      setMapEntry<string, string>(setFieldErrors, key, null);
     },
-    onSuccess: (res, { key, body }) => {
+    onSuccess: (res, { key, body, sentLayout }) => {
       const next = res.replayed ? null : replaceAplusTextSlot(queryClient.getQueryData(pixlateKeys.aplusResult(jobId)), res.data.textSlot);
       if (next) queryClient.setQueryData(pixlateKeys.aplusResult(jobId), next);
       else void refetchResult();
-      // 보낸 글 그대로인 초안만 지운다(저장 중에 더 고친 글은 남긴다)
-      setDrafts((prev) => {
-        if (prev.get(key) !== body.text) return prev;
-        const nextDrafts = new Map(prev);
-        nextDrafts.delete(key);
-        return nextDrafts;
-      });
+      // 보낸 값 그대로인 초안만 지운다(저장 중에 더 고친 것은 남긴다)
+      if (body.text !== undefined) {
+        setDrafts((prev) => {
+          if (prev.get(key) !== body.text) return prev;
+          const nextDrafts = new Map(prev);
+          nextDrafts.delete(key);
+          return nextDrafts;
+        });
+      }
+      if (sentLayout) {
+        setLayoutDrafts((prev) => {
+          if (prev.get(key) !== sentLayout) return prev;
+          const nextDrafts = new Map(prev);
+          nextDrafts.delete(key);
+          return nextDrafts;
+        });
+      }
     },
     onError: (error, { key }) => {
       const failure = toSaveFailure(error);
-      setMapEntry(setFieldErrors, key, failureText(failure));
+      setMapEntry<string, string>(setFieldErrors, key, failureText(failure));
       // 충돌 · 상태 오류 · 결과 불명 — 서버 정본을 다시 받는다. 초안은 지우지 않는다
       void refetchResult();
       if (failure.kind === 'not-editable') void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
@@ -266,7 +394,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     },
     onMutate: ({ slot }) => {
       setFlag(setSavingModules, slot, true);
-      setMapEntry(setModuleErrors, slot, null);
+      setMapEntry<number, string>(setModuleErrors, slot, null);
       setConfirmError(null);
     },
     onSuccess: (res) => {
@@ -276,34 +404,102 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     },
     onError: (error, { slot }) => {
       const failure = toSaveFailure(error);
-      setMapEntry(setModuleErrors, slot, failureText(failure));
+      setMapEntry<number, string>(setModuleErrors, slot, failureText(failure));
       void refetchResult();
     },
     onSettled: (_r, _e, { slot }) => setFlag(setSavingModules, slot, false),
   });
 
   const toggleModule = (m: AplusPublicModule) => {
-    if (typeof m.moduleId !== 'number' || m.revision === null || savingModules.has(m.position)) return;
+    if (typeof m.moduleId !== 'number' || m.revision === null || savingModules.has(m.position) || finalizingRef.current) return;
     patchModule.mutate({ slot: m.position, moduleId: m.moduleId, body: { action: m.bucket === 'exclude' ? 'restore' : 'exclude', revision: m.revision } });
   };
 
-  const confirmText = (field: AplusReviewField) => {
-    const draft = drafts.get(field.key);
-    const slotId = field.server?.textSlotId;
-    if (draft === undefined || typeof slotId !== 'number') return;
-    const body = buildAplusTextSlotPatch({ text: field.text, revision: field.server?.revision ?? null }, draft);
-    if (!body) {
-      setMapEntry<string, string>(setDrafts, field.key, null);
-      return;
-    }
-    saveText.mutate({ key: field.key, textSlotId: slotId, body });
+  /** 칸 [확인] 본문(바뀐 것만). 저장할 것이 없으면 kind skip, 보낼 수 없는 배치면 invalid */
+  const slotRequestOf = (r: LiveModuleRender, f: AplusReviewField, withText: boolean) => {
+    const plan = layoutPlanOf(r, f, withText);
+    const slotId = f.server?.textSlotId;
+    const revision = f.server?.revision ?? null;
+    if (plan.kind !== 'send' || typeof slotId !== 'number' || revision === null) return plan.kind === 'invalid' ? ({ kind: 'invalid', reason: plan.reason } as const) : ({ kind: 'skip' } as const);
+    return { kind: 'send', textSlotId: slotId, body: { revision, ...plan.change } as SlotBody } as const;
   };
 
-  async function handleConfirm() {
+  const confirmSlot = (r: LiveModuleRender, f: AplusReviewField) => {
+    const req = slotRequestOf(r, f, true);
+    if (req.kind === 'invalid') {
+      setMapEntry<string, string>(setFieldErrors, f.key, req.reason === 'out-of-canvas' ? LAYOUT_OUT_OF_CANVAS : LAYOUT_INVALID);
+      return;
+    }
+    if (req.kind === 'skip') {
+      // 서버 값과 같아진 초안 — 저장할 것이 없다
+      setMapEntry<string, string>(setDrafts, f.key, null);
+      setMapEntry<string, AplusLayoutAdjust>(setLayoutDrafts, f.key, null);
+      return;
+    }
+    saveSlot.mutate({ key: f.key, textSlotId: req.textSlotId, body: req.body, sentLayout: req.body.layoutAdjust ? layoutDrafts.get(f.key) : undefined });
+  };
+
+  const onAdjust = useCallback((key: AplusReviewKey, next: AplusLayoutAdjust) => {
+    if (finalizingRef.current) return;
+    setLayoutDrafts((prev) => new Map(prev).set(key, next));
+  }, []);
+
+  const issueField = (r: LiveModuleRender, f: AplusReviewField) => ({ slot: r.review.slot, moduleNumber: r.review.moduleNumber, number: f.number, key: f.key });
+
+  /**
+   * [저장하러 가기] — 원본 규격 N5 와 같은 순서(PRD F-CFM-09):
+   * ① 막을 것(저장 중 · 전체 제외 · 필수 칸 · 판정 중 · 경계 · 못 그림 · 측정 전)이 있으면 이유만 보인다.
+   * ② 확인 항목(저장하지 않은 번역문 · 겹침)을 확정 기준으로 정한다 — 배치 초안은 저장할 값이라 확정 기준에 이미 들어 있다.
+   * ③ 배치 초안을 칸마다 차례로 저장한다(문구 초안은 보내지 않는다). 하나라도 실패하면 멈춘다.
+   * ④ 확인 항목이 있으면 확인창, 없으면 확정.
+   */
+  async function handleConfirmClick() {
+    if (finalizingRef.current || confirmMutation.isPending) return;
+    setConfirmError(null);
     if (blocks.length > 0) {
       setShowBlocks(true);
       return;
     }
+    setShowBlocks(false);
+    const included = includedRenders;
+    const issues = buildAplusLiveConfirmIssues({
+      unsaved: included.flatMap((r) => r.review.fields.filter(isTextDirty).map((f) => issueField(r, f))),
+      fields: included.flatMap((r) => r.review.fields.map((f) => issueField(r, f))),
+      overlaps: confirmOverlaps,
+    });
+    const layoutSaves = included.flatMap((r) => r.review.fields.filter((f) => isLayoutDirty(r, f)).map((f) => ({ r, f })));
+    finalizingRef.current = true;
+    setFinalizing(true);
+    try {
+      for (const { r, f } of layoutSaves) {
+        const req = slotRequestOf(r, f, false);
+        if (req.kind === 'skip') continue;
+        if (req.kind === 'invalid') {
+          setMapEntry<string, string>(setFieldErrors, f.key, req.reason === 'out-of-canvas' ? LAYOUT_OUT_OF_CANVAS : LAYOUT_INVALID);
+          setConfirmError(PHASE_A_FAILED);
+          selectField(f.key, 'left');
+          return;
+        }
+        try {
+          await saveSlot.mutateAsync({ key: f.key, textSlotId: req.textSlotId, body: req.body, sentLayout: layoutDrafts.get(f.key) });
+        } catch {
+          setConfirmError(PHASE_A_FAILED);
+          selectField(f.key, 'left');
+          return;
+        }
+      }
+      if (issues.length > 0) {
+        setReviewIssues(issues);
+        return;
+      }
+      await submitConfirm();
+    } finally {
+      finalizingRef.current = false;
+      setFinalizing(false);
+    }
+  }
+
+  async function submitConfirm() {
     setConfirmError(null);
     try {
       const visible = (blocksQuery.data ?? []).filter(isN5VisibleBlock).map(toBlockViewModel);
@@ -332,6 +528,21 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     }
   }
 
+  function handleReviewContinue() {
+    setReviewIssues(null);
+    // 확인창이 열린 사이 생긴 저장 · 막을 것은 다시 본다(원본 규격과 같다)
+    if (finalizingRef.current || saving || blocks.length > 0) {
+      setShowBlocks(true);
+      return;
+    }
+    finalizingRef.current = true;
+    setFinalizing(true);
+    void submitConfirm().finally(() => {
+      finalizingRef.current = false;
+      setFinalizing(false);
+    });
+  }
+
   const jobMeta = toJobMetaViewModel(job, countriesQuery.data ?? [], categoriesQuery.data ?? [], INSPECTION_BASIS_LABELS, channelSpecsQuery.data ?? [], OTC_MONOGRAPH_NAMES);
 
   if (resultQuery.isLoading) {
@@ -352,6 +563,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   }
 
   const confirmBlocked = blocks.length > 0;
+  const shownBlocks = blocks.filter((b) => b !== 'required-empty');
 
   return (
     <div className="flex h-full min-h-0 w-full bg-white" data-testid="aplus-live-review">
@@ -386,16 +598,19 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                       render={r}
                       zoom={zoom}
                       measured={measuredBySlot[r.review.slot]}
-                      adjusts={noAdjusts}
+                      adjusts={r.adjusts}
                       onMeasured={onMeasured}
                       selectedKey={selectedKey}
                       selectedSlot={selectedSlot}
                       onSelectField={(k) => selectField(k, 'left')}
                       onClearSelection={() => setSelectedKey(null)}
                       onSelectModule={(slot) => selectModule(slot, 'left')}
-                      onAdjust={() => {}}
+                      onAdjust={onAdjust}
                       registerOverlay={(k, el) => (el ? overlayRefs.current.set(k, el) : overlayRefs.current.delete(k))}
-                      layoutEditable={false}
+                      layoutEditable={!excluded && !finalizing}
+                      canAdjustField={(f) =>
+                        r.defaultBoxes.has(f.key) && aplusLayoutAdjustUnsupported(r.review.module.template, r.review.module.mode, f.fieldPath) === null
+                      }
                       interactive={!excluded}
                       showServerStatus={false}
                       canvasOverlay={
@@ -502,7 +717,8 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                             key={f.key}
                             field={f}
                             value={drafts.get(f.key) ?? f.text}
-                            disabled={excluded}
+                            disabled={excluded || finalizing}
+                            dirty={isTextDirty(f) || isLayoutDirty(r, f)}
                             saving={savingKeys.has(f.key)}
                             error={fieldErrors.get(f.key) ?? null}
                             requiredEmpty={excluded ? null : (requiredEmptyByKey.get(f.key) ?? null)}
@@ -510,7 +726,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                             selected={selectedKey === f.key}
                             onSelect={() => selectField(f.key, 'right')}
                             onChange={(text) => setMapEntry<string, string>(setDrafts, f.key, text)}
-                            onConfirm={() => confirmText(f)}
+                            onConfirm={() => confirmSlot(r, f)}
                             registerRow={(el) => (el ? rowRefs.current.set(f.key, el) : rowRefs.current.delete(f.key))}
                           />
                         ))}
@@ -523,10 +739,10 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
             <div aria-hidden="true" className="pointer-events-none absolute right-0 bottom-0 left-0 h-[72px] bg-gradient-to-b from-white/0 to-white" />
           </div>
           <div className="flex shrink-0 flex-col gap-1">
-            {/* 저장 차단 안내 — 원본 규격 N5 와 같은 행. 필수 칸 공란은 칸마다 한 줄 */}
-            {requiredEmpty.length > 0 && (
+            {/* 저장 차단 안내 — 원본 규격 N5 와 같은 행. 필수 칸 공란(서버 저장값 기준)은 칸마다 한 줄 */}
+            {requiredEmptySaved.length > 0 && (
               <div data-testid="aplus-review-block-notice" role="status" className="mb-2 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
-                {requiredEmpty.map((r) => (
+                {requiredEmptySaved.map((r) => (
                   <div key={r.key} data-testid={`aplus-review-block-row-${r.key}`} className="flex items-center gap-4 text-[12px]">
                     <div className="flex shrink-0 items-center gap-3">
                       <span className="w-[44px] shrink-0 font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]">
@@ -543,11 +759,9 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                 ))}
               </div>
             )}
-            {showBlocks && blocks.filter((b) => b !== 'required-empty').length > 0 && (
+            {showBlocks && shownBlocks.length > 0 && (
               <ul data-testid="aplus-live-block-reasons" role="status" className="mb-2 flex flex-col gap-1">
-                {blocks
-                  .filter((b) => b !== 'required-empty')
-                  .map((b) => (
+                {shownBlocks.map((b) => (
                     <li key={b} data-testid={`aplus-live-block-${b}`} className="text-[12px] leading-[normal] font-light tracking-[-0.48px] text-[#171717]">
                       {APLUS_LIVE_BLOCK_MESSAGES[b]}
                     </li>
@@ -560,21 +774,55 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
               </p>
             )}
             <button
+              ref={confirmButtonRef}
               type="button"
               data-testid="aplus-review-save"
               data-blocked={confirmBlocked ? blocks.join(' ') : undefined}
               aria-disabled={confirmBlocked || undefined}
-              disabled={confirmMutation.isPending}
-              onClick={() => void handleConfirm()}
+              aria-busy={saving || undefined}
+              onClick={() => void handleConfirmClick()}
               className={`h-[45px] w-full rounded-[6px] text-[14px] font-medium tracking-[-0.03em] ${confirmBlocked ? 'bg-[#f5f5f5] text-[#999]' : 'bg-[#171717] text-white'}`}
             >
-              {confirmMutation.isPending ? '저장하는 중…' : '저장하러 가기'}
+              {confirmMutation.isPending || finalizing ? '저장하는 중…' : '저장하러 가기'}
             </button>
           </div>
         </div>
       </div>
+      {/* 확정 기준 렌더(저장 문구 + 저장 예정 배치) — 문구 초안이 있는 모듈만 화면 밖에 그려 잰다. 확정 판단(경계 · 겹침)에만 쓴다 */}
+      <div aria-hidden="true" data-testid="aplus-live-confirm-measure" className="pointer-events-none fixed top-0 -left-[20000px] invisible">
+        {renders
+          .filter((r) => r.hasTextDraft && r.confirmModel)
+          .map((r) => (
+            <ConfirmMeasure key={r.review.slot} slot={r.review.slot} model={r.confirmModel!} resolve={r.review.resolve} onMeasured={onConfirmMeasured} />
+          ))}
+      </div>
+      {reviewIssues && (
+        <ReviewIssuesDialog
+          issues={reviewIssues}
+          onCancel={() => setReviewIssues(null)}
+          onContinue={handleReviewContinue}
+          returnFocusRef={confirmButtonRef}
+          formatLocation={(issue) => aplusIssueLocation(issue.sectionOrder, issue.blockOrder ?? 0)}
+        />
+      )}
     </div>
   );
+}
+
+/** 확정 기준 렌더 하나 — 측정 콜백을 안정된 참조로 넘긴다(AplusModule 은 콜백이 바뀌면 다시 잰다) */
+function ConfirmMeasure({
+  slot,
+  model,
+  resolve,
+  onMeasured,
+}: {
+  slot: number;
+  model: AplusRenderModel;
+  resolve: AplusReviewModule['resolve'];
+  onMeasured: (slot: number, m: Record<string, AplusBox | null>) => void;
+}) {
+  const handle = useCallback((m: Record<string, AplusBox | null>) => onMeasured(slot, m), [onMeasured, slot]);
+  return <AplusModule model={model} resolve={resolve} scale={1} onMeasured={handle} />;
 }
 
 /** 오른쪽 — 칸 하나(번호 · 판정 배지 · 번역문 칸 · [확인] · 연결 원문 카드) */
@@ -582,6 +830,7 @@ function LiveFieldRow({
   field,
   value,
   disabled,
+  dirty,
   saving,
   error,
   requiredEmpty,
@@ -595,6 +844,8 @@ function LiveFieldRow({
   field: AplusReviewField;
   value: string;
   disabled: boolean;
+  /** 저장하지 않은 문구 · 배치 */
+  dirty: boolean;
   saving: boolean;
   error: string | null;
   requiredEmpty: 'saved' | 'draft' | null;
@@ -606,7 +857,6 @@ function LiveFieldRow({
   registerRow: (el: HTMLElement | null) => void;
 }) {
   const server = field.server;
-  const dirty = value !== field.text;
   // 칸 signals 는 check.state=settled 일 때만 최신 판정으로 보인다(지금 서버는 늘 빈 배열)
   const badges = server?.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[]) : [];
   return (

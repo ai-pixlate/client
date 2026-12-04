@@ -390,7 +390,7 @@ export function getAplusResult(jobId: string): Promise<unknown> {
 export function patchAplusTextSlot(
   jobId: string,
   textSlotId: number,
-  payload: { text?: string; revision: number },
+  payload: { text?: string; revision: number; layoutAdjust?: { box?: { x: number; y: number; w: number; h: number } | null; fontScale?: number | null } | null },
   options: IdempotentPatchOptions = {},
 ): Promise<IdempotentPatchResponse<{ textSlot: unknown; rerenderTaskId: number | null }>> {
   return sendIdempotentPatch(`/jobs/${jobId}/aplus/text-slots/${textSlotId}`, payload, options);

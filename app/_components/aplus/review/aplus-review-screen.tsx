@@ -187,6 +187,7 @@ export function ModuleCanvas({
   interactive = true,
   showServerStatus = true,
   canvasOverlay,
+  canAdjustField,
 }: {
   render: ModuleRender;
   zoom: number;
@@ -209,7 +210,10 @@ export function ModuleCanvas({
   showServerStatus?: boolean;
   /** 렌더 결과 위에 얹는 표시(제외 모듈의 「저장 시 제외됩니다」 등) — 결과물(data-aplus-render-root)에 들어가지 않는다 */
   canvasOverlay?: React.ReactNode;
+  /** 칸별 배치 조정 가능 여부(실제 작업 N5 — 내부 렌더가 적용하지 못하는 칸은 손잡이 · 끌기 · [+][−] 없음). 없으면 layoutEditable 을 따른다 */
+  canAdjustField?: (field: AplusReviewField) => boolean;
 }) {
+  const adjustable = (f: AplusReviewField) => layoutEditable && (canAdjustField ? canAdjustField(f) : true);
   const { review, model, baseModel } = render;
   const handleMeasured = useCallback((m: Record<string, AplusBox | null>) => onMeasured(review.slot, m), [onMeasured, review.slot]);
   const drag = useRef<DragState | null>(null);
@@ -283,13 +287,13 @@ export function ModuleCanvas({
                     }}
                     onPointerDown={(e) => {
                       onSelectField(f.key);
-                      if (!layoutEditable) return;
+                      if (!adjustable(f)) return;
                       const start = startOf(f);
                       if (!start) return;
                       e.currentTarget.parentElement?.parentElement?.setPointerCapture?.(e.pointerId);
                       drag.current = { kind: 'move', key: f.key, start, client: { x: e.clientX, y: e.clientY }, moved: false, pointerId: e.pointerId };
                     }}
-                    className={`pointer-events-auto absolute touch-none ${selected && layoutEditable ? 'cursor-move' : 'cursor-pointer hover:outline hover:outline-1 hover:outline-[#eaeaea]'}`}
+                    className={`pointer-events-auto absolute touch-none ${selected && adjustable(f) ? 'cursor-move' : 'cursor-pointer hover:outline hover:outline-1 hover:outline-[#eaeaea]'}`}
                     style={{ left: b.x * zoom, top: b.y * zoom, width: b.w * zoom, height: b.h * zoom }}
                   />
                   <span
@@ -312,7 +316,7 @@ export function ModuleCanvas({
                           height: b.h * zoom + SELECTION_CHROME_PADDING_PX * 2,
                         }}
                       />
-                      {layoutEditable && HANDLE_POSITIONS.map((h) => (
+                      {adjustable(f) && HANDLE_POSITIONS.map((h) => (
                         <span
                           key={h.key}
                           aria-hidden="true"
@@ -333,7 +337,7 @@ export function ModuleCanvas({
                           }}
                         />
                       ))}
-                      {layoutEditable && (
+                      {adjustable(f) && (
                       <div
                         className="pointer-events-auto absolute z-20"
                         onPointerDown={(e) => e.stopPropagation()}

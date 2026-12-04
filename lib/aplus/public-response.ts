@@ -400,10 +400,14 @@ export interface AplusPublicRenderInput {
  * 공개 모듈 → 렌더러 입력. 그릴 수 없으면 사유를 돌려준다(가짜 값으로 채우지 않는다).
  * 이미지에 url·크기·appliedFit 이 없으면 그 칸을 비운다 — 필수 칸이면 이후 규격 검사가 규격 오류로 막는다.
  */
-export function aplusPublicRenderInput(m: AplusPublicModule): { ok: true; value: AplusPublicRenderInput; skippedImages: string[] } | { ok: false; reason: string } {
+export function aplusPublicRenderInput(
+  m: AplusPublicModule,
+  /** acceptLayoutAdjust — 실제 작업 N5(BE 7b009f2 D6 계약 반영). 저장된 셀러 조정은 화면이 내부 렌더와 같은 규칙(applyAplusSellerLayouts)으로 적용한다. 기본 false — 개발 화면 그대로 */
+  options: { acceptLayoutAdjust?: boolean } = {},
+): { ok: true; value: AplusPublicRenderInput; skippedImages: string[] } | { ok: false; reason: string } {
   const blocked = BLOCKED_TEMPLATES[m.template];
   if (blocked) return { ok: false, reason: blocked };
-  const adjusted = m.texts.filter((t) => t.layoutAdjust !== null);
+  const adjusted = options.acceptLayoutAdjust ? [] : m.texts.filter((t) => t.layoutAdjust !== null);
   if (adjusted.length > 0) return { ok: false, reason: `배치 조정(layoutAdjust) 계약 미확정 — ${adjusted.map((t) => aplusFieldPath(t.field, t.itemIndex)).join(', ')}` };
   const texts: AplusAssemblyText[] = m.texts.map((t) => ({ slotId: t.textSlotId, field: t.field, itemIndex: t.itemIndex, text: t.text }));
   const skippedImages: string[] = [];

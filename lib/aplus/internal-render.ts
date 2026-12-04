@@ -355,7 +355,7 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
  * 셀러 조정을 모델에 적용한다(원본 모델은 바꾸지 않음). 글 상자 = 셀러 상자 ?? 기본 상자, 글자 = 기준 크기 × 배율(한 번만).
  * 상자 안 세로 가운데 · 정렬 · 줄 높이 비율 · 자간 비율은 디자인 그대로다. 적용하지 못한 칸이 있으면 무시하지 않고 실패한다.
  */
-export function applyAplusSellerLayouts(prepared: AplusPreparedRender, model: AplusRenderModel): { ok: true; model: AplusRenderModel } | AplusInternalRenderFailure {
+export function applyAplusSellerLayouts(prepared: Pick<AplusPreparedRender, 'layouts' | 'emptyTexts'>, model: AplusRenderModel): { ok: true; model: AplusRenderModel } | AplusInternalRenderFailure {
   if (prepared.layouts.size === 0) return { ok: true, model };
   const applied = new Set<string>();
   const adjust = (t: AplusTextElement): AplusTextElement => {

@@ -3,24 +3,35 @@
  *
  * - 캐시는 서버 응답(JSON) 그대로다. 슬롯 · 모듈 PATCH 성공 응답은 같은 id 항목만 바꿔 끼운다(다른 모듈 · 순서 · omittedPositions 는 그대로).
  * - 셀러 제외는 bucket 이다. state(ok · error)로 제외를 표현하지 않고, error 모듈을 자동으로 빼지 않는다.
- * - 확정 차단(PRD F-CH-10 · F-CFM-09 · PM 12월 정책): 포함 모듈 0개 · 포함 모듈의 빈 필수 칸 · 판정 중(check.state=in_progress) ·
- *   이미지 경계 이탈(FE 미리보기 측정) · 포함 모듈을 그리지 못함 · 저장하지 않은 수정 · 저장 중. 겹침만으로는 막지 않는다. 넘침 자체는 셀러에게 보이지 않는다.
+ * - 확정 정책 = 원본 규격 N5 와 같다(PRD F-CFM-09 · PM 12-02 — A+ 별도 확정 정책 없음):
+ *   막는 것 — 저장 중 · 포함 모듈 0개 · 포함 모듈의 빈 필수 칸(서버 저장값 기준) · 판정 중 · 이미지 경계 이탈 · 포함 모듈을 그리지 못함 · 확정 기준 미리보기 측정 전.
+ *   막지 않고 확인창 항목으로 — [확인]으로 저장하지 않은 번역문(서버에 저장된 이전 문장으로 들어간다) · 글끼리 겹침.
+ *   배치(layoutAdjust) 초안은 [저장하러 가기]가 먼저 저장한다(원본 규격과 같다). 넘침 자체는 셀러에게 보이지 않는다.
+ * - 확정 판단(경계 · 겹침 · 필수 칸)은 실제 확정에 쓰일 값 = 서버 저장 문구 + 저장(예정) 배치로 한다. 미저장 문구 초안으로 판단하지 않는다.
  * - 칸 하나에 경계 이탈과 겹침이 함께 있으면 경계 이탈만 보인다.
  */
 
-export type AplusLiveBlockReason = 'all-excluded' | 'required-empty' | 'judging' | 'image-boundary' | 'not-drawn' | 'unsaved' | 'saving';
+import type { AplusBox, AplusRenderModel } from './layout.ts';
+import { type AplusSlotLayout, type AplusSlotLayoutPatch, NO_SELLER_LAYOUT, checkAplusSlotBox } from './slot-save.ts';
+import { type N5ReviewIssue, N5_OVERLAP_ISSUE_MESSAGE, N5_UNSAVED_TRANSLATION_ISSUE_MESSAGE } from '../n5/review-issues.ts';
+
+export type AplusLiveBlockReason = 'saving' | 'all-excluded' | 'required-empty' | 'judging' | 'image-boundary' | 'not-drawn' | 'measuring';
 
 export interface AplusLiveBlockInput {
   includedCount: number;
+  /** 서버 저장값 기준 빈 필수 칸 수(미저장 초안이 채웠어도 센다) */
   requiredEmptyCount: number;
   judgingCount: number;
+  /** 확정 기준 미리보기의 경계 이탈 칸 수 */
   boundaryCount: number;
   undrawnIncludedCount: number;
-  unsavedCount: number;
+  /** 확정 기준 미리보기를 아직 재지 못한 포함 모듈 수 */
+  unmeasuredIncludedCount: number;
+  /** 저장 중 · 저장 여부 확인 중 · 확정 요청 중 */
   saving: boolean;
 }
 
-/** 확정을 막는 이유(표시 순서). 비어 있으면 확정할 수 있다 */
+/** 확정을 막는 이유(표시 순서). 비어 있으면 확인창(있으면) 뒤 확정할 수 있다. 미저장 초안 · 겹침은 여기에 없다 */
 export function aplusLiveConfirmBlocks(i: AplusLiveBlockInput): AplusLiveBlockReason[] {
   const out: AplusLiveBlockReason[] = [];
   if (i.saving) out.push('saving');
@@ -29,7 +40,7 @@ export function aplusLiveConfirmBlocks(i: AplusLiveBlockInput): AplusLiveBlockRe
   if (i.judgingCount > 0) out.push('judging');
   if (i.boundaryCount > 0) out.push('image-boundary');
   if (i.undrawnIncludedCount > 0) out.push('not-drawn');
-  if (i.unsavedCount > 0) out.push('unsaved');
+  if (i.unmeasuredIncludedCount > 0 && i.undrawnIncludedCount === 0) out.push('measuring');
   return out;
 }
 
@@ -38,9 +49,9 @@ export const APLUS_LIVE_BLOCK_MESSAGES: Record<AplusLiveBlockReason, string> = {
   'all-excluded': '모든 모듈이 제외되어 저장할 수 없습니다. 모듈을 하나 이상 되돌려 주세요.',
   'required-empty': '비어 있는 필수 칸을 채우거나 그 모듈을 제외해 주세요.',
   judging: '판정 중인 칸이 있습니다. 판정이 끝나면 저장할 수 있습니다.',
-  'image-boundary': '이미지 밖으로 잘리는 글자가 있습니다. 번역문을 줄여 주세요.',
+  'image-boundary': '이미지 밖으로 잘리는 글자가 있습니다. 번역문이나 위치를 고쳐 주세요.',
   'not-drawn': '그리지 못한 모듈이 있어 저장할 수 없습니다.',
-  unsaved: '[확인]을 누르지 않은 수정이 있습니다. 저장하거나 되돌린 뒤 다시 눌러 주세요.',
+  measuring: '미리보기를 확인하고 있습니다. 잠시 뒤 다시 눌러 주세요.',
 };
 
 /** 칸 하나의 표시 — 경계 이탈이 겹침보다 먼저다(PM 12월 정책). 넘침 자체는 표시하지 않는다 */
@@ -48,6 +59,88 @@ export function aplusLiveFieldIssue(boundary: boolean, overlap: boolean): 'image
   if (boundary) return 'imageBoundary';
   if (overlap) return 'textOverlap';
   return null;
+}
+
+/** 확인창 위치 표기 — 원본 규격 「섹션 3 -2」 와 같은 틀(아래 차단 안내 줄 「모듈 3 -2」 와 같은 말) */
+export const aplusIssueLocation = (moduleNumber: number, fieldNumber: number) => `모듈 ${moduleNumber} -${fieldNumber}`;
+
+export interface AplusLiveIssueField {
+  slot: number;
+  moduleNumber: number;
+  number: number;
+  key: string;
+}
+
+/**
+ * 확정 확인창 항목(원본 규격 ReviewIssuesDialog 그대로) — 저장하지 않은 번역문 · 글끼리 겹침.
+ * sectionId = 구성 자리(position), sectionOrder = 모듈 번호, blockOrder = 칸 번호. 같은 겹침 관계(A↔B)는 앞 번호 칸에 한 번만.
+ * overlaps 는 확정 기준(저장 문구) 미리보기로 잰 겹침이다. 제외 모듈 칸은 넣지 않는다(호출부가 뺀다).
+ */
+export function buildAplusLiveConfirmIssues(input: {
+  unsaved: readonly AplusLiveIssueField[];
+  fields: readonly AplusLiveIssueField[];
+  overlaps: ReadonlyMap<string, readonly string[]>;
+}): N5ReviewIssue[] {
+  const issues: N5ReviewIssue[] = [];
+  for (const f of input.unsaved) issues.push({ kind: 'unsaved-translation', sectionId: f.slot, sectionOrder: f.moduleNumber, blockOrder: f.number, message: N5_UNSAVED_TRANSLATION_ISSUE_MESSAGE });
+  const byKey = new Map(input.fields.map((f) => [f.key, f]));
+  for (const f of [...input.fields].sort((a, b) => a.moduleNumber - b.moduleNumber || a.number - b.number)) {
+    for (const otherKey of input.overlaps.get(f.key) ?? []) {
+      const other = byKey.get(otherKey);
+      if (!other || other.slot !== f.slot || other.number <= f.number) continue;
+      issues.push({ kind: 'overlap', sectionId: f.slot, sectionOrder: f.moduleNumber, blockOrder: f.number, message: N5_OVERLAP_ISSUE_MESSAGE(aplusIssueLocation(other.moduleNumber, other.number)) });
+    }
+  }
+  return issues;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 셀러 배치(layoutAdjust — BE 7b009f2 D6). 시스템 자동 조정(autoAdjust)은 A+ 계약이 없어 다루지 않는다(자동 조판 미합의).
+// 적용 의미는 내부 렌더(lib/aplus/internal-render.ts applyAplusSellerLayouts)와 같다 — 글 상자 = 셀러 상자 ?? 기본 상자, 글자 = 기준 × 배율.
+// ─────────────────────────────────────────────────────────────────
+
+/** 셀러 조정을 그릴 수 있는 칸 — 내부 렌더가 적용하는 칸(따로 놓인 글 칸 · 규격 기본 문구 아님 · 알약 아님)과 같다 */
+export function aplusAdjustableTextBox(model: AplusRenderModel, fieldPath: string): AplusBox | null {
+  for (const e of model.elements) {
+    if (e.kind === 'text' && e.field === fieldPath && !e.fromSpec && e.style.tone !== 'pill') return { ...e.box };
+  }
+  return null;
+}
+
+/** 서버 저장값(AplusTextSlot.layoutAdjust) 읽기 — null = 조정 없음, undefined = 형식 오류(그리지 않는다) */
+export function readAplusSavedLayout(v: unknown): AplusSlotLayout | null | undefined {
+  if (v === null || v === undefined) return null;
+  if (!isObj(v) || !Object.hasOwn(v, 'box') || !Object.hasOwn(v, 'fontScale')) return undefined;
+  if (Object.keys(v).some((k) => k !== 'box' && k !== 'fontScale')) return undefined;
+  let box: AplusBox | null = null;
+  if (v.box !== null) {
+    const checked = checkAplusSlotBox(v.box);
+    if (checked.kind !== 'ok') return undefined;
+    box = checked.box;
+  }
+  const fontScale = v.fontScale;
+  if (fontScale !== null && !(typeof fontScale === 'number' && Number.isFinite(fontScale) && fontScale > 0)) return undefined;
+  return { box, fontScale: fontScale as number | null };
+}
+
+const sameBox = (a: AplusBox, b: AplusBox) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
+/**
+ * 편집 초안(화면 조작값 — 상자 · 배율 전부) → 저장할 부분 조정. 서버 현행 정규화(fontScale 1.0 = null)를 따르고,
+ * 저장된 셀러 상자가 없는데 기본 상자와 같은 상자는 보내지 않는다(서버는 기본 영역을 몰라 null 로 바꾸지 않는다 — D6).
+ * 실제로 달라진 키만 고르는 것은 planAplusSlotSave 가 한다.
+ */
+export function aplusLayoutDraftPatch(draft: { bbox: AplusBox; fontScale: number }, saved: AplusSlotLayout | null, defaultBox: AplusBox): AplusSlotLayoutPatch {
+  const s = saved ?? NO_SELLER_LAYOUT;
+  return {
+    box: s.box === null && sameBox(draft.bbox, defaultBox) ? null : { ...draft.bbox },
+    fontScale: draft.fontScale === 1 ? null : draft.fontScale,
+  };
+}
+
+/** 화면 조작 시작값(ModuleCanvas adjusts) — 저장값이 있으면 그것(상자 없으면 기본 상자 · 배율 없으면 1) */
+export function aplusSavedAdjustStart(saved: AplusSlotLayout, defaultBox: AplusBox): { bbox: AplusBox; fontScale: number } {
+  return { bbox: saved.box ? { ...saved.box } : { ...defaultBox }, fontScale: saved.fontScale ?? 1 };
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -78,10 +171,4 @@ export function replaceAplusModule(raw: unknown, module: unknown): unknown | nul
     return m;
   });
   return found ? { ...raw, modules } : null;
-}
-
-/** 번역문 [확인] 저장 본문 — 바뀐 글만(revision 필수). 같은 글이면 요청을 만들지 않는다(null) */
-export function buildAplusTextSlotPatch(saved: { text: string; revision: number | null }, draft: string): { text: string; revision: number } | null {
-  if (saved.revision === null || draft === saved.text) return null;
-  return { text: draft, revision: saved.revision };
 }

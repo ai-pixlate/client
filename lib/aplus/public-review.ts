@@ -44,14 +44,14 @@ export function buildAplusPublicReviewModel(
    * 확정 차단(lib/aplus/review.ts)이 맡고, 빈 필수 이미지는 missingRequiredImages 로 알린다(서버 images[] 미제공 — A11).
    * 다른 규격 오류(템플릿 · 자리 · layout · mode · 항목 수)는 그대로 그리지 않는다. 기본 false — 개발 화면 동작 그대로
    */
-  options: { tolerateEmptyRequired?: boolean } = {},
+  options: { tolerateEmptyRequired?: boolean; acceptLayoutAdjust?: boolean } = {},
 ): AplusReviewModel {
   const byId = new Map((blocks ?? []).flatMap((b) => (b.id == null ? [] : [[String(b.id), b] as const])));
   const modules: AplusReviewModule[] = [];
   const invalidSlots: { slot: number; reasons: string[] }[] = [];
 
   for (const m of result.modules) {
-    const input = aplusPublicRenderInput(m);
+    const input = aplusPublicRenderInput(m, { acceptLayoutAdjust: options.acceptLayoutAdjust });
     let renderBlocked: string | null = compatibility.status === 'compatible' ? null : `판 ${compatibility.status === 'mismatch' ? '불일치' : '정보 없음'} — ${compatibility.problems.join(' / ')}`;
     if (!renderBlocked && !input.ok) renderBlocked = input.reason;
     const missingRequiredImages: string[] = [];
