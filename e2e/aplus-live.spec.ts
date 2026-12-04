@@ -400,6 +400,8 @@ test('8. 실행 취소(C-1 · 자동값 Mock) — 1.0 으로 저장한 뒤 되�
   await expect.poll(() => headlineFontPx(page)).toBeCloseTo(autoPx, 1);
 });
 
+const SAVE_KEY = 'pixlate:test:aplus-live-save';
+
 test('9. 확정 409 aplus_required_slots_empty(A7) — 결과 판을 다시 받고 그 필수 칸을 빈 칸으로 막는다 · 저장하면 풀린다', async ({ page }) => {
   test.info().setTimeout(test.info().timeout + 60_000);
   await openLiveN5(page, {});
@@ -434,4 +436,58 @@ test('9. 확정 409 aplus_required_slots_empty(A7) — 결과 판을 다시 받�
   await fixed;
   await expect(page.getByTestId(`aplus-review-required-empty-${flagged}`)).toHaveCount(0);
   await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/);
+});
+
+/** 7202 PATCH 를 모두 기록한다 */
+function recordSlotPatches(page: Page, id: number) {
+  const sent: { key: string | undefined; body: unknown }[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && r.url().endsWith(`/aplus/text-slots/${id}`)) sent.push({ key: r.headers()['idempotency-key'], body: r.postDataJSON() });
+  });
+  return sent;
+}
+
+test('10. 저장 응답 유실 — 같은 키 · 같은 본문으로 다시 보내 확인하고, 확인된 저장만 이력 한 단계로 남긴다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await openLiveN5(page, { [SAVE_KEY]: 'drop-1' });
+  const key = 'aplus:m7101/t7202';
+  const sent = recordSlotPatches(page, 7202);
+  await page.getByTestId(`aplus-review-editor-${key}`).fill('+ Pore care');
+  await page.getByTestId(`aplus-review-confirm-${key}`).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(sent[0].body).toEqual({ revision: 1, text: '+ Pore care' });
+  await expect(page.getByTestId(`aplus-review-unsaved-${key}`)).toHaveCount(0);
+  await expect(page.getByTestId(`aplus-review-save-error-${key}`)).toHaveCount(0);
+  await expect(page.getByTestId('aplus-live-uncertain-save-notice')).toHaveCount(0);
+  // 이력은 한 단계 — 실행 취소 한 번이면 더 되돌릴 것이 없다(새 키 · 최신 revision)
+  await expect(page.getByTestId('n5-undo')).toBeEnabled();
+  await page.getByTestId('n5-undo').click();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2].key).not.toBe(sent[0].key);
+  expect(sent[2].body).toEqual({ revision: 2, text: '+ Pores' });
+  await expect(page.getByTestId(`aplus-review-editor-${key}`)).toHaveValue('+ Pores');
+  await expect(page.getByTestId('n5-undo')).toBeDisabled();
+});
+
+test('11. 재확인마저 결과 불명 — 저장 실패로 끝내고 이력에 남기지 않는다 · 다음 저장은 새 키 · 서버 최신 revision', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await openLiveN5(page, { [SAVE_KEY]: 'drop-2' });
+  const key = 'aplus:m7101/t7202';
+  const sent = recordSlotPatches(page, 7202);
+  await page.getByTestId(`aplus-review-editor-${key}`).fill('+ Pore care');
+  await page.getByTestId(`aplus-review-confirm-${key}`).click();
+  await expect(page.getByTestId(`aplus-review-save-error-${key}`)).toContainText('저장됐는지 확인하지 못했습니다');
+  expect(sent.length).toBe(2);
+  expect(sent[1]).toEqual(sent[0]);
+  await expect(page.getByTestId('aplus-live-uncertain-save-notice')).toHaveCount(0);
+  await expect(page.getByTestId('n5-undo')).toBeDisabled();
+  // 입력값은 그대로(Mock 서버에는 반영돼 다시 받은 값과 같다)
+  await expect(page.getByTestId(`aplus-review-editor-${key}`)).toHaveValue('+ Pore care');
+  await page.getByTestId(`aplus-review-editor-${key}`).fill('+ Pore care 2');
+  await page.getByTestId(`aplus-review-confirm-${key}`).click();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2].key).not.toBe(sent[0].key);
+  expect(sent[2].body).toEqual({ revision: 2, text: '+ Pore care 2' });
+  await expect(page.getByTestId(`aplus-review-save-error-${key}`)).toHaveCount(0);
 });

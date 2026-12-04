@@ -9,7 +9,8 @@ import { JobMetaTags } from '@/app/jobs/[jobId]/_components/job-meta-tags';
 import { BlockNumberBadge, CellFailureMessage, ReviewIssuesDialog } from '@/app/jobs/[jobId]/_components/n5/n5-panel';
 import { SignalRows } from '@/app/jobs/[jobId]/_components/n5/n5-section-status';
 import { UndoRedoControls, ZoomControls } from '@/app/jobs/[jobId]/_components/n5/n5-toolbar';
-import { isTypingTarget } from '@/app/jobs/[jobId]/_components/n5/use-n5-edit-session';
+import { N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS, isTypingTarget } from '@/app/jobs/[jobId]/_components/n5/use-n5-edit-session';
+import { SaveRecoveryNotice } from '@/app/jobs/[jobId]/_components/save-recovery-notice';
 import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
 import { aplusVisualDiagnostics } from '@/lib/aplus/diagnostics';
@@ -46,6 +47,8 @@ import { type AplusLayoutAdjust, type AplusReviewField, type AplusReviewKey, typ
 import { type AplusSlotLayout, type AplusSlotLayoutPatch, checkAplusSlotBox, planAplusSlotSave } from '@/lib/aplus/slot-save';
 import { APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
 import { createIdempotencyKey } from '@/lib/api/idempotency';
+import { IDEMPOTENT_PATCH_TIMEOUT_MS, type IdempotentPatchOperation, type SaveRunResult, createIdempotentPatchRequest, describePatchSuccess } from '@/lib/api/idempotent-patch';
+import { getAuthEpoch } from '@/lib/auth/session-store';
 import type { ApiJob, ApiReviewSignal } from '@/lib/api/n5-schema';
 import { ApiRequestError, patchAplusModule, patchAplusTextSlot } from '@/lib/api/pixlate';
 import { INSPECTION_BASIS_LABELS } from '@/lib/job/regulatory-class-labels';
@@ -74,6 +77,8 @@ import {
 } from '@/lib/n5/history';
 import { N5_SAVE_NOTICE_MESSAGES } from '@/lib/n5/messages';
 import { isN5GeneralHistoryEnabled } from '@/lib/n5/release-scope';
+import type { UncertainRefetchResult } from '@/lib/n5/uncertain-save';
+import { useSaveRecovery } from '@/lib/queries/use-save-recovery';
 import type { N5ReviewIssue } from '@/lib/n5/review-issues';
 import {
   pixlateKeys,
@@ -126,9 +131,40 @@ const PHASE_A_FAILED = '저장하지 못한 수정이 있어 다음 단계로 �
 /** 배치가 없는 칸의 글만 저장할 때 적용 상자 검사용 — 셀러 상자가 없으면 서버도 검사하지 않는다(D6 7단계) */
 const CANVAS_BOX: AplusBox = { x: 0, y: 0, w: 970, h: 300 };
 
-type SaveFailure = { kind: 'conflict' } | { kind: 'not-editable' } | { kind: 'failed'; message: string };
+/** 응답 객체의 revision(정수가 아니면 null — 변경으로 추정하지 않는다) */
+const readRevision = (v: unknown): number | null => {
+  const r = v && typeof v === 'object' ? (v as { revision?: unknown }).revision : undefined;
+  return typeof r === 'number' && Number.isInteger(r) ? r : null;
+};
+
+const SAVE_UNCERTAIN = '저장됐는지 확인하지 못했습니다. 최신 내용을 다시 불러왔으니 확인한 뒤 다시 저장해 주세요.';
+
+type SaveFailure = { kind: 'conflict' } | { kind: 'not-editable' } | { kind: 'failed'; message: string } | { kind: 'abandoned' };
+
+/**
+ * 멱등 저장(runSaveWithRecovery)이 성공으로 끝나지 않은 결과. failed = 서버가 분명히 거절(cause = 원래 오류) ·
+ * unknown = 결과 불명 뒤 반영 여부를 단정할 수 없음 · unconfirmed = 같은 기록 재전송도 결과 불명(N5 정책: 저장 실패로 끝냄) · abandoned = 계정 · 세션이 바뀜
+ */
+class AplusSaveOutcomeError extends Error {
+  constructor(
+    readonly outcome: 'failed' | 'unknown' | 'unconfirmed' | 'abandoned',
+    readonly cause: unknown,
+  ) {
+    super(SAVE_FAILED);
+    this.name = 'AplusSaveOutcomeError';
+  }
+}
+
+function outcomeError(result: Exclude<SaveRunResult<unknown>, { kind: 'applied' }>): AplusSaveOutcomeError {
+  return result.kind === 'abandoned' ? new AplusSaveOutcomeError('abandoned', null) : new AplusSaveOutcomeError(result.kind, result.error);
+}
 
 function toSaveFailure(error: unknown): SaveFailure {
+  if (error instanceof AplusSaveOutcomeError) {
+    if (error.outcome === 'abandoned') return { kind: 'abandoned' };
+    if (error.outcome === 'failed') return toSaveFailure(error.cause);
+    return { kind: 'failed', message: SAVE_UNCERTAIN };
+  }
   if (error instanceof ApiRequestError) {
     const parsed = parseApiError(error.body);
     if (parsed && isRevisionConflict(parsed)) return { kind: 'conflict' };
@@ -139,7 +175,7 @@ function toSaveFailure(error: unknown): SaveFailure {
   return { kind: 'failed', message: SAVE_FAILED };
 }
 
-const failureText = (f: SaveFailure) => (f.kind === 'conflict' ? SAVE_CONFLICT : f.kind === 'not-editable' ? NOT_EDITABLE : f.message);
+const failureText = (f: SaveFailure) => (f.kind === 'conflict' ? SAVE_CONFLICT : f.kind === 'not-editable' ? NOT_EDITABLE : f.kind === 'abandoned' ? null : f.message);
 
 /** 모듈 하나의 화면 렌더 — 미리보기(초안 반영)와 확정 기준(저장 문구 + 저장 예정 배치) */
 interface LiveModuleRender extends ModuleRender {
@@ -339,6 +375,46 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const confirmBoundaryKeys = boundaryOf(true);
 
   // 필수 칸 — 확정 판단은 서버 저장값만(초안이 채웠어도 막는다). 칸 경고는 저장값 · 초안 어느 쪽이 비어도 보인다
+  // ── 결과를 알 수 없는 저장(F-CFM-03 · 원본 규격 N5 와 같은 구조 — lib/queries/use-save-recovery.ts) ──
+  // A+ 슬롯 · 모듈 PATCH 는 블록 PATCH 와 같은 「저장 공통」이다(서버 app/routers/aplus.py — 같은 멱등 기록 · Idempotent-Replayed · 24시간 · 503 · DUPLICATE).
+  // 연결 끊김 · 응답 유실 · 시간 초과 · 커밋 여부 불명 5xx 면 같은 기록(키 · 본문 · revision)을 그대로 다시 보내 결과를 확인한다 — 새 키로 다시 보내지 않는다.
+  // 확인하는 동안 그 저장의 잠금(savingKeys · savingModules · 이력 inFlight)이 그대로이고, 다른 저장 · 확정 · 실행 취소/다시 실행도 시작하지 않는다.
+  // 재확인마저 결과 불명이면 저장 실패로 끝낸다(N5 정책 unconfirmedPolicy 'fail' · PM 12-01) — 초안은 그대로, 다음 저장은 새 키 · 그때 revision.
+  const refetchServerState = useCallback(async (): Promise<UncertainRefetchResult> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<UncertainRefetchResult>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS);
+    });
+    const work = queryClient.refetchQueries({ queryKey: pixlateKeys.aplusResult(jobId), exact: true, type: 'all' }, { throwOnError: true }).then(
+      (): UncertainRefetchResult => 'ok',
+      (): UncertainRefetchResult => 'failed',
+    );
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }, [jobId, queryClient]);
+  const { state: uncertainSave, retry: retryServerCheck, run: runSave } = useSaveRecovery(refetchServerState, { unconfirmedPolicy: 'fail' });
+  const uncertainRef = useRef(uncertainSave);
+  useLayoutEffect(() => {
+    uncertainRef.current = uncertainSave;
+  });
+  /** 요청 기록 하나를 만들어 결과 확인까지 보낸다. 성공이 아니면 AplusSaveOutcomeError */
+  const sendRecorded = async <B extends { revision: number }, T extends { replayed: boolean }>(
+    operation: IdempotentPatchOperation,
+    targetId: number,
+    body: B,
+    send: (body: B, key: string) => Promise<T>,
+  ): Promise<T> => {
+    const created = createIdempotentPatchRequest({ operation, jobId, targetId, body, authEpoch: getAuthEpoch() }, { now: Date.now, createKey: createIdempotencyKey });
+    if (!created.ok) throw new Error(SAVE_FAILED);
+    const { request } = created;
+    const result = await runSave(request, () => send(request.body as B, request.key));
+    if (result.kind === 'applied') return result.response;
+    throw outcomeError(result);
+  };
+
   /** 확정 409 aplus_required_slots_empty 로 서버가 알린 칸(textSlotId → 그때 revision) — 저장 · 제외로 바뀌면 빠진다 */
   const [serverRequiredEmpty, setServerRequiredEmpty] = useState<ReadonlyMap<number, number | null>>(new Map());
   const requiredEmptySaved = useMemo(() => {
@@ -364,7 +440,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const isTextDirty = (f: AplusReviewField) => drafts.has(f.key) && drafts.get(f.key) !== f.text;
   const isLayoutDirty = (r: LiveModuleRender, f: AplusReviewField) => layoutDrafts.has(f.key) && layoutPlanOf(r, f, false).kind !== 'skip';
 
-  const saving = savingKeys.size > 0 || savingModules.size > 0 || confirmMutation.isPending || finalizing;
+  const saving = savingKeys.size > 0 || savingModules.size > 0 || confirmMutation.isPending || finalizing || uncertainSave !== null;
   const blocks = aplusLiveConfirmBlocks({
     includedCount: includedRenders.length,
     requiredEmptyCount: requiredEmptySaved.length,
@@ -412,26 +488,20 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   /** 실행 취소 · 다시 실행으로 보내는 저장이면 그 명령(성공해야 이력 위치를 옮긴다) */
   type HistoryRun = { direction: 'undo' | 'redo'; command: N5EditCommand };
   type SlotSaveVars = { key: string; textSlotId: number; body: SlotBody; sentLayout: AplusLayoutAdjust | undefined; prevText?: string; history?: HistoryRun };
-  /** 칸 저장 — 바뀐 것만. 결과를 알 수 없으면(연결 끊김) 같은 키 · 같은 본문으로 한 번 다시 보낸다. 그래도 모르면 저장 실패로 둔다(초안 유지) */
+  /** 칸 저장 — 바뀐 것만. 결과를 알 수 없으면 같은 기록으로 확인한다(sendRecorded). 확인하지 못하면 저장 실패로 둔다(초안 유지) */
   const saveSlot = useMutation({
-    mutationFn: async ({ textSlotId, body }: SlotSaveVars) => {
-      const idempotencyKey = createIdempotencyKey();
-      if (!idempotencyKey) throw new Error(SAVE_FAILED);
-      try {
-        return await patchAplusTextSlot(jobId, textSlotId, body, { idempotencyKey, timeoutMs: 30_000 });
-      } catch (error) {
-        if (error instanceof ApiRequestError) throw error;
-        return await patchAplusTextSlot(jobId, textSlotId, body, { idempotencyKey, timeoutMs: 30_000 });
-      }
-    },
+    mutationFn: ({ textSlotId, body }: SlotSaveVars) =>
+      sendRecorded('aplusTextSlotPatch', textSlotId, body, (b, idempotencyKey) => patchAplusTextSlot(jobId, textSlotId, b, { idempotencyKey, timeoutMs: IDEMPOTENT_PATCH_TIMEOUT_MS })),
     onMutate: ({ key }) => {
       setFlag(setSavingKeys, key, true);
       setMapEntry<string, string>(setFieldErrors, key, null);
     },
     onSuccess: (res, { key, body, sentLayout, prevText, textSlotId, history }) => {
       // 이력 — 서버가 확인한 저장만. 번역문 한 단계 = 저장 전 문구 → 저장한 문구(배치는 조작할 때 이미 한 단계로 남았다)
+      // 값이 바뀌지 않은 저장(no-op — 응답 revision 이 보낸 revision 과 같음)은 이력에 남기지 않는다(재생 응답도 최초 응답이라 같은 판단)
+      const changed = describePatchSuccess(body.revision, readRevision((res.data as { textSlot?: unknown }).textSlot), res.replayed).changed;
       if (history) dispatchHistory({ type: history.direction === 'undo' ? 'undo-succeeded' : 'redo-succeeded', command: history.command });
-      else if (body.text !== undefined && prevText !== undefined && prevText !== body.text) {
+      else if (changed !== false && body.text !== undefined && prevText !== undefined && prevText !== body.text) {
         dispatchHistory({ type: 'edit-succeeded', command: { kind: 'translation', target: { type: 'block', id: textSlotId }, before: prevText, after: body.text } });
       }
       const next = res.replayed ? null : replaceAplusTextSlot(queryClient.getQueryData(pixlateKeys.aplusResult(jobId)), res.data.textSlot);
@@ -469,16 +539,8 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
 
   /** 모듈 [제외하기] · [되돌리기] — bucket 만 바뀐다(문구 · 배치 · state 그대로). 응답은 모듈 전체 */
   const patchModule = useMutation({
-    mutationFn: async ({ moduleId, body }: { slot: number; moduleId: number; body: { action: 'exclude' | 'restore'; revision: number }; history?: HistoryRun }) => {
-      const idempotencyKey = createIdempotencyKey();
-      if (!idempotencyKey) throw new Error(SAVE_FAILED);
-      try {
-        return await patchAplusModule(jobId, moduleId, body, { idempotencyKey, timeoutMs: 30_000 });
-      } catch (error) {
-        if (error instanceof ApiRequestError) throw error;
-        return await patchAplusModule(jobId, moduleId, body, { idempotencyKey, timeoutMs: 30_000 });
-      }
-    },
+    mutationFn: ({ moduleId, body }: { slot: number; moduleId: number; body: { action: 'exclude' | 'restore'; revision: number }; history?: HistoryRun }) =>
+      sendRecorded('aplusModulePatch', moduleId, body, (b, idempotencyKey) => patchAplusModule(jobId, moduleId, b, { idempotencyKey, timeoutMs: IDEMPOTENT_PATCH_TIMEOUT_MS })),
     onMutate: ({ slot }) => {
       setFlag(setSavingModules, slot, true);
       setMapEntry<number, string>(setModuleErrors, slot, null);
@@ -486,8 +548,9 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     },
     onSuccess: (res, { moduleId, body, history }) => {
       // 이력 — 제외 · [되돌리기] 각각 한 단계(F-CFM-14 ⑦⑧)
+      const changed = describePatchSuccess(body.revision, readRevision(res.data), res.replayed).changed;
       if (history) dispatchHistory({ type: history.direction === 'undo' ? 'undo-succeeded' : 'redo-succeeded', command: history.command });
-      else {
+      else if (changed !== false) {
         const after = body.action === 'exclude' ? 'exclude' : 'include';
         dispatchHistory({
           type: 'edit-succeeded',
@@ -508,7 +571,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   });
 
   const toggleModule = (m: AplusPublicModule) => {
-    if (typeof m.moduleId !== 'number' || m.revision === null || savingModules.has(m.position) || finalizingRef.current || historyRef.current.inFlight) return;
+    if (typeof m.moduleId !== 'number' || m.revision === null || savingModules.has(m.position) || finalizingRef.current || historyRef.current.inFlight || uncertainRef.current) return;
     patchModule.mutate({ slot: m.position, moduleId: m.moduleId, body: { action: m.bucket === 'exclude' ? 'restore' : 'exclude', revision: m.revision } });
   };
 
@@ -523,7 +586,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
 
   const confirmSlot = (r: LiveModuleRender, f: AplusReviewField) => {
     // 실행 취소 · 다시 실행 저장 중에는 새 저장을 시작하지 않는다(저장은 한 번에 하나 — 원본 규격 N5 와 같다)
-    if (historyRef.current.inFlight) return;
+    if (historyRef.current.inFlight || uncertainRef.current) return;
     const req = slotRequestOf(r, f, true);
     if (req.kind === 'invalid') {
       setMapEntry<string, string>(setFieldErrors, f.key, req.reason === 'out-of-canvas' ? LAYOUT_OUT_OF_CANVAS : LAYOUT_INVALID);
@@ -597,7 +660,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     (direction: 'undo' | 'redo') => {
       if (!isN5GeneralHistoryEnabled() || finalizingRef.current || gestureRef.current.size > 0) return;
       const latest = latestRef.current;
-      if (historyRef.current.inFlight || latest.savingCount > 0 || latest.confirming) return;
+      if (historyRef.current.inFlight || uncertainRef.current || latest.savingCount > 0 || latest.confirming) return;
       const { history } = historyRef.current;
       const command = direction === 'undo' ? peekUndo(history) : peekRedo(history);
       if (!command) return;
@@ -649,7 +712,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [redo, undo]);
-  const historyBusy = historySession.inFlight !== null || savingKeys.size > 0 || savingModules.size > 0 || confirmMutation.isPending || finalizing;
+  const historyBusy = historySession.inFlight !== null || uncertainSave !== null || savingKeys.size > 0 || savingModules.size > 0 || confirmMutation.isPending || finalizing;
 
   const issueField = (r: LiveModuleRender, f: AplusReviewField) => ({ slot: r.review.slot, moduleNumber: r.review.moduleNumber, number: f.number, key: f.key });
 
@@ -1002,6 +1065,8 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                   ))}
               </ul>
             )}
+            {/* 결과를 알 수 없는 저장 — 확인될 때까지 저장 · 확정이 잠긴다(원본 규격 N5 와 같은 안내) */}
+            <SaveRecoveryNotice state={uncertainSave} onRetry={retryServerCheck} testIdPrefix="aplus-live" />
             {confirmError && (
               <p role="alert" data-testid="aplus-live-confirm-error" className="mb-2 text-[12px] text-red-500">
                 {confirmError}

@@ -14,9 +14,25 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 // 보조 키 pixlate:test:aplus-live-confirm = invalid-state 이면 다음 확정 한 번을 409 INVALID_STATE(details 없음)로 거절한다.
 //   = required-empty:<textSlotId> 이면 다음 확정 한 번을 409 INVALID_STATE details { reason: aplus_required_slots_empty, textSlotIds: [id] }
 //   로 거절한다(BE 12-04 회신 A7 — 서버 구현 전 · 문구는 바꾸지 않는다: FE 가 못 본 서버 판단을 흉내).
+// 보조 키 pixlate:test:aplus-live-save = drop-<n> 이면 키가 있는 A+ PATCH 응답을 n 번 잃는다(서버에는 반영 · 기록된 뒤 — 결과 불명).
+//   drop-1 = 첫 전송만 유실(같은 키 재전송이 재생으로 확인) · drop-2 = 재전송까지 유실(재확인 실패).
 // ─────────────────────────────────────────────────────────────────
 
 export const APLUS_LIVE_CONFIRM_FLAG_KEY = 'pixlate:test:aplus-live-confirm';
+export const APLUS_LIVE_SAVE_FLAG_KEY = 'pixlate:test:aplus-live-save';
+
+/** drop-<n> 남은 횟수를 하나 줄이고, 줄였으면 true(이번 응답을 잃는다) */
+function takeMockSaveDrop(): boolean {
+  const m = /^drop-(\d+)$/.exec(readKey(APLUS_LIVE_SAVE_FLAG_KEY) ?? '');
+  const left = m ? Number(m[1]) : 0;
+  if (left <= 0) return false;
+  try {
+    window.sessionStorage.setItem(APLUS_LIVE_SAVE_FLAG_KEY, `drop-${left - 1}`);
+  } catch {
+    // 무시
+  }
+  return true;
+}
 /** = reject 이면 A+ 채널 id 를 보낸 작업 수정을 400(loc body.channelSpecId)으로 거절한다(채널이 그 사이 비활성이 된 경우) */
 export const APLUS_LIVE_CHANNEL_FLAG_KEY = 'pixlate:test:aplus-live-channel';
 
@@ -129,12 +145,17 @@ async function idempotent(operation: string, targetId: number, key: string | nul
   const fingerprint = mockRequestFingerprint(targetId, body);
   if (key) {
     const found = idempotency.lookup(operation, MOCK_JOB_ID, key, fingerprint);
-    if (found.kind === 'replay') return HttpResponse.json(found.record.body as Record<string, unknown>, { status: found.record.status, headers: { 'Idempotent-Replayed': 'true' } });
+    if (found.kind === 'replay') {
+      if (takeMockSaveDrop()) return HttpResponse.error();
+      return HttpResponse.json(found.record.body as Record<string, unknown>, { status: found.record.status, headers: { 'Idempotent-Replayed': 'true' } });
+    }
     if (found.kind === 'duplicate') return err(409, 'DUPLICATE', 'Idempotency-Key was used for a different request', { reason: 'idempotency_key_reused' });
   }
   const response = apply();
   if (key && response.status >= 200 && response.status < 300) {
     idempotency.save(operation, MOCK_JOB_ID, key, { fingerprint, status: response.status, body: await response.clone().json() });
+    // 반영 · 기록한 뒤 응답만 잃는다(연결 끊김) — 결과 불명
+    if (takeMockSaveDrop()) return HttpResponse.error();
   }
   return response;
 }
