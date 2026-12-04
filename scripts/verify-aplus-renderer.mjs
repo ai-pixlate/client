@@ -35,7 +35,7 @@ import { APLUS_SPEC_VERSION, countAplusChars, getAplusTemplate, resolveAplusChar
 import { resolveAplusDesignText } from '../lib/aplus/design.ts';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_DESIGN_VERSION, APLUS_RENDERER_VERSION, findAplusDesignFile } from '../lib/aplus/design-source.ts';
 import { APLUS_DESIGN_FILES } from '../lib/aplus/design/design-files.generated.ts';
-import { aplusBundleId, collectAplusInternalRenderResult, prepareAplusInternalRender } from '../lib/aplus/internal-render.ts';
+import { aplusBaseFontSizes, aplusBundleId, aplusLayoutAdjustUnsupported, aplusSpecIssueField, applyAplusSellerLayouts, collectAplusImageResults, collectAplusInternalRenderResult, collectAplusTextMeasures, parseAplusFontSizePx, prepareAplusInternalRender } from '../lib/aplus/internal-render.ts';
 import { checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions, aplusPublicRenderInput } from '../lib/aplus/public-response.ts';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel, parseAplusApiMock } from '../lib/aplus/public-review.ts';
 import { APLUS_PLACEHOLDER, APLUS_PROVISIONAL_LINE_HEIGHT, APLUS_PROVISIONAL_THEME, APLUS_PROVISIONAL_WEIGHT } from '../lib/aplus/provisional-style.ts';
@@ -509,10 +509,29 @@ console.log('\n[25] 내부 렌더 입력·판 대조·결과(FE 제안 형식 �
   reject('규격 sha256 다름 → version-mismatch', { specSha256: FAKE_SHA }, 'version-mismatch');
   reject('rendererVersion 다름 → version-mismatch', { rendererVersion: 'aplus-renderer@fe-1999-01-01.1' }, 'version-mismatch');
   reject('canvas 970×300 아님 → version-mismatch', { canvas: { width: 1940, height: 600 } }, 'version-mismatch');
-  reject('layoutAdjust(미확정 계약) → unsupported-input', { texts: req.texts.map((t, i) => (i === 0 ? { ...t, layoutAdjust: { fontScale: 0.9 } } : t)) }, 'unsupported-input');
+  const withAdjust = (layoutAdjust) => ({ texts: req.texts.map((t, i) => (i === 0 ? { ...t, layoutAdjust } : t)) });
+  reject('layoutAdjust 부분 값(box 키 없음 — 저장값이 아님) → invalid-input', withAdjust({ fontScale: 0.9 }), 'invalid-input');
+  reject('layoutAdjust 미확정 키(system) → unsupported-input', withAdjust({ box: null, fontScale: 0.9, system: {} }), 'unsupported-input');
+  reject('layoutAdjust 상자가 캔버스 밖 → invalid-input', withAdjust({ box: { x: 900, y: 0, w: 71, h: 10 }, fontScale: null }), 'invalid-input');
+  reject('layoutAdjust fontScale 0 → invalid-input', withAdjust({ box: null, fontScale: 0 }), 'invalid-input');
+  for (const [t, mode, path, blocked] of [['1A', null, 'headline', true], ['3A', null, 'body', true], ['4B', 'before_after', 'items[0].title', true], ['4B', 'before_after', 'headline', false], ['7B', null, 'items[0].body', false]]) {
+    check(`layoutAdjust 지원 칸 ${t} ${mode ?? ''} ${path} → ${blocked ? '거절' : '적용'}`, (aplusLayoutAdjustUnsupported(t, mode, path) !== null) === blocked);
+  }
+  {
+    const adj = prepareAplusInternalRender({ ...req, ...withAdjust({ box: { x: 1, y: 2, w: 300, h: 40 }, fontScale: 0.5 }) }, BUNDLE);
+    const bm = buildAplusModule(spec, adj.prepared.module, adj.prepared.resolve).model;
+    const ap = applyAplusSellerLayouts(adj.prepared, bm);
+    const [h0, h1] = [bm, ap.model].map((x) => x.elements.find((e) => e.id === 'text:headline'));
+    check('셀러 상자·배율을 모델에 적용(원본 모델 불변 · 배율 한 번)', ap.ok && h1.box.x === 1 && h1.box.w === 300 && h1.style.fontSize === h0.style.fontSize * 0.5 && h0.box.x !== 1);
+  }
+  check('규격 문제가 한 칸이면 그 칸, 여러 칸·배치 문제면 null', aplusSpecIssueField(['items[0].title: 필수 칸 비어 있음']) === 'items[0].title' && aplusSpecIssueField(['image: 필수', 'headline: 필수']) === null && aplusSpecIssueField(['layout x: 밖']) === null);
   reject('5A(color 전달 미확정) → unsupported-variant', { template: '5A' }, 'unsupported-variant');
   reject('textSlotId 중복 → invalid-input', { texts: [req.texts[0], { ...req.texts[1], textSlotId: req.texts[0].textSlotId }] }, 'invalid-input');
-  reject('빈 글 → invalid-input', { texts: req.texts.map((t, i) => (i === 0 ? { ...t, text: '  ' } : t)) }, 'invalid-input');
+  {
+    const blank = prepareAplusInternalRender({ ...req, texts: req.texts.map((t, i) => (i === 0 ? { ...t, text: '  ' } : t)) }, BUNDLE);
+    const bb = blank.ok && buildAplusModule(spec, blank.prepared.module, blank.prepared.resolve);
+    check('빈 필수 글(2A 제목) → 규격 오류(필수 칸 검증 유지)', blank.ok && bb.status === 'spec_error' && aplusSpecIssueField(bb.issues) === 'headline', JSON.stringify(bb));
+  }
   reject('appliedFit 값 이상 → invalid-input', { images: req.images.map((im) => ({ ...im, appliedFit: 'fill' })) }, 'invalid-input');
   reject('cutout 상태 문자열이 아님(공개 /aplus 객체) → invalid-input', { images: req.images.map((im) => ({ ...im, cutout: { status: 'done' } })) }, 'invalid-input');
   // 필수 이미지 누락은 규격 검사(spec_error), 선택 이미지가 없으면 정상
@@ -534,6 +553,41 @@ console.log('\n[25] 내부 렌더 입력·판 대조·결과(FE 제안 형식 �
   check('상세 넘침 px(아래 32)와 진단을 함께 돌려줌', res.ok && res.diagnostics.texts.find((t) => String(t.textSlotId) === headSlot).overflowPx.bottom === 32);
   const unmeasured = collectAplusInternalRenderResult(ok.prepared, built.model, { ...measured, [text[0].id]: null });
   check('재지 못한 글 칸 → measure-failed(결과를 만들지 않음)', !unmeasured.ok && unmeasured.reason === 'measure-failed');
+  {
+    const good = text.map((e) => ({
+      text: { id: e.id, field: e.field, placement: 'box', pill: null },
+      appliedBox: e.box,
+      measure: { status: 'measured', top: e.box.y, textHeightPx: e.box.h, ink: { left: e.box.x + 1, top: e.box.y + 2, right: e.box.x + 50, bottom: e.box.y + 10 }, lines: [{ text: 'x', left: e.box.x, right: e.box.x + 60, top: 0, bottom: 1 }] },
+    }));
+    const dom = Object.fromEntries(text.map((e) => [e.id, { ...e.box, w: 60 }]));
+    const sizes = { base: aplusBaseFontSizes(built.model), applied: new Map(text.map((e) => [e.id, e.style.fontSize])) };
+    const t1 = collectAplusTextMeasures(ok.prepared, good, dom, sizes);
+    check('글 칸별 ink·appliedBox·judgeBox(입력 글 칸 전부 · 입력 순서)', t1.ok && t1.texts.length === req.texts.length && t1.texts[0].ink.left === t1.texts[0].appliedBox.x + 1 && t1.texts[0].inkOverflow.any === false);
+    const withFirst = (patch) => good.map((g, i) => (i === 0 ? { ...g, ...patch } : g));
+    const failed = collectAplusTextMeasures(ok.prepared, withFirst({ measure: { status: 'failed', detail: 'glyph-missing' } }), dom, sizes);
+    check('글자 경계 측정 실패 → 모듈 실패 + fieldPath(null 로 숨기지 않음)', !failed.ok && failed.reason === 'measure-failed' && failed.fieldPath === 'headline');
+    const noInk = collectAplusTextMeasures(ok.prepared, withFirst({ measure: { ...good[0].measure, ink: null } }), dom, sizes);
+    check('글이 있는데 ink 가 없으면 실패', !noInk.ok && noInk.fieldPath === 'headline');
+    const off = collectAplusTextMeasures(ok.prepared, good, { ...dom, [text[0].id]: { ...dom[text[0].id], y: text[0].box.y + 1 } }, sizes);
+    check('측정 위치가 렌더 DOM 과 다르면 실패', !off.ok && off.fieldPath === 'headline');
+    const flow = collectAplusTextMeasures(ok.prepared, withFirst({ text: { ...good[0].text, placement: 'flow' } }), dom, sizes);
+    check('쌓는 글 칸은 판정 상자 null(미합의)', flow.ok && flow.texts[0].judgeBox === null && flow.texts[0].inkOverflow === null && flow.texts[0].appliedBox !== null);
+    check('글자 크기 — 기본 크기는 모델, 적용 크기는 잰 값 그대로(다시 계산하지 않음)', t1.ok && t1.texts[0].baseFontSizePx === text[0].style.fontSize && collectAplusTextMeasures(ok.prepared, good, dom, { ...sizes, applied: new Map([...sizes.applied, [text[0].id, 7.25]]) }).texts[0].appliedFontSizePx === 7.25);
+    for (const [label, patch] of [['적용 크기 null', { applied: new Map([...sizes.applied, [text[0].id, null]]) }], ['적용 크기 없음', { applied: new Map() }], ['기본 크기 없음', { base: new Map() }]]) {
+      const r = collectAplusTextMeasures(ok.prepared, good, dom, { ...sizes, ...patch });
+      check(`글자 크기 ${label} → measure-failed + fieldPath(빈 칸으로 바꾸지 않음)`, !r.ok && r.reason === 'measure-failed' && r.fieldPath === text[0].field);
+    }
+    check('fontSize 문자열 — px 양수만(반올림 없음)', parseAplusFontSizePx('37.0375px') === 37.0375 && ['', 'normal', '0px', '-1px', '12pt', 'NaNpx'].every((v) => parseAplusFontSizePx(v) === null));
+    const el = built.model.elements.find((e) => e.kind === 'image');
+    const im = new Map([['image', { box: el.box, naturalWidth: 10, naturalHeight: 20 }]]);
+    const drawnRes = collectAplusImageResults(ok.prepared, built.model, im);
+    check('이미지 drawn — 슬롯 상자·맞춤·원본 크기', drawnRes.ok && drawnRes.images[0].status === 'drawn' && drawnRes.images[0].box === el.box && drawnRes.images[0].naturalHeight === 20 && drawnRes.images[0].reason === null);
+    const omittedModel = { ...built.model, elements: built.model.elements.filter((e) => e !== el), omitted: [{ field: 'image', reason: '배치가 그리지 않음' }] };
+    const om = collectAplusImageResults(ok.prepared, omittedModel, new Map());
+    check('이미지 omitted — 상자 없음 · 이유', om.ok && om.images[0].status === 'omitted' && om.images[0].box === null && om.images[0].reason !== null);
+    const lost = collectAplusImageResults(ok.prepared, built.model, new Map());
+    check('그려야 할 이미지가 DOM 에 없으면 실패(omitted 로 바꾸지 않음)', !lost.ok && lost.reason === 'image-failed' && lost.fieldPath === 'image');
+  }
   check('bundleId 는 FE 전체 SHA 40자만(fe- 접두) · 그 밖은 null', aplusBundleId('a'.repeat(40)) === `fe-${'a'.repeat(40)}` && aplusBundleId('abc1234') === null && aplusBundleId(undefined) === null);
 }
 

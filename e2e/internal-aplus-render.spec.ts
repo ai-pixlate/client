@@ -65,7 +65,9 @@ function toRequest(m: AplusModuleValue): AplusInternalRenderRequest {
 }
 
 async function openRenderer(page: Page) {
-  await page.setExtraHTTPHeaders({ [TOKEN_HEADER]: TOKEN });
+  // 글꼴 CDN·이미지 같은 다른 요청(외부의 /internal/ 경로 포함)에 토큰이 실리지 않게 이 서버의 내부 경로에만 붙인다
+  const origin = new URL(test.info().project.use.baseURL!).origin;
+  await page.route((u) => u.origin === origin && u.pathname.startsWith('/internal/'), (r) => r.continue({ headers: { ...r.request().headers(), [TOKEN_HEADER]: TOKEN } }));
   const response = await page.goto(ROUTE);
   expect(response?.status()).toBe(200);
   await expect(page.locator('html')).toHaveAttribute('data-internal-render', 'ready');
@@ -174,4 +176,27 @@ test('선택 이미지 없는 정상 템플릿(GS-01 4A · 인증 마크 없음)
   expect(res.ok, JSON.stringify(res)).toBe(true);
   await expect(page.locator('[data-render-module] [data-field="mark"]')).toHaveCount(0);
   await expect(page.locator('[data-render-module] [data-placeholder]')).toHaveCount(0);
+});
+
+test('GS-01~03·FE 개발 fixture 의 지원 모듈 전부(mirror 양쪽) — 글자 경계 측정이 렌더 DOM 과 맞아 성공한다', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openRenderer(page);
+  const files = ['gs-01-aplus-plan', 'gs-02-aplus-plan', 'gs-03-aplus-plan', 'dev/dev-1', 'dev/dev-2', 'dev/dev-3', 'dev/dev-4'];
+  const modules = files.flatMap((f) => plan(`lib/aplus/fixtures/${f}.json`).slots.flatMap((s) => (s.module && s.state === 'module' ? [{ name: `${f}-${s.slot}`, m: s.module }] : [])));
+  const failed: string[] = [];
+  let ok = 0;
+  let maxDelta = 0;
+  for (const { name, m } of modules)
+    for (const mirror of [false, true]) {
+      const res = await render(page, toRequest({ ...m, mirror }));
+      // 지원하지 않는 변형(5A · 4A/7A vcenter)의 거절은 정상이다
+      if (!res.ok && res.reason !== 'unsupported-variant') failed.push(`${name} ${m.template}:${m.layout} mirror=${mirror} ${res.reason} ${res.fieldPath} ${res.detail}`);
+      if (res.ok) {
+        ok += 1;
+        maxDelta = Math.max(maxDelta, ...res.texts.flatMap((t) => (t.domDelta ? Object.values(t.domDelta).map(Math.abs) : [])));
+      }
+    }
+  console.log(`모듈 렌더 성공 ${ok} / 시도 ${modules.length * 2} · DOM 대조 최대 차이 ${maxDelta}px`);
+  expect(failed).toEqual([]);
+  expect(ok).toBeGreaterThan(20);
 });
