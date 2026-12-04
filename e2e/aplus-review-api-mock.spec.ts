@@ -90,7 +90,7 @@ test('API-MOCK-1 — 서버 ID 모듈·칸 렌더 · 다중 출처 /blocks 연�
   await expect(page.getByTestId(`aplus-review-overflow-stale-${body3}`)).toContainText('이전 서버 렌더 결과 기준');
 
   // 빈 결과·오류 — 생략 자리(사유 그대로) · appliedFit 없는 필수 이미지는 규격 오류(aiFit 대체 없음)
-  await expect(page.getByTestId('aplus-review-omitted-5')).toContainText('no_source_content');
+  await expect(page.getByTestId('aplus-review-omitted-5')).toContainText('no_material');
   await expect(page.getByTestId('aplus-review-invalid-7')).toContainText('image: 필수 칸 비어 있음');
 
   // 로컬 수정은 서버 ID 칸에만 반영되고 저장 요청은 없다

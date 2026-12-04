@@ -16,7 +16,7 @@
     "omittedPositions": [
       {
         "position": 5,
-        "reason": "no_source_content"
+        "reason": "no_material"
       }
     ],
     "modules": [
@@ -24,7 +24,7 @@
         "moduleId": "mod-mock-201",
         "position": 2,
         "displayOrder": 1,
-        "state": "ready",
+        "state": "ok",
         "template": "2A",
         "layout": "default",
         "mode": null,
@@ -37,7 +37,7 @@
             "fieldPath": "headline",
             "order": 1,
             "text": "Deeply and thoroughly absorbed, delivering results beyond specialized skin treatments",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5101,
               5102
@@ -65,7 +65,7 @@
             "fieldPath": "items[0].title",
             "order": 2,
             "text": "+ Pores",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5103
             ],
@@ -85,7 +85,7 @@
             "fieldPath": "items[1].title",
             "order": 3,
             "text": "+ Deep Elasticity",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5104
             ],
@@ -105,7 +105,7 @@
             "fieldPath": "items[2].title",
             "order": 4,
             "text": "+ Stratum Corneum Pigmentation",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5199
             ],
@@ -125,7 +125,7 @@
             "fieldPath": "items[3].title",
             "order": 5,
             "text": "+ Wrinkles & Lifting",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5105
             ],
@@ -182,7 +182,7 @@
         "moduleId": "mod-mock-301",
         "position": 3,
         "displayOrder": 2,
-        "state": "ready",
+        "state": "ok",
         "template": "3A",
         "layout": "default",
         "mode": null,
@@ -195,7 +195,7 @@
             "fieldPath": "label",
             "order": 1,
             "text": "KEY INGREDIENT",
-            "textOrigin": "spec_label",
+            "textOrigin": "composed",
             "sourceBlockIds": [],
             "revision": 1,
             "edited": false,
@@ -210,7 +210,7 @@
             "fieldPath": "headline",
             "order": 2,
             "text": "Pinhole (Hollow Core) Spicule",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5201
             ],
@@ -230,7 +230,7 @@
             "fieldPath": "body",
             "order": 3,
             "text": "Designed with a hollow center, the pinhole spicules evenly deliver active ingredients deeper into the skin along their inner channels.",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5202,
               5203
@@ -294,7 +294,7 @@
         "moduleId": "mod-mock-701",
         "position": 7,
         "displayOrder": 3,
-        "state": "ready",
+        "state": "ok",
         "template": "7A",
         "layout": "default",
         "mode": null,
@@ -307,7 +307,7 @@
             "fieldPath": "label",
             "order": 1,
             "text": "OUR STORY",
-            "textOrigin": "spec_label",
+            "textOrigin": "composed",
             "sourceBlockIds": [],
             "revision": 1,
             "edited": false,
@@ -322,7 +322,7 @@
             "fieldPath": "headline",
             "order": 2,
             "text": "Retinal Shot Tightening Booster Product Development Story",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5301
             ],

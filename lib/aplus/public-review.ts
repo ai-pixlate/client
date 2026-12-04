@@ -79,7 +79,8 @@ export function buildAplusPublicReviewModel(
             fieldPath: t.fieldPath,
             revision: t.revision,
             edited: t.edited,
-            textOrigin: t.textOrigin,
+            // 화면은 서버 문자열을 그대로 보인다(모르는 값도 숨기지 않는다)
+            textOrigin: t.rawTextOrigin,
             check: t.check,
             signals: t.signals,
             signalsCurrent: t.check?.state === 'settled',
@@ -101,7 +102,7 @@ export function buildAplusPublicReviewModel(
         moduleId: m.moduleId,
         position: m.position,
         displayOrder: m.displayOrder,
-        state: m.state,
+        state: m.rawState,
         renderIsCurrent: m.render?.isCurrent ?? null,
         hasRenderResult: !!m.render?.result,
         renderBlocked,
@@ -110,7 +111,7 @@ export function buildAplusPublicReviewModel(
       },
     });
   }
-  return { modules, emptySlots: [], invalidSlots, omittedPositions: result.omittedPositions };
+  return { modules, emptySlots: [], invalidSlots, omittedPositions: result.omittedPositions.map((o) => ({ position: o.position, reason: o.rawReason })) };
 }
 
 // ---------------------------------------------------------------- Mock 문서
