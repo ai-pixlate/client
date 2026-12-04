@@ -33,7 +33,7 @@ import { APLUS_SPEC_VERSION, countAplusChars, getAplusTemplate, resolveAplusChar
 import { resolveAplusDesignText } from '../lib/aplus/design.ts';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_DESIGN_VERSION, APLUS_RENDERER_VERSION, findAplusDesignFile } from '../lib/aplus/design-source.ts';
 import { APLUS_DESIGN_FILES } from '../lib/aplus/design/design-files.generated.ts';
-import { aplusBundleId, aplusLayoutAdjustUnsupported, aplusSpecIssueField, applyAplusSellerLayouts, collectAplusImageResults, collectAplusInternalRenderResult, collectAplusTextMeasures, prepareAplusInternalRender } from '../lib/aplus/internal-render.ts';
+import { aplusBaseFontSizes, aplusBundleId, aplusLayoutAdjustUnsupported, aplusSpecIssueField, applyAplusSellerLayouts, collectAplusImageResults, collectAplusInternalRenderResult, collectAplusTextMeasures, parseAplusFontSizePx, prepareAplusInternalRender } from '../lib/aplus/internal-render.ts';
 import { checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions, aplusPublicRenderInput } from '../lib/aplus/public-response.ts';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel, parseAplusApiMock } from '../lib/aplus/public-review.ts';
 import { APLUS_PLACEHOLDER, APLUS_PROVISIONAL_LINE_HEIGHT, APLUS_PROVISIONAL_THEME, APLUS_PROVISIONAL_WEIGHT } from '../lib/aplus/provisional-style.ts';
@@ -545,17 +545,24 @@ console.log('\n[25] 내부 렌더 입력·판 대조·결과(FE 제안 형식 �
       measure: { status: 'measured', top: e.box.y, textHeightPx: e.box.h, ink: { left: e.box.x + 1, top: e.box.y + 2, right: e.box.x + 50, bottom: e.box.y + 10 }, lines: [{ text: 'x', left: e.box.x, right: e.box.x + 60, top: 0, bottom: 1 }] },
     }));
     const dom = Object.fromEntries(text.map((e) => [e.id, { ...e.box, w: 60 }]));
-    const t1 = collectAplusTextMeasures(ok.prepared, good, dom);
+    const sizes = { base: aplusBaseFontSizes(built.model), applied: new Map(text.map((e) => [e.id, e.style.fontSize])) };
+    const t1 = collectAplusTextMeasures(ok.prepared, good, dom, sizes);
     check('글 칸별 ink·appliedBox·judgeBox(입력 글 칸 전부 · 입력 순서)', t1.ok && t1.texts.length === req.texts.length && t1.texts[0].ink.left === t1.texts[0].appliedBox.x + 1 && t1.texts[0].inkOverflow.any === false);
     const withFirst = (patch) => good.map((g, i) => (i === 0 ? { ...g, ...patch } : g));
-    const failed = collectAplusTextMeasures(ok.prepared, withFirst({ measure: { status: 'failed', detail: 'glyph-missing' } }), dom);
+    const failed = collectAplusTextMeasures(ok.prepared, withFirst({ measure: { status: 'failed', detail: 'glyph-missing' } }), dom, sizes);
     check('글자 경계 측정 실패 → 모듈 실패 + fieldPath(null 로 숨기지 않음)', !failed.ok && failed.reason === 'measure-failed' && failed.fieldPath === 'headline');
-    const noInk = collectAplusTextMeasures(ok.prepared, withFirst({ measure: { ...good[0].measure, ink: null } }), dom);
+    const noInk = collectAplusTextMeasures(ok.prepared, withFirst({ measure: { ...good[0].measure, ink: null } }), dom, sizes);
     check('글이 있는데 ink 가 없으면 실패', !noInk.ok && noInk.fieldPath === 'headline');
-    const off = collectAplusTextMeasures(ok.prepared, good, { ...dom, [text[0].id]: { ...dom[text[0].id], y: text[0].box.y + 1 } });
+    const off = collectAplusTextMeasures(ok.prepared, good, { ...dom, [text[0].id]: { ...dom[text[0].id], y: text[0].box.y + 1 } }, sizes);
     check('측정 위치가 렌더 DOM 과 다르면 실패', !off.ok && off.fieldPath === 'headline');
-    const flow = collectAplusTextMeasures(ok.prepared, withFirst({ text: { ...good[0].text, placement: 'flow' } }), dom);
+    const flow = collectAplusTextMeasures(ok.prepared, withFirst({ text: { ...good[0].text, placement: 'flow' } }), dom, sizes);
     check('쌓는 글 칸은 판정 상자 null(미합의)', flow.ok && flow.texts[0].judgeBox === null && flow.texts[0].inkOverflow === null && flow.texts[0].appliedBox !== null);
+    check('글자 크기 — 기본 크기는 모델, 적용 크기는 잰 값 그대로(다시 계산하지 않음)', t1.ok && t1.texts[0].baseFontSizePx === text[0].style.fontSize && collectAplusTextMeasures(ok.prepared, good, dom, { ...sizes, applied: new Map([...sizes.applied, [text[0].id, 7.25]]) }).texts[0].appliedFontSizePx === 7.25);
+    for (const [label, patch] of [['적용 크기 null', { applied: new Map([...sizes.applied, [text[0].id, null]]) }], ['적용 크기 없음', { applied: new Map() }], ['기본 크기 없음', { base: new Map() }]]) {
+      const r = collectAplusTextMeasures(ok.prepared, good, dom, { ...sizes, ...patch });
+      check(`글자 크기 ${label} → measure-failed + fieldPath(빈 칸으로 바꾸지 않음)`, !r.ok && r.reason === 'measure-failed' && r.fieldPath === text[0].field);
+    }
+    check('fontSize 문자열 — px 양수만(반올림 없음)', parseAplusFontSizePx('37.0375px') === 37.0375 && ['', 'normal', '0px', '-1px', '12pt', 'NaNpx'].every((v) => parseAplusFontSizePx(v) === null));
     const el = built.model.elements.find((e) => e.kind === 'image');
     const im = new Map([['image', { box: el.box, naturalWidth: 10, naturalHeight: 20 }]]);
     const drawnRes = collectAplusImageResults(ok.prepared, built.model, im);

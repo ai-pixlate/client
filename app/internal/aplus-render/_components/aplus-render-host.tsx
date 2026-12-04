@@ -10,12 +10,14 @@ import {
   type AplusInternalRenderIdentity,
   type AplusInternalRenderResult,
   type AplusPreparedRender,
+  aplusBaseFontSizes,
   aplusBundleId,
   aplusSpecIssueField,
   applyAplusSellerLayouts,
   collectAplusImageResults,
   collectAplusInternalRenderResult,
   collectAplusTextMeasures,
+  parseAplusFontSizePx,
   prepareAplusInternalRender,
 } from '@/lib/aplus/internal-render';
 import { type AplusBox, type AplusRenderModel, APLUS_CANVAS, buildAplusModule } from '@/lib/aplus/layout';
@@ -153,12 +155,18 @@ export function AplusRenderHost() {
       measuredRef.current = null;
       if (!result.ok) return failed(result.reason, result.detail, result.fieldPath);
 
+      // 글자 크기 — 기본 크기는 셀러 조정 전 모델, 적용 크기는 글이 들어 있는 DOM 에서 읽는다(기대값을 다시 계산하지 않는다)
+      const appliedFontSizes = new Map(
+        [...root.querySelectorAll<HTMLElement>('[data-aplus-el^="text:"] > [data-aplus-text]')].map((el) => [el.parentElement!.dataset.aplusEl!, parseAplusFontSizePx(window.getComputedStyle(el).fontSize)]),
+      );
+      const fontSizes = { base: aplusBaseFontSizes(built.model), applied: appliedFontSizes };
+
       // 글자 경계 — 원본 규격과 같은 조판 측정기. 측정용 host 는 응답 전에 지운다(촬영에 남지 않음)
       const opened = await openTypesetMeasurer({ fontFamily: APLUS_DESIGN.fonts.family, fontWeights: APLUS_DESIGN.fonts.weightsUsed });
       if (!opened.ok) return failed('font-not-ready', JSON.stringify(opened.fonts));
       let ink: ReturnType<typeof collectAplusTextMeasures>;
       try {
-        ink = collectAplusTextMeasures(prepared.prepared, measureAplusModelTexts(opened.measurer, model, APLUS_DESIGN.fonts.family), textBoxes);
+        ink = collectAplusTextMeasures(prepared.prepared, measureAplusModelTexts(opened.measurer, model, APLUS_DESIGN.fonts.family), textBoxes, fontSizes);
       } finally {
         opened.measurer.dispose();
       }

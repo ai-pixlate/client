@@ -312,6 +312,10 @@ export interface AplusInternalRenderTextMeasure {
   lineCount: number;
   /** 렌더 DOM − 측정(px). 검증용 — 2/64 를 넘으면 모듈 실패 */
   domDelta: { left: number; top: number; width: number; height: number } | null;
+  /** 이 템플릿·배치가 고른 기본 글자 크기(셀러 fontScale 적용 전). 빈 칸은 null */
+  baseFontSizePx: number | null;
+  /** 실제 글 DOM 의 getComputedStyle().fontSize(반올림 추가 없음). 빈 칸은 null — 못 재면 null 이 아니라 모듈 실패다 */
+  appliedFontSizePx: number | null;
 }
 
 /** 이미지 슬롯. box 는 모듈 표시 슬롯이며 다운로드 규격이 아니다 */
@@ -367,6 +371,25 @@ export function applyAplusSellerLayouts(prepared: AplusPreparedRender, model: Ap
   return { ok: true, model: next };
 }
 
+/** 글 칸 경로 → 기본 글자 크기. 셀러 조정을 적용하기 전 모델을 넘긴다(규격 문구 fromSpec 은 글 칸이 아니다) */
+export function aplusBaseFontSizes(baseModel: AplusRenderModel): Map<string, number> {
+  return new Map(aplusTextElements(baseModel).filter((e) => !e.fromSpec).map((e) => [e.field, e.style.fontSize]));
+}
+
+/** getComputedStyle().fontSize → px 숫자. px 가 아니거나 0 이하면 null(못 잰 것) */
+export function parseAplusFontSizePx(value: string): number | null {
+  const m = /^(\d+(?:\.\d+)?(?:e[+-]?\d+)?)px$/i.exec(value);
+  const n = m ? Number(m[1]) : Number.NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export interface AplusFontSizes {
+  /** 글 칸 경로 → 기본 크기(aplusBaseFontSizes) */
+  base: ReadonlyMap<string, number>;
+  /** 글 요소 id → 실제 적용 크기(parseAplusFontSizePx) */
+  applied: ReadonlyMap<string, number | null>;
+}
+
 /** DOM 과 측정 위치 허용 차이 — Chromium 레이아웃 단위(1/64px) 반올림 두 번 */
 export const APLUS_DOM_TOLERANCE = 2 / 64;
 
@@ -378,12 +401,13 @@ export function collectAplusTextMeasures(
   prepared: AplusPreparedRender,
   measures: readonly AplusModelTextMeasure[],
   rendered: Record<string, AplusBox | null>,
+  fontSizes: AplusFontSizes,
 ): { ok: true; texts: AplusInternalRenderTextMeasure[] } | AplusInternalRenderFailure {
   const byField = new Map(measures.map((m) => [m.text.field, m]));
   const texts: AplusInternalRenderTextMeasure[] = [];
   for (const [path, textSlotId] of prepared.textSlots) {
     if (prepared.emptyTexts.has(path)) {
-      texts.push({ textSlotId, fieldPath: path, status: 'empty', ink: null, appliedBox: prepared.layouts.get(path)?.box ?? null, judgeBox: null, inkOverflow: null, lineCount: 0, domDelta: null });
+      texts.push({ textSlotId, fieldPath: path, status: 'empty', ink: null, appliedBox: prepared.layouts.get(path)?.box ?? null, judgeBox: null, inkOverflow: null, lineCount: 0, domDelta: null, baseFontSizePx: null, appliedFontSizePx: null });
       continue;
     }
     const r = byField.get(path);
@@ -405,6 +429,9 @@ export function collectAplusTextMeasures(
     if (Object.values(domDelta).some((v) => Math.abs(v) > APLUS_DOM_TOLERANCE)) {
       return fail('measure-failed', `글 칸 ${path} 의 측정 위치가 렌더와 다르다 ${JSON.stringify(domDelta)}`, path);
     }
+    const baseFontSizePx = fontSizes.base.get(path) ?? null;
+    const appliedFontSizePx = fontSizes.applied.get(r.text.id) ?? null;
+    if (baseFontSizePx === null || appliedFontSizePx === null) return fail('measure-failed', `글 칸 ${path} 의 글자 크기를 재지 못했다`, path);
     const judgeBox = r.text.placement === 'flow' ? null : r.appliedBox;
     texts.push({
       textSlotId,
@@ -416,6 +443,8 @@ export function collectAplusTextMeasures(
       inkOverflow: judgeBox ? inkOverflowSides(m.ink, { x: judgeBox.x, y: judgeBox.y, width: judgeBox.w, height: judgeBox.h }) : null,
       lineCount: m.lines.length,
       domDelta,
+      baseFontSizePx,
+      appliedFontSizePx,
     });
   }
   return { ok: true, texts };
