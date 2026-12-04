@@ -1289,6 +1289,29 @@ function mockSalesSiteList(mode: string): { code: string; name: string }[] {
   return mode === 'list-empty' ? [] : mode === 'list-other' ? [{ code: 'mock-site', name: 'Mock 사이트' }] : MOCK_SALES_SITES;
 }
 
+// N1 OTC 종류(BE 12-03 확정 · 실서버 미배포) — 검증용 sessionStorage 스위치가 있을 때만 서버가 지원하는 것처럼 답한다.
+// 키 · 값은 app/jobs/new/_lib/otc-monograph-release.ts 와 같다(enabled · reject · disabled). 스위치가 없으면 필드를 무시하고 응답에도 없다.
+const MOCK_OTC_MONOGRAPH_FLAG_KEY = 'pixlate:test:n1-otc-monograph';
+function mockOtcMonographMode(): string | null {
+  try {
+    const mode = typeof window !== 'undefined' ? window.sessionStorage.getItem(MOCK_OTC_MONOGRAPH_FLAG_KEY) : null;
+    return mode && mode !== 'disabled' ? mode : null;
+  } catch {
+    return null;
+  }
+}
+type MockOtcPatch = { otcMonograph?: string | null; targetCountry?: string | null; regulatoryClass?: string | null };
+/** 합친 값 기준 검증 · 초기화. 유효하지 않으면 undefined(PATCH 전체 400). 국가 변경 · 화장품/잘 모름 전환은 생략해도 비운다 */
+function mockNextOtcMonograph(saved: MockOtcPatch, patch: MockOtcPatch): string | null | undefined {
+  const next = { ...saved, ...patch };
+  const isOtc = next.regulatoryClass === 'otc' || next.regulatoryClass === 'combination';
+  if (typeof patch.otcMonograph === 'string') {
+    return next.targetCountry === 'US' && isOtc && ['M020', 'M006', 'M032', 'M016'].includes(patch.otcMonograph) ? patch.otcMonograph : undefined;
+  }
+  if (patch.otcMonograph === null || !isOtc || next.targetCountry !== saved.targetCountry) return null;
+  return saved.otcMonograph ?? null;
+}
+
 function takeAbortScriptStep(): MockAbortScriptStep | null {
   const script = (globalThis as Record<string, unknown>)[MOCK_ABORT_SCRIPT_FLAG];
   if (!Array.isArray(script) || script.length === 0) return null;
@@ -1446,6 +1469,7 @@ export const handlers = [
       productName: null,
       productCode: null,
       ...(createSalesSiteMode ? { salesSite: createSalesSite } : {}),
+      ...(mockOtcMonographMode() ? { otcMonograph: null } : {}),
     };
     return HttpResponse.json(draft, { status: 201 });
   }),
@@ -1537,6 +1561,20 @@ export const handlers = [
         { status: 400 },
       );
     }
+    // OTC 종류 — 서버 지원(Mock 스위치) 때만. 유효하지 않으면 400 이고 다른 값도 저장하지 않는다
+    const otcMode = mockOtcMonographMode();
+    const otcPatch = patch as MockOtcPatch;
+    if (!otcMode) delete otcPatch.otcMonograph;
+    else {
+      const next = otcMode === 'reject' && otcPatch.otcMonograph ? undefined : mockNextOtcMonograph(n1Draft.patch as MockOtcPatch, otcPatch);
+      if (next === undefined) {
+        return HttpResponse.json(
+          { error: { code: 'VALIDATION_ERROR', message: 'OTC 종류를 확인해 주세요', retryable: false, details: { fields: [{ loc: ['body', 'otcMonograph'], msg: 'invalid otcMonograph' }] }, traceId: 'mock-otc-monograph' } },
+          { status: 400 },
+        );
+      }
+      otcPatch.otcMonograph = next;
+    }
     n1Draft.patch = { ...n1Draft.patch, ...patch };
     jobState = {
       ...jobState,
@@ -1559,6 +1597,7 @@ export const handlers = [
       categoryId: categoryId ?? null,
       keywords: keywords ?? [],
       imageType: imageType ?? null,
+      ...(otcMode ? { otcMonograph: otcPatch.otcMonograph ?? null } : {}),
       ...(salesSiteMode ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
     };
     return HttpResponse.json(response);
@@ -1879,6 +1918,7 @@ export const handlers = [
         categoryId: categoryId ?? null,
         keywords: keywords ?? [],
         imageType: imageType ?? null,
+        ...(mockOtcMonographMode() ? { otcMonograph: (n1Draft.patch as MockOtcPatch).otcMonograph ?? null } : {}),
         ...(mockSalesSiteMode() ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
       } satisfies ApiJob);
     }
