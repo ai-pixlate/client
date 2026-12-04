@@ -11,8 +11,9 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 //   enabled  — A+ 채널 활성 · 흐름 작업이 A+ 작업(site + A+ 채널 id) · 결과 판 있음
 //   inactive — A+ 채널이 목록에 있으나 비활성(N1 에서 고를 수 없다)
 //   missing  — A+ 채널이 목록에 없다
-// 보조 키 pixlate:test:aplus-live-confirm = invalid-state 이면 다음 확정 한 번을 409 INVALID_STATE(details 없음)로 거절한다
-// (빈 필수 슬롯 확정 거절의 세부 필드는 BE 제안 단계라 Mock 도 싣지 않는다).
+// 보조 키 pixlate:test:aplus-live-confirm = invalid-state 이면 다음 확정 한 번을 409 INVALID_STATE(details 없음)로 거절한다.
+//   = required-empty:<textSlotId> 이면 다음 확정 한 번을 409 INVALID_STATE details { reason: aplus_required_slots_empty, textSlotIds: [id] }
+//   로 거절한다(BE 12-04 회신 A7 — 서버 구현 전 · 문구는 바꾸지 않는다: FE 가 못 본 서버 판단을 흉내).
 // ─────────────────────────────────────────────────────────────────
 
 export const APLUS_LIVE_CONFIRM_FLAG_KEY = 'pixlate:test:aplus-live-confirm';
@@ -84,6 +85,26 @@ export function mockAplusConfirmRejection(): Response | null {
   if (!current().modules.some((m) => m.bucket === 'include')) {
     return HttpResponse.json(
       { error: { code: 'ALL_SECTIONS_EXCLUDED', message: '모든 모듈이 제외되어 확정할 수 없습니다.', retryable: false, details: null, traceId: 'mock-aplus-confirm' } },
+      { status: 409 },
+    );
+  }
+  const requiredEmpty = /^required-empty:(\d+)$/.exec(readKey(APLUS_LIVE_CONFIRM_FLAG_KEY) ?? '');
+  if (requiredEmpty) {
+    try {
+      window.sessionStorage.removeItem(APLUS_LIVE_CONFIRM_FLAG_KEY);
+    } catch {
+      // 무시
+    }
+    return HttpResponse.json(
+      {
+        error: {
+          code: 'INVALID_STATE',
+          message: '비어 있는 필수 칸이 있어 확정할 수 없습니다.',
+          retryable: false,
+          details: { reason: 'aplus_required_slots_empty', textSlotIds: [Number(requiredEmpty[1])] },
+          traceId: 'mock-aplus-confirm',
+        },
+      },
       { status: 409 },
     );
   }

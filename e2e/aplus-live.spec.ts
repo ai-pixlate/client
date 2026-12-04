@@ -399,3 +399,39 @@ test('8. 실행 취소(C-1 · 자동값 Mock) — 1.0 으로 저장한 뒤 되�
   // 해제하면 자동 0.9 로 그린다
   await expect.poll(() => headlineFontPx(page)).toBeCloseTo(autoPx, 1);
 });
+
+test('9. 확정 409 aplus_required_slots_empty(A7) — 결과 판을 다시 받고 그 필수 칸을 빈 칸으로 막는다 · 저장하면 풀린다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await openLiveN5(page, {});
+  // FE 기준 빈 필수 칸(7222)을 채워 막힘을 없앤다
+  const empty = 'aplus:m7103/t7222';
+  await page.getByTestId(`aplus-review-editor-${empty}`).fill('Our Story');
+  const filled = slotPatch(page, 7222);
+  await page.getByTestId(`aplus-review-confirm-${empty}`).click();
+  await filled;
+  await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/);
+
+  // 서버만 아는 빈 필수 칸(7212 — FE 화면에는 문구가 있다)으로 확정을 거절한다
+  const flagged = 'aplus:m7102/t7212';
+  await page.evaluate((k) => window.sessionStorage.setItem(k, 'required-empty:7212'), CONFIRM_KEY);
+  const confirmReq = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/jobs/${MOCK_JOB_ID}/confirm`));
+  const refetch = page.waitForRequest((r) => r.method() === 'GET' && r.url().endsWith(`/jobs/${MOCK_JOB_ID}/aplus`));
+  await page.getByTestId('aplus-review-save').click();
+  await page.getByTestId('n5-review-continue').click();
+  await confirmReq;
+  await refetch;
+  // 필수 칸 공란은 기존 「공란」 목록(모듈 N -m)과 칸 경고로 보인다(차단 이유 줄에는 따로 싣지 않는 기존 구조 그대로)
+  await expect(page.getByTestId('aplus-review-block-row-aplus:m7102/t7212')).toContainText('모듈 2 -2');
+  await expect(page.getByTestId(`aplus-review-required-empty-${flagged}`)).toBeVisible();
+  await expect(page.getByTestId('aplus-review-save')).toHaveAttribute('data-blocked', /required-empty/);
+  // 일반 INVALID_STATE 안내로 바꾸지 않는다
+  await expect(page.getByTestId('aplus-live-confirm-error')).toHaveCount(0);
+
+  // 그 칸을 저장하면(revision 이 바뀌면) 서버가 다시 판단할 몫 — 막힘이 풀린다
+  await page.getByTestId(`aplus-review-editor-${flagged}`).fill('Pinhole Spicule');
+  const fixed = slotPatch(page, 7212);
+  await page.getByTestId(`aplus-review-confirm-${flagged}`).click();
+  await fixed;
+  await expect(page.getByTestId(`aplus-review-required-empty-${flagged}`)).toHaveCount(0);
+  await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/);
+});

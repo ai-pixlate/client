@@ -13,12 +13,14 @@ import {
   aplusIssueLocation,
   aplusLayoutDraftPatch,
   aplusSavedAdjustStart,
+  aplusServerRequiredEmpty,
+  readAplusRequiredSlotsEmpty,
   buildAplusLiveConfirmIssues,
   readAplusSavedLayout,
   replaceAplusModule,
   replaceAplusTextSlot,
 } from '../lib/aplus/live-review.ts';
-import { parseAplusPublicResult } from '../lib/aplus/public-response.ts';
+import { checkAplusRenderCompatibility, parseAplusPublicResult } from '../lib/aplus/public-response.ts';
 import { buildAplusPublicReviewModel } from '../lib/aplus/public-review.ts';
 import { aplusRequiredEmptyFields } from '../lib/aplus/review.ts';
 import { buildAplusModule } from '../lib/aplus/layout.ts';
@@ -139,6 +141,42 @@ const tolerant = buildAplusModule(spec, m7.module, m7.resolve, { tolerateEmptyRe
 check('렌더러: tolerateEmptyRequired — 빈 칸을 비운 채 그림 · 사진 요소 없음', tolerant.status === 'ok' && !tolerant.model.elements.some((e) => e.kind === 'image'), tolerant.status);
 const badLayout = buildAplusModule(spec, { ...m7.module, layout: 'single' }, m7.resolve, { tolerateEmptyRequired: true });
 check('렌더러: 다른 규격 오류(허용 밖 layout)는 옵션과 관계없이 그리지 않음', badLayout.status === 'spec_error');
+
+console.log('\n[BE 12-04 확정 정책 — 판 호환 · not-drawn 조건]');
+{
+  const BUNDLE = { specVersion: 'S', specSha256: 's', designVersion: 'D', designSha256: 'd', compatibleSpecVersions: ['S'], rendererVersion: 'R' };
+  const pins = (over = {}) => ({ specVersion: 'S', specSha256: 's', designVersion: 'D', designSha256: 'd', rendererVersion: 'R', ...over });
+  const rOnly = checkAplusRenderCompatibility(pins({ rendererVersion: 'R2' }), BUNDLE);
+  const dMis = checkAplusRenderCompatibility(pins({ rendererVersion: 'R2', designSha256: 'x' }), BUNDLE);
+  const unknown = checkAplusRenderCompatibility(pins({ specVersion: null }), BUNDLE);
+  check('렌더러 판만 다름 → mismatch · rendererOnly', rOnly.status === 'mismatch' && rOnly.rendererOnly === true, j(rOnly));
+  check('디자인도 다름 → rendererOnly false', dMis.status === 'mismatch' && dMis.rendererOnly === false);
+  check('판 고정 누락 → unknown(rendererOnly 없음)', unknown.status === 'unknown' && !unknown.rendererOnly);
+  const live = (c) => buildAplusPublicReviewModel(result, spec, c, [], { tolerateEmptyRequired: true, allowRendererOnlyMismatch: true }).modules.map((m) => m.server.renderBlocked);
+  check('실사용 N5: 렌더러 판만 다르면 그린다(renderBlocked 없음 → not-drawn 아님)', live(rOnly).every((b) => b === null), j(live(rOnly)));
+  check('실사용 N5: 디자인 불일치 · 판 정보 없음은 그대로 그리지 않는다', live(dMis).every((b) => b !== null) && live(unknown).every((b) => b !== null));
+  check('다른 화면(옵션 없음): 렌더러만 달라도 그리지 않는다(그대로)', buildAplusPublicReviewModel(result, spec, rOnly, [], { tolerateEmptyRequired: true }).modules.every((m) => m.server.renderBlocked !== null));
+  // 서버 render · 측정 상태는 그리기 여부에 쓰지 않는다
+  check('서버 render=null(측정 · 렌더 결과 없음)이어도 그린다(renderBlocked 없음)', result.modules.every((m) => m.render === null) && model.modules.every((m) => m.server.renderBlocked === null));
+  check('확정 차단: 판정 · 측정 대기가 없으면 not-drawn · measuring 없음', j(aplusLiveConfirmBlocks({ includedCount: 1, requiredEmptyCount: 0, judgingCount: 0, boundaryCount: 0, undrawnIncludedCount: 0, unmeasuredIncludedCount: 0, saving: false })) === '[]');
+}
+
+console.log('\n[A7 — 확정 409 aplus_required_slots_empty]');
+{
+  const e = (details, code = 'INVALID_STATE') => ({ code, details });
+  check('사유 · textSlotIds → id 목록', j(readAplusRequiredSlotsEmpty(e({ reason: 'aplus_required_slots_empty', textSlotIds: [5, 2] }))) === '[5,2]');
+  check('textSlotIds 형식이 다르면 빈 목록(사유는 A7)', j(readAplusRequiredSlotsEmpty(e({ reason: 'aplus_required_slots_empty', textSlotIds: 'x' }))) === '[]' && j(readAplusRequiredSlotsEmpty(e({ reason: 'aplus_required_slots_empty', textSlotIds: [1, 'a', 2.5] }))) === '[1]');
+  check('다른 INVALID_STATE 사유 · 사유 없음 → null(빈 필수 칸으로 단정하지 않음)', readAplusRequiredSlotsEmpty(e({ reason: 'check_not_settled' })) === null && readAplusRequiredSlotsEmpty(e(null)) === null);
+  check('다른 코드(ALL_SECTIONS_EXCLUDED) · null → null', readAplusRequiredSlotsEmpty(e({ reason: 'aplus_required_slots_empty' }, 'ALL_SECTIONS_EXCLUDED')) === null && readAplusRequiredSlotsEmpty(null) === null);
+  const mods = model.modules;
+  const t4 = mods.flatMap((m) => m.fields).find((f) => f.server?.textSlotId === 4);
+  const flagged = new Map([[4, t4.server.revision], [5, 1]]);
+  const already = new Set(aplusRequiredEmptyFields(model, spec, new Map()).map((x) => x.key));
+  const sr = aplusServerRequiredEmpty(mods, flagged, new Set(), already);
+  check('서버가 알린 칸 — FE 가 이미 센 칸(t5)은 빼고 t4 만 더한다', j(sr.map((x) => x.key)) === j(['aplus:m7103/t4']), j(sr));
+  check('그 뒤 저장해 revision 이 바뀌면 빠진다', aplusServerRequiredEmpty(mods, new Map([[4, t4.server.revision + 1]]), new Set(), already).length === 0);
+  check('모듈을 제외하면 빠진다', aplusServerRequiredEmpty(mods, flagged, new Set([7]), already).length === 0);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

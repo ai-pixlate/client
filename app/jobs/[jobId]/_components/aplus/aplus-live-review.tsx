@@ -32,7 +32,9 @@ import {
   aplusIssueLocation,
   aplusLiveConfirmBlocks,
   aplusLiveFieldIssue,
+  aplusServerRequiredEmpty,
   buildAplusLiveConfirmIssues,
+  readAplusRequiredSlotsEmpty,
   readAplusSavedLayout,
   replaceAplusModule,
   replaceAplusTextSlot,
@@ -185,7 +187,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const result = useMemo(() => (resultQuery.data === undefined ? null : parseAplusPublicResult(resultQuery.data)), [resultQuery.data]);
   const compatibility = useMemo(() => checkAplusRenderCompatibility(readAplusJobVersions((job as { aplus?: unknown }).aplus ?? null), RENDER_BUNDLE), [job]);
   const review = useMemo(
-    () => (result ? buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, blocksQuery.data ?? null, { tolerateEmptyRequired: true, acceptLayoutAdjust: true }) : null),
+    () => (result ? buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, blocksQuery.data ?? null, { tolerateEmptyRequired: true, acceptLayoutAdjust: true, allowRendererOnlyMismatch: true }) : null),
     [result, compatibility, blocksQuery.data],
   );
   const moduleBySlot = useMemo(() => new Map((result?.modules ?? []).map((m) => [m.position, m])), [result]);
@@ -337,7 +339,13 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const confirmBoundaryKeys = boundaryOf(true);
 
   // 필수 칸 — 확정 판단은 서버 저장값만(초안이 채웠어도 막는다). 칸 경고는 저장값 · 초안 어느 쪽이 비어도 보인다
-  const requiredEmptySaved = useMemo(() => (review ? aplusRequiredEmptyFields(review, APLUS_SPEC, new Map(), excludedSlots) : []), [review, excludedSlots]);
+  /** 확정 409 aplus_required_slots_empty 로 서버가 알린 칸(textSlotId → 그때 revision) — 저장 · 제외로 바뀌면 빠진다 */
+  const [serverRequiredEmpty, setServerRequiredEmpty] = useState<ReadonlyMap<number, number | null>>(new Map());
+  const requiredEmptySaved = useMemo(() => {
+    if (!review) return [];
+    const local = aplusRequiredEmptyFields(review, APLUS_SPEC, new Map(), excludedSlots);
+    return [...local, ...aplusServerRequiredEmpty(review.modules, serverRequiredEmpty, excludedSlots, new Set(local.map((r) => r.key)))];
+  }, [review, excludedSlots, serverRequiredEmpty]);
   const requiredEmptyDraft = useMemo(() => (review ? aplusRequiredEmptyFields(review, APLUS_SPEC, drafts, excludedSlots) : []), [review, drafts, excludedSlots]);
   const requiredEmptyByKey = new Map<string, 'saved' | 'draft'>([...requiredEmptyDraft.map((r) => [r.key, r.source] as const), ...requiredEmptySaved.map((r) => [r.key, 'saved' as const] as const)]);
 
@@ -714,6 +722,17 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
       if (parsed && isCheckNotSettledError(parsed)) {
         void queryClient.invalidateQueries({ queryKey: pixlateKeys.n5Blocks(jobId) });
         void refetchResult();
+        return;
+      }
+      const emptySlotIds = readAplusRequiredSlotsEmpty(parsed);
+      if (emptySlotIds) {
+        // A7(BE 12-04 회신) — 빈 필수 칸으로 거절. 최신 결과 판을 받아 저장값 기준 경고를 다시 그리고, 서버가 알린 칸은 그 revision 동안 빈 필수 칸으로 센다
+        setConfirmError(null);
+        await queryClient.refetchQueries({ queryKey: pixlateKeys.aplusResult(jobId), exact: true }).catch(() => undefined);
+        const fresh = parseAplusPublicResult(queryClient.getQueryData(pixlateKeys.aplusResult(jobId)));
+        const revisions = new Map((fresh?.modules ?? []).flatMap((m) => m.texts.flatMap((t) => (typeof t.textSlotId === 'number' ? [[t.textSlotId, t.revision] as const] : []))));
+        setServerRequiredEmpty(new Map(emptySlotIds.map((id: number) => [id, revisions.get(id) ?? null] as const)));
+        setShowBlocks(true);
         return;
       }
       if (parsed && isInvalidStateError(parsed)) {

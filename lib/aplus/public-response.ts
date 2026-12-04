@@ -373,7 +373,13 @@ export interface AplusRenderBundleVersions {
  * compatible = 이 FE 렌더러로 그린다 · mismatch = 판이 다르다(그리지 않음 · 대체 없음) · unknown = 판 정보가 없다(그리지 않음).
  * specMatches = 작업에 고정된 규격(specVersion · specSha256)이 FE 고정 사본과 같다 — 같을 때만 slots[position].name_ko 를 모듈 유형명으로 쓴다
  */
-export type AplusCompatibility = { status: 'compatible'; specMatches: true } | { status: 'mismatch' | 'unknown'; problems: string[]; specMatches: boolean };
+/**
+ * rendererOnly — 규격 · 디자인은 맞고 렌더러 판만 다르다. BE 12-04 회신: 렌더러 판 불일치만으로 N5 확정을 막지 않는다.
+ * 그때 실사용 N5 는 FE 렌더러로 미리보기를 그린다(buildAplusPublicReviewModel allowRendererOnlyMismatch). 다른 화면은 그대로 그리지 않는다
+ */
+export type AplusCompatibility =
+  | { status: 'compatible'; specMatches: true }
+  | { status: 'mismatch' | 'unknown'; problems: string[]; specMatches: boolean; rendererOnly?: boolean };
 
 export function checkAplusRenderCompatibility(v: AplusJobVersions, bundle: AplusRenderBundleVersions): AplusCompatibility {
   const absent = (Object.keys(v) as (keyof AplusJobVersions)[]).filter((k) => v[k] === null);
@@ -383,8 +389,9 @@ export function checkAplusRenderCompatibility(v: AplusJobVersions, bundle: Aplus
   if (v.specVersion !== bundle.specVersion || v.specSha256 !== bundle.specSha256) problems.push(`규격 ${v.specVersion} ≠ FE ${bundle.specVersion}(또는 sha256 다름)`);
   else if (!bundle.compatibleSpecVersions.includes(v.specVersion!)) problems.push(`디자인 판이 규격 ${v.specVersion} 과 호환되지 않음`);
   if (v.designVersion !== bundle.designVersion || v.designSha256 !== bundle.designSha256) problems.push(`디자인 ${v.designVersion} ≠ FE ${bundle.designVersion}(또는 sha256 다름)`);
+  const nonRenderer = problems.length;
   if (v.rendererVersion !== bundle.rendererVersion) problems.push(`렌더러 ${v.rendererVersion} ≠ FE ${bundle.rendererVersion}`);
-  return problems.length === 0 ? { status: 'compatible', specMatches: true } : { status: 'mismatch', problems, specMatches };
+  return problems.length === 0 ? { status: 'compatible', specMatches: true } : { status: 'mismatch', problems, specMatches, rendererOnly: nonRenderer === 0 };
 }
 
 // ---------------------------------------------------------------- 렌더 입력

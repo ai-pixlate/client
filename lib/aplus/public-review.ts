@@ -44,7 +44,11 @@ export function buildAplusPublicReviewModel(
    * 확정 차단(lib/aplus/review.ts)이 맡고, 빈 필수 이미지는 missingRequiredImages 로 알린다(서버 images[] 미제공 — A11).
    * 다른 규격 오류(템플릿 · 자리 · layout · mode · 항목 수)는 그대로 그리지 않는다. 기본 false — 개발 화면 동작 그대로
    */
-  options: { tolerateEmptyRequired?: boolean; acceptLayoutAdjust?: boolean } = {},
+  /**
+   * allowRendererOnlyMismatch(실제 작업 N5 · BE 12-04 회신) — 규격 · 디자인 판이 맞고 렌더러 판만 다르면 그대로 그린다
+   * (렌더러 판 불일치만으로 확정을 막지 않는다 — 그리지 않으면 「그리지 못한 모듈」로 확정이 막힌다). 판 정보 없음 · 규격/디자인 불일치는 그대로 그리지 않는다
+   */
+  options: { tolerateEmptyRequired?: boolean; acceptLayoutAdjust?: boolean; allowRendererOnlyMismatch?: boolean } = {},
 ): AplusReviewModel {
   const byId = new Map((blocks ?? []).flatMap((b) => (b.id == null ? [] : [[String(b.id), b] as const])));
   const modules: AplusReviewModule[] = [];
@@ -52,7 +56,8 @@ export function buildAplusPublicReviewModel(
 
   for (const m of result.modules) {
     const input = aplusPublicRenderInput(m, { acceptLayoutAdjust: options.acceptLayoutAdjust });
-    let renderBlocked: string | null = compatibility.status === 'compatible' ? null : `판 ${compatibility.status === 'mismatch' ? '불일치' : '정보 없음'} — ${compatibility.problems.join(' / ')}`;
+    const drawable = compatibility.status === 'compatible' || (options.allowRendererOnlyMismatch === true && compatibility.status === 'mismatch' && compatibility.rendererOnly === true);
+    let renderBlocked: string | null = drawable ? null : `판 ${compatibility.status === 'mismatch' ? '불일치' : '정보 없음'} — ${compatibility.problems.join(' / ')}`;
     if (!renderBlocked && !input.ok) renderBlocked = input.reason;
     const missingRequiredImages: string[] = [];
     if (!renderBlocked && input.ok) {

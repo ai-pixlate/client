@@ -4,7 +4,12 @@
  * - 캐시는 서버 응답(JSON) 그대로다. 슬롯 · 모듈 PATCH 성공 응답은 같은 id 항목만 바꿔 끼운다(다른 모듈 · 순서 · omittedPositions 는 그대로).
  * - 셀러 제외는 bucket 이다. state(ok · error)로 제외를 표현하지 않고, error 모듈을 자동으로 빼지 않는다.
  * - 확정 정책 = 원본 규격 N5 와 같다(PRD F-CFM-09 · PM 12-02 — A+ 별도 확정 정책 없음):
- *   막는 것 — 저장 중 · 포함 모듈 0개 · 포함 모듈의 빈 필수 칸(서버 저장값 기준) · 판정 중 · 이미지 경계 이탈 · 포함 모듈을 그리지 못함 · 확정 기준 미리보기 측정 전.
+ *   막는 것 — 저장 중 · 포함 모듈 0개 · 포함 모듈의 빈 필수 칸(서버 저장값 기준 + 서버가 확정에서 알린 칸) · 판정 중 · 이미지 경계 이탈 ·
+ *   포함 모듈을 그리지 못함 · 확정 기준 미리보기 측정 전.
+ *   「판정 중」은 칸 규칙 검사(check.state=in_progress — 원본 규격 check_not_settled 와 같은 계약)다. 서버 A+ 측정 · 자동 조판 상태가 아니다.
+ *   「그리지 못함」 · 「측정 전」은 FE 미리보기 상태다 — 서버 render(null · isCurrent) · 서버 측정 실패 · 최신 판정값 없음 · 자동 조판 호출 실패는
+ *   쓰지 않는다(BE 12-04 회신: 이것들만으로 확정을 막지 않는다). 렌더러 판만 다르면 FE 렌더러로 그린다(public-review allowRendererOnlyMismatch).
+ *   판 정보 없음(작업 판 고정 누락) · 규격/디자인 판 불일치는 FE 가 그릴 판을 모르므로 그리지 않는다(서버도 판 고정 누락은 409 INVALID_STATE).
  *   막지 않고 확인창 항목으로 — [확인]으로 저장하지 않은 번역문(서버에 저장된 이전 문장으로 들어간다) · 글끼리 겹침.
  *   배치(layoutAdjust) 초안은 [저장하러 가기]가 먼저 저장한다(원본 규격과 같다). 넘침 자체는 셀러에게 보이지 않는다.
  * - 확정 판단(경계 · 겹침 · 필수 칸)은 실제 확정에 쓰일 값 = 서버 저장 문구 + 저장(예정) 배치로 한다. 미저장 문구 초안으로 판단하지 않는다.
@@ -53,6 +58,39 @@ export const APLUS_LIVE_BLOCK_MESSAGES: Record<AplusLiveBlockReason, string> = {
   'not-drawn': '그리지 못한 모듈이 있어 저장할 수 없습니다.',
   measuring: '미리보기를 확인하고 있습니다. 잠시 뒤 다시 눌러 주세요.',
 };
+
+/**
+ * 확정 409 INVALID_STATE · details.reason = aplus_required_slots_empty(BE 12-04 회신 A7) → details.textSlotIds(정수만 · 형식이 다르면 빈 목록).
+ * 다른 오류 · 다른 INVALID_STATE 사유면 null — 다른 INVALID_STATE 를 빈 필수 칸으로 단정하지 않는다.
+ */
+export function readAplusRequiredSlotsEmpty(error: { code: string; details: Record<string, unknown> | null } | null): number[] | null {
+  if (error?.code !== 'INVALID_STATE' || error.details?.reason !== 'aplus_required_slots_empty') return null;
+  const ids = error.details.textSlotIds;
+  return Array.isArray(ids) ? ids.filter((v): v is number => typeof v === 'number' && Number.isInteger(v)) : [];
+}
+
+/**
+ * 서버가 확정에서 빈 필수 칸으로 알린 슬롯(textSlotId → 그때 revision) 중 아직 유효한 것. 그 뒤 슬롯을 저장해 revision 이 바뀌었거나
+ * 모듈을 제외했으면 빠진다(서버가 다시 판단한다). FE 가 이미 빈 칸으로 센 칸은 빼서 두 번 세지 않는다.
+ */
+export function aplusServerRequiredEmpty<F extends { key: string; server?: { textSlotId: unknown; revision: number | null } | undefined }>(
+  modules: readonly { slot: number; moduleNumber: number; fields: readonly (F & { number: number })[] }[],
+  flagged: ReadonlyMap<number, number | null>,
+  excludedSlots: ReadonlySet<number>,
+  alreadyCounted: ReadonlySet<string>,
+): { key: string; slot: number; moduleNumber: number; number: number; source: 'saved' }[] {
+  if (flagged.size === 0) return [];
+  return modules
+    .filter((m) => !excludedSlots.has(m.slot))
+    .flatMap((m) =>
+      m.fields
+        .filter((f) => {
+          const id = f.server?.textSlotId;
+          return typeof id === 'number' && flagged.has(id) && flagged.get(id) === (f.server?.revision ?? null) && !alreadyCounted.has(f.key);
+        })
+        .map((f) => ({ key: f.key, slot: m.slot, moduleNumber: m.moduleNumber, number: f.number, source: 'saved' as const })),
+    );
+}
 
 /** 칸 하나의 표시 — 경계 이탈이 겹침보다 먼저다(PM 12월 정책). 넘침 자체는 표시하지 않는다 */
 export function aplusLiveFieldIssue(boundary: boolean, overlap: boolean): 'imageBoundary' | 'textOverlap' | null {
