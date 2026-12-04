@@ -16,13 +16,14 @@ import {
 } from '@/app/jobs/[jobId]/_components/n6-result-view';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
 import type { AplusRenderModel } from '@/lib/aplus/layout';
+import { aplusAppliedToRenderLayout, readAplusAutoAdjust, resolveAplusAppliedLayout } from '@/lib/aplus/applied-layout';
 import { readAplusSavedLayout } from '@/lib/aplus/live-review';
 import { checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
 import { aplusPublicReviewKey, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
-import type { AplusSlotLayout } from '@/lib/aplus/slot-save';
+import { type AplusSlotLayout, checkAplusSlotBox } from '@/lib/aplus/slot-save';
 import { APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
 import { classifyAplusJob } from '@/lib/aplus/channel';
-import { isAplusLiveEnabled } from '@/lib/aplus/live-release';
+import { isAplusAutoAdjustEnabled, isAplusLiveEnabled } from '@/lib/aplus/live-release';
 import type { ApiJob } from '@/lib/api/n5-schema';
 import { useAplusResultQuery, useJobQuery, useMasterChannelSpecsQuery } from '@/lib/queries/pixlate';
 
@@ -97,18 +98,32 @@ function useIncludedModules(jobId: string, job: ApiJob) {
     const review = buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, null, { tolerateEmptyRequired: true, acceptLayoutAdjust: true });
     const included = new Set(result.modules.filter((m) => m.bucket !== 'exclude').map((m) => m.position));
     const layoutRaw = new Map<string, unknown>();
-    for (const m of result.modules) for (const t of m.texts) layoutRaw.set(aplusPublicReviewKey(m.moduleId, t.textSlotId), t.layoutAdjust);
+    const autoRaw = new Map<string, unknown>();
+    const withAuto = isAplusAutoAdjustEnabled();
+    for (const m of result.modules)
+      for (const t of m.texts) {
+        layoutRaw.set(aplusPublicReviewKey(m.moduleId, t.textSlotId), t.layoutAdjust);
+        if (withAuto) autoRaw.set(aplusPublicReviewKey(m.moduleId, t.textSlotId), t.autoAdjust);
+      }
     return review.modules
       .filter((m) => included.has(m.slot))
       .map((m) => {
         if (m.server?.renderBlocked) return { slot: m.slot, moduleNumber: m.moduleNumber, model: null as AplusRenderModel | null, resolve: m.resolve };
+        // N5 와 같은 적용 규칙(셀러 → 자동 → 템플릿 · 줄바꿈은 렌더 문구만 — lib/aplus/applied-layout.ts)
         const saved = new Map<string, AplusSlotLayout>();
+        const lineBreakPaths = new Set<string>();
         for (const f of m.fields) {
           const layout = readAplusSavedLayout(layoutRaw.get(f.key));
-          if (layout === undefined) return { slot: m.slot, moduleNumber: m.moduleNumber, model: null, resolve: m.resolve };
-          if (layout) saved.set(f.fieldPath, layout);
+          const auto = readAplusAutoAdjust(autoRaw.get(f.key), (b) => {
+            const c = checkAplusSlotBox(b);
+            return c.kind === 'ok' ? c.box : null;
+          });
+          if (layout === undefined || auto === undefined) return { slot: m.slot, moduleNumber: m.moduleNumber, model: null, resolve: m.resolve };
+          const render = aplusAppliedToRenderLayout(resolveAplusAppliedLayout(layout, auto));
+          if (render) saved.set(f.fieldPath, render);
+          if (auto?.lineBreakApplied) lineBreakPaths.add(f.fieldPath);
         }
-        const built = buildLiveModel(m, new Map(), () => saved);
+        const built = buildLiveModel(m, new Map(), () => saved, lineBreakPaths);
         return { slot: m.slot, moduleNumber: m.moduleNumber, model: built.ok ? built.model : null, resolve: m.resolve };
       });
   }, [result, compatibility]);

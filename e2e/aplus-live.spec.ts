@@ -237,3 +237,59 @@ test('4. 스위치가 꺼져 있으면(disabled) A+ 응답을 부르지 않고 �
   await expect(nextButton(page)).toHaveAttribute('aria-disabled', 'true');
   expect(aplusCalls).toEqual([]);
 });
+
+// 자동 조판값(autoAdjust)은 공개 계약 미게시라 Mock 스위치(pixlate:test:aplus-auto)로만 싣는다. C-1 저장 의미도 Mock 스위치(pixlate:test:aplus-c1)로만.
+const AUTO_KEY = 'pixlate:test:aplus-auto';
+const C1_KEY = 'pixlate:test:aplus-c1';
+const headlineFontPx = (page: Page) =>
+  page
+    .getByTestId('aplus-review-canvas-2')
+    .locator('[data-aplus-render-root] [data-field="headline"]')
+    .first()
+    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+
+async function openLiveN5(page: Page, keys: Record<string, string>) {
+  await withKeys(page, { [LIVE_KEY]: 'enabled', ...keys });
+  await fillN1WithAplus(page);
+  await submitN1WithoutSalesSite(page);
+  await expect(page.getByRole('button', { name: '이대로 진행' })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: '이대로 진행' }).click();
+  await expect(page.getByTestId('aplus-live-review')).toBeVisible({ timeout: 30_000 });
+}
+
+/** 2A 제목(자동 배율 0.9)을 [+] 두 번(0.05 씩 → 1.0) → [확인] 의 PATCH 본문 */
+async function stepHeadlineUp(page: Page) {
+  const key = 'aplus:m7101/t7201';
+  await page.getByTestId(`aplus-review-hit-${key}`).click();
+  await page.getByTestId('n5-font-scale-increase').click();
+  await page.getByTestId('n5-font-scale-increase').click();
+  const patch = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/aplus/text-slots/7201'));
+  await page.getByTestId(`aplus-review-confirm-${key}`).click();
+  return (await patch).postDataJSON();
+}
+
+test('6. 자동 조판값(Mock) — 셀러 → 자동 → 템플릿 적용 · 현행 저장은 1.0 = null · C-1 스위치면 1.0 을 그대로 보낸다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  // 스위치 없음 — 자동값을 읽지 않는다(기본 크기)
+  await openLiveN5(page, {});
+  const basePx = await headlineFontPx(page);
+
+  // 자동값 켬 · 현행 저장 의미 — 제목은 자동 0.9 로 그린다. [+] 로 1.0 이 되어도 현행 정규화(1.0 = null)라 저장값(null)과 같아
+  // fontScale 은 보내지 않는다(상자만) → 저장 뒤 다시 자동 0.9 로 그린다. 셀러가 1.0 으로 고정할 수 없는 현행 한계(C-1 이 푼다)
+  const auto = await page.context().newPage();
+  await openLiveN5(auto, { [AUTO_KEY]: 'on' });
+  expect(await headlineFontPx(auto)).toBeCloseTo(basePx * 0.9, 1);
+  const legacy = await stepHeadlineUp(auto);
+  expect('fontScale' in legacy.layoutAdjust).toBe(false);
+  await expect.poll(() => headlineFontPx(auto)).toBeCloseTo(basePx * 0.9, 1);
+  await auto.close();
+
+  // 자동값 + C-1 — 같은 조작이 fontScale 1.0(셀러 고정값)으로 간다. null(해제 = 자동 0.9 로 돌아감)과 다르다
+  const c1 = await page.context().newPage();
+  await openLiveN5(c1, { [AUTO_KEY]: 'on', [C1_KEY]: 'on' });
+  const sent = await stepHeadlineUp(c1);
+  expect(sent.layoutAdjust.fontScale).toBe(1);
+  // 저장 뒤에도 1.0(기본 크기)로 그린다 — 자동 0.9 로 돌아가지 않는다
+  await expect.poll(() => headlineFontPx(c1)).toBeCloseTo(basePx, 1);
+  await c1.close();
+});

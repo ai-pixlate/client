@@ -77,6 +77,8 @@ export interface AplusPublicText {
   edited: boolean;
   /** 셀러 배치 조정 — 계약 미확정. 값이 있으면 렌더를 막고 알린다(적용하지 않은 채 그리면 서버 결과와 달라진다) */
   layoutAdjust: unknown;
+  /** 시스템 자동 조판값 — 공개 계약 미게시(BE 7b009f2 AplusTextSlot 에 없음). 원값만 둔다 — 적용은 스위치(isAplusAutoAdjustEnabled)가 켜졌을 때만 */
+  autoAdjust: unknown;
   check: AplusPublicCheck | null;
   signals: AplusPublicSignal[];
 }
@@ -211,6 +213,7 @@ function readText(v: unknown, i: number, issues: string[]): AplusPublicText | nu
     revision: int(v.revision),
     edited: v.edited === true,
     layoutAdjust: v.layoutAdjust ?? null,
+    autoAdjust: v.autoAdjust ?? null,
     check: readCheck(v.check, where, issues),
     signals: readSignals(v.signals),
   };

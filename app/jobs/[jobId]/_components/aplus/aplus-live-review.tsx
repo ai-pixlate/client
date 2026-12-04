@@ -12,16 +12,25 @@ import { ZoomControls } from '@/app/jobs/[jobId]/_components/n5/n5-toolbar';
 import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
 import { aplusVisualDiagnostics } from '@/lib/aplus/diagnostics';
+import {
+  type AplusAutoAdjust,
+  type AplusLayoutSemantics,
+  aplusAdjustStart,
+  aplusAppliedToRenderLayout,
+  aplusLayoutDraftPatchFor,
+  applyAplusRenderTexts,
+  readAplusAutoAdjust,
+  resolveAplusAppliedLayout,
+} from '@/lib/aplus/applied-layout';
 import { aplusLayoutAdjustUnsupported, applyAplusSellerLayouts } from '@/lib/aplus/internal-render';
+import { isAplusAutoAdjustEnabled, isAplusSlotC1Enabled } from '@/lib/aplus/live-release';
 import { type AplusBox, type AplusRenderModel, buildAplusModule } from '@/lib/aplus/layout';
 import {
   APLUS_LIVE_BLOCK_MESSAGES,
   aplusAdjustableTextBox,
   aplusIssueLocation,
-  aplusLayoutDraftPatch,
   aplusLiveConfirmBlocks,
   aplusLiveFieldIssue,
-  aplusSavedAdjustStart,
   buildAplusLiveConfirmIssues,
   readAplusSavedLayout,
   replaceAplusModule,
@@ -31,7 +40,7 @@ import { aplusTextOverlaps } from '@/lib/aplus/overlap';
 import { type AplusPublicModule, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
 import { type AplusLayoutAdjust, type AplusReviewField, type AplusReviewKey, type AplusReviewModule, aplusRequiredEmptyFields, applyAplusTextEdits } from '@/lib/aplus/review';
-import { type AplusSlotLayout, type AplusSlotLayoutPatch, mergeAplusSlotLayout, planAplusSlotSave } from '@/lib/aplus/slot-save';
+import { type AplusSlotLayout, type AplusSlotLayoutPatch, checkAplusSlotBox, mergeAplusSlotLayout, planAplusSlotSave } from '@/lib/aplus/slot-save';
 import { APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
 import { createIdempotencyKey } from '@/lib/api/idempotency';
 import type { ApiJob, ApiReviewSignal } from '@/lib/api/n5-schema';
@@ -124,6 +133,8 @@ interface LiveModuleRender extends ModuleRender {
   /** 확정 기준 모델 — 저장하지 않은 문구 초안이 있는 모듈만(없으면 model 과 같다) */
   confirmModel: AplusRenderModel | null;
   hasTextDraft: boolean;
+  /** 칸 키 → 조작 시작값(셀러 → 자동 → 기본). C-1 저장 의미가 「시작값과 달라진 항목」을 고를 때 쓴다 */
+  starts?: Map<string, { bbox: AplusBox; fontScale: number }>;
 }
 
 /** 공개 모듈 → 화면 모델. layouts 를 내부 렌더와 같은 함수로 적용한다(A+ 결과 화면도 쓴다) */
@@ -131,13 +142,15 @@ export function buildLiveModel(
   m: AplusReviewModule,
   textEdits: ReadonlyMap<string, string>,
   layoutsFor: (baseModel: AplusRenderModel) => Map<string, AplusSlotLayout>,
+  /** 자동 줄바꿈 조정을 적용할 칸 경로(렌더 문구만 — 저장 문구 · 편집 원문은 그대로) */
+  lineBreakPaths: ReadonlySet<string> = new Set(),
 ): { ok: true; baseModel: AplusRenderModel; model: AplusRenderModel } | { ok: false; reason: string } {
   const keyOf = aplusReviewKeyOf(m);
   const built = buildAplusModule(APLUS_SPEC, applyAplusTextEdits(m.slot, m.module, textEdits, keyOf), m.resolve, { tolerateEmptyRequired: true });
   if (built.status !== 'ok') return { ok: false, reason: built.reason };
   const layouts = layoutsFor(built.model);
   const emptyTexts = new Set(m.fields.filter((f) => (textEdits.get(f.key) ?? f.text).trim() === '').map((f) => f.fieldPath));
-  const applied = applyAplusSellerLayouts({ layouts, emptyTexts }, built.model);
+  const applied = applyAplusSellerLayouts({ layouts, emptyTexts }, applyAplusRenderTexts(built.model, lineBreakPaths));
   if (!applied.ok) return { ok: false, reason: applied.detail };
   return { ok: true, baseModel: built.model, model: applied.model };
 }
@@ -187,6 +200,14 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     for (const m of result?.modules ?? []) for (const t of m.texts) out.set(aplusPublicReviewKey(m.moduleId, t.textSlotId), t.layoutAdjust);
     return out;
   }, [result]);
+  /** 칸 키 → 서버 autoAdjust 원값. 스위치가 꺼져 있으면(실제 API 모드 — 공개 계약 미게시) 읽지 않는다 */
+  const autoAdjustRaw = useMemo(() => {
+    const out = new Map<string, unknown>();
+    if (!isAplusAutoAdjustEnabled()) return out;
+    for (const m of result?.modules ?? []) for (const t of m.texts) out.set(aplusPublicReviewKey(m.moduleId, t.textSlotId), t.autoAdjust);
+    return out;
+  }, [result]);
+  const layoutSemantics: AplusLayoutSemantics = isAplusSlotC1Enabled() ? 'c1' : 'legacy';
 
   const renders: LiveModuleRender[] = useMemo(
     () =>
@@ -194,13 +215,21 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
         const empty = { savedLayouts: new Map(), defaultBoxes: new Map(), adjusts: new Map(), confirmModel: null, hasTextDraft: false };
         if (m.server?.renderBlocked) return { review: m, baseModel: null, model: null, reason: m.server.renderBlocked, ...empty };
         const savedLayouts = new Map<string, AplusSlotLayout>();
+        const autos = new Map<string, AplusAutoAdjust>();
         for (const f of m.fields) {
           const saved = readAplusSavedLayout(savedLayoutRaw.get(f.key));
           if (saved === undefined) return { review: m, baseModel: null, model: null, reason: `${f.fieldPath} 의 저장된 배치 값을 읽을 수 없습니다`, ...empty };
           if (saved) savedLayouts.set(f.key, saved);
+          const auto = readAplusAutoAdjust(autoAdjustRaw.get(f.key), (b) => {
+            const c = checkAplusSlotBox(b);
+            return c.kind === 'ok' ? c.box : null;
+          });
+          if (auto === undefined) return { review: m, baseModel: null, model: null, reason: `${f.fieldPath} 의 자동 조판 값을 읽을 수 없습니다`, ...empty };
+          if (auto) autos.set(f.key, auto);
         }
         const defaultBoxes = new Map<string, AplusBox>();
-        // 확정 기준 배치 = 저장값 ⊕ 배치 초안([저장하러 가기]가 먼저 저장한다)
+        const startOf = (key: string, box: AplusBox) => aplusAdjustStart(resolveAplusAppliedLayout(savedLayouts.get(key) ?? null, autos.get(key) ?? null), box);
+        // 확정 기준 배치 = (저장값 ⊕ 배치 초안) → 자동값 → 기본값. [저장하러 가기]가 초안을 먼저 저장한다
         const layoutsFor = (baseModel: AplusRenderModel) => {
           const out = new Map<string, AplusSlotLayout>();
           for (const f of m.fields) {
@@ -208,12 +237,16 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
             const box = aplusAdjustableTextBox(baseModel, f.fieldPath);
             if (box) defaultBoxes.set(f.key, box);
             const draft = layoutDrafts.get(f.key);
-            const effective = draft && box ? mergeAplusSlotLayout(saved, aplusLayoutDraftPatch(draft, saved, box)) : saved;
-            if (effective && (effective.box !== null || effective.fontScale !== null)) out.set(f.fieldPath, effective);
+            const seller = draft && box ? mergeAplusSlotLayout(saved, aplusLayoutDraftPatchFor(layoutSemantics, draft, saved, box, startOf(f.key, box))) : saved;
+            const render = aplusAppliedToRenderLayout(resolveAplusAppliedLayout(seller, autos.get(f.key) ?? null));
+            if (render) out.set(f.fieldPath, render);
           }
           return out;
         };
-        const preview = buildLiveModel(m, drafts, layoutsFor);
+        // 자동 줄바꿈은 저장 문구에만 — 문구를 고친 칸은 서버가 저장 때 해제한다(AI-16)
+        const lineBreakPaths = (textEdits: ReadonlyMap<string, string>) =>
+          new Set(m.fields.filter((f) => autos.get(f.key)?.lineBreakApplied && (textEdits.get(f.key) ?? f.text) === f.text).map((f) => f.fieldPath));
+        const preview = buildLiveModel(m, drafts, layoutsFor, lineBreakPaths(drafts));
         if (!preview.ok) return { review: m, baseModel: null, model: null, reason: preview.reason, ...empty };
         const adjusts = new Map<string, AplusLayoutAdjust>();
         for (const f of m.fields) {
@@ -221,17 +254,17 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           const draft = layoutDrafts.get(f.key);
           const saved = savedLayouts.get(f.key);
           if (draft) adjusts.set(f.key, draft);
-          else if (saved && box) adjusts.set(f.key, aplusSavedAdjustStart(saved, box));
+          else if (box && (saved || autos.has(f.key))) adjusts.set(f.key, startOf(f.key, box));
         }
         const hasTextDraft = m.fields.some((f) => drafts.has(f.key) && drafts.get(f.key) !== f.text);
         let confirmModel: AplusRenderModel | null = preview.model;
         if (hasTextDraft) {
-          const saved = buildLiveModel(m, new Map(), layoutsFor);
+          const saved = buildLiveModel(m, new Map(), layoutsFor, lineBreakPaths(new Map()));
           confirmModel = saved.ok ? saved.model : null;
         }
-        return { review: m, baseModel: preview.baseModel, model: preview.model, reason: null, savedLayouts, defaultBoxes, adjusts, confirmModel, hasTextDraft };
+        return { review: m, baseModel: preview.baseModel, model: preview.model, reason: null, savedLayouts, defaultBoxes, adjusts, confirmModel, hasTextDraft, starts: new Map([...defaultBoxes].map(([k, b]) => [k, startOf(k, b)])) };
       }),
-    [review, drafts, layoutDrafts, savedLayoutRaw],
+    [review, drafts, layoutDrafts, savedLayoutRaw, autoAdjustRaw, layoutSemantics],
   );
 
   /** 확정 기준 측정 — 문구 초안이 없는 모듈은 미리보기 측정 그대로, 있으면 숨긴 확정 기준 렌더의 측정 */
@@ -281,7 +314,8 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     const draft = layoutDrafts.get(f.key);
     const box = r.defaultBoxes.get(f.key);
     const saved = r.savedLayouts.get(f.key) ?? null;
-    const draftLayout: AplusSlotLayoutPatch | undefined = draft && box ? aplusLayoutDraftPatch(draft, saved, box) : undefined;
+    const start = r.starts?.get(f.key);
+    const draftLayout: AplusSlotLayoutPatch | undefined = draft && box && start ? aplusLayoutDraftPatchFor(layoutSemantics, draft, saved, box, start) : undefined;
     return planAplusSlotSave({ savedText: f.text, draftText: withText ? drafts.get(f.key) : undefined, savedLayout: saved, draftLayout, autoBox: null, defaultBox: box ?? CANVAS_BOX });
   };
   const isTextDirty = (f: AplusReviewField) => drafts.has(f.key) && drafts.get(f.key) !== f.text;

@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw';
 
-import { APLUS_LIVE_MOCK_FLAG_KEY } from '@/lib/aplus/live-release';
+import { APLUS_AUTO_ADJUST_MOCK_FLAG_KEY, APLUS_LIVE_MOCK_FLAG_KEY, APLUS_SLOT_C1_MOCK_FLAG_KEY } from '@/lib/aplus/live-release';
 import { MOCK_APLUS_CHANNEL_SPEC_ID, MOCK_APLUS_JOB_PINS, createMockAplusResult } from '@/lib/mock-api/aplus-live-fixtures';
 import { createMockIdempotencyStore, mockRequestFingerprint } from '@/lib/mock-api/idempotency-store';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
@@ -58,6 +58,22 @@ export function mockAplusJobOverride(): Record<string, unknown> | null {
 }
 
 type MockResult = ReturnType<typeof createMockAplusResult>;
+
+// 자동 조판값(autoAdjust) — 공개 계약 미게시. sessionStorage pixlate:test:aplus-auto = on 일 때만 응답 슬롯에 싣는다(BE 권장안 모양 {box?, fontScale, lineBreakApplied}).
+// 2A 제목은 자동 배율 0.9 · 첫 항목은 자동 상자(폭 줄임)+자동 줄바꿈. 문구를 저장하면 그 칸의 자동 줄바꿈만 해제한다(AI-16 — 서버 규칙을 흉내).
+const MOCK_AUTO: Record<number, { box: MockLayout['box']; fontScale: number | null; lineBreakApplied: boolean }> = {
+  7201: { box: null, fontScale: 0.9, lineBreakApplied: false },
+  7202: { box: { x: 515, y: 108, w: 160, h: 24 }, fontScale: null, lineBreakApplied: true },
+};
+const mockAutoLineBreakCleared = new Set<number>();
+const isMockSwitchOn = (key: string) => readKey(key) === 'on';
+function withMockAuto<T extends { textSlotId: number }>(t: T): T {
+  if (!isMockSwitchOn(APLUS_AUTO_ADJUST_MOCK_FLAG_KEY)) return t;
+  const auto = MOCK_AUTO[t.textSlotId];
+  if (!auto) return { ...t, autoAdjust: null };
+  return { ...t, autoAdjust: { ...auto, lineBreakApplied: auto.lineBreakApplied && !mockAutoLineBreakCleared.has(t.textSlotId) } };
+}
+const withMockAutoResult = (r: MockResult) => ({ ...r, modules: r.modules.map((m) => ({ ...m, texts: m.texts.map(withMockAuto) })) });
 let result: MockResult | null = null;
 const current = (): MockResult => (result ??= createMockAplusResult());
 const idempotency = createMockIdempotencyStore();
@@ -126,7 +142,8 @@ function mergeMockLayout(saved: MockLayout | null, patch: unknown): MockLayout |
   let fontScale = base.fontScale;
   if ('fontScale' in p) {
     if (p.fontScale === null) fontScale = null;
-    else if (isNum(p.fontScale) && p.fontScale > 0) fontScale = p.fontScale === 1 ? null : p.fontScale;
+    // 현행 서버는 1.0 을 null 로 정규화한다. C-1 스위치(pixlate:test:aplus-c1 = on)면 1.0 도 셀러 값으로 남긴다
+    else if (isNum(p.fontScale) && p.fontScale > 0) fontScale = p.fontScale === 1 && !isMockSwitchOn(APLUS_SLOT_C1_MOCK_FLAG_KEY) ? null : p.fontScale;
     else return 'invalid';
   }
   return box === null && fontScale === null ? null : { box, fontScale };
@@ -136,7 +153,7 @@ export const aplusLiveHandlers = [
   http.get('/jobs/:jobId/aplus', ({ params }) => {
     if (params.jobId !== MOCK_JOB_ID) return err(404, 'NOT_FOUND', 'job not found');
     if (mockAplusLiveMode() !== 'enabled') return HttpResponse.json({ resultId: null, omittedPositions: [], modules: [] });
-    return HttpResponse.json(current());
+    return HttpResponse.json(withMockAutoResult(current()));
   }),
 
   http.patch('/jobs/:jobId/aplus/text-slots/:textSlotId', async ({ params, request }) => {
@@ -162,14 +179,15 @@ export const aplusLiveHandlers = [
         layout = next;
       }
       const textChanged = 'text' in body && body.text !== t.text;
-      if (!textChanged && JSON.stringify(layout) === JSON.stringify(t.layoutAdjust)) return HttpResponse.json({ textSlot: t, rerenderTaskId: null });
+      if (!textChanged && JSON.stringify(layout) === JSON.stringify(t.layoutAdjust)) return HttpResponse.json({ textSlot: withMockAuto(t), rerenderTaskId: null });
       if (textChanged) {
         t.text = body.text as string;
         t.edited = true;
+        mockAutoLineBreakCleared.add(t.textSlotId);
       }
       t.layoutAdjust = layout;
       t.revision += 1;
-      return HttpResponse.json({ textSlot: t, rerenderTaskId: null });
+      return HttpResponse.json({ textSlot: withMockAuto(t), rerenderTaskId: null });
     });
   }),
 

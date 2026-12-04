@@ -28,3 +28,30 @@ export function isAplusLiveEnabled(): boolean {
   if (forced) return true;
   return APLUS_LIVE_SERVER_RELEASED;
 }
+
+/**
+ * A+ 슬롯 자동 조판값(autoAdjust — AI aplus-typeset/2 결과) 적용. BE 7b009f2 의 공개 A+ 응답(AplusTextSlot)에는 autoAdjust 가 없고
+ * 저장 구조(system.box 포함)도 미게시다 — 실제 API 모드에서는 읽지 않는다(false). Mock 은 sessionStorage 스위치가 'on' 일 때만
+ * 결과 판에 자동값을 싣고 N5 미리보기에 적용한다(lib/aplus/applied-layout.ts — 셀러 → 자동 → 템플릿, 배율은 대체).
+ */
+export const APLUS_AUTO_ADJUST_RELEASED = false;
+export const APLUS_AUTO_ADJUST_MOCK_FLAG_KEY = 'pixlate:test:aplus-auto';
+
+/**
+ * C-1(A+ 슬롯 셀러 조정 의미 전환 — fontScale 1.0 · 기본 상자 명시 = 고정 셀러 값, null = 해제). BE 는 「전환 대기」(7b009f2 README O3)라
+ * 실제 API 모드는 현행 정규화(1.0 → null)를 그대로 따른다(false). 원본 규격 블록에는 쓰지 않는다. Mock 은 스위치 'on' 일 때만 C-1 의미로 저장한다.
+ */
+export const APLUS_SLOT_C1_RELEASED = false;
+export const APLUS_SLOT_C1_MOCK_FLAG_KEY = 'pixlate:test:aplus-c1';
+
+function readMockSwitch(key: string): boolean {
+  if (!isApiMockingEnabled() || typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(key) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+export const isAplusAutoAdjustEnabled = () => APLUS_AUTO_ADJUST_RELEASED || readMockSwitch(APLUS_AUTO_ADJUST_MOCK_FLAG_KEY);
+export const isAplusSlotC1Enabled = () => APLUS_SLOT_C1_RELEASED || readMockSwitch(APLUS_SLOT_C1_MOCK_FLAG_KEY);
