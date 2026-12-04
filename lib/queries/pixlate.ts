@@ -38,6 +38,7 @@ import {
   completeExportDownload,
   saveJob,
   getLibrary,
+  getAplusResult,
   getMasterCountries,
   getMasterLanguages,
   getMasterCategories,
@@ -141,6 +142,8 @@ export const pixlateKeys = {
   masterChannelSpecs: () => ['pixlate', 'master', 'channel-specs'] as const,
   masterSalesSites: () => ['pixlate', 'master', 'sales-sites'] as const,
   brands: () => ['pixlate', 'brands'] as const,
+  /** A+ 결과 판(GET /jobs/{jobId}/aplus) — 계정이 바뀌면 app/providers.tsx 가 캐시 전체를 비운다 */
+  aplusResult: (jobId: string) => ['pixlate', 'job', jobId, 'aplus'] as const,
   brand: (brandId: number) => ['pixlate', 'brands', brandId] as const,
   brandLogos: (brandId: number) => ['pixlate', 'brands', brandId, 'logos'] as const,
 };
@@ -1064,6 +1067,18 @@ export function useSaveJobMutation(jobId: string) {
 // M1 — 보관함 카드 목록 (API-LIB-01, F-LST-02). DTO 해석은 lib/library/adapter.ts가
 // 맡고 이 hook은 원본 LibraryCard[]만 캐시한다(N5의 blocks/preview query와 같은 방식).
 // ─────────────────────────────────────────────
+
+/**
+ * A+ 결과 판 — 서버 응답(JSON)을 그대로 캐시한다. 슬롯 · 모듈 PATCH 응답으로 그 항목만 바꿔 끼우고(lib/aplus/live-review.ts),
+ * 화면이 parseAplusPublicResult 로 읽는다(형식 문제는 issues 로 남는다).
+ */
+export function useAplusResultQuery(jobId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: pixlateKeys.aplusResult(jobId),
+    queryFn: () => getAplusResult(jobId),
+    enabled,
+  });
+}
 
 export function useLibraryQuery(enabled = true, brandId: number | null = null) {
   return useQuery({

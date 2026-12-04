@@ -1,0 +1,698 @@
+'use client';
+
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+import { ModuleCanvas, ModuleTag, type ModuleRender, SourceCard, ZOOM_STEP, clampZoom, linkedSourceDetail } from '@/app/_components/aplus/review/aplus-review-screen';
+import { JobMetaTags } from '@/app/jobs/[jobId]/_components/job-meta-tags';
+import { BlockNumberBadge, CellFailureMessage } from '@/app/jobs/[jobId]/_components/n5/n5-panel';
+import { SignalRows } from '@/app/jobs/[jobId]/_components/n5/n5-section-status';
+import { ZoomControls } from '@/app/jobs/[jobId]/_components/n5/n5-toolbar';
+import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
+import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
+import { aplusVisualDiagnostics } from '@/lib/aplus/diagnostics';
+import { type AplusBox, buildAplusModule } from '@/lib/aplus/layout';
+import { APLUS_LIVE_BLOCK_MESSAGES, aplusLiveConfirmBlocks, aplusLiveFieldIssue, buildAplusTextSlotPatch, replaceAplusModule, replaceAplusTextSlot } from '@/lib/aplus/live-review';
+import { aplusTextOverlaps } from '@/lib/aplus/overlap';
+import { type AplusPublicModule, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
+import { aplusReviewKeyOf, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
+import { type AplusReviewField, type AplusReviewKey, aplusRequiredEmptyFields, applyAplusTextEdits } from '@/lib/aplus/review';
+import { APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
+import { createIdempotencyKey } from '@/lib/api/idempotency';
+import type { ApiJob, ApiReviewSignal } from '@/lib/api/n5-schema';
+import { ApiRequestError, patchAplusModule, patchAplusTextSlot } from '@/lib/api/pixlate';
+import { INSPECTION_BASIS_LABELS } from '@/lib/job/regulatory-class-labels';
+import {
+  buildAcknowledgedWarnings,
+  isAllSectionsExcludedError,
+  isCheckNotSettledError,
+  isInvalidStateError,
+  isN5VisibleBlock,
+  isRevisionConflict,
+  parseApiError,
+  toBlockViewModel,
+  toJobMetaViewModel,
+  toSignalBadges,
+} from '@/lib/n5/adapter';
+import {
+  pixlateKeys,
+  useAplusResultQuery,
+  useConfirmN5Mutation,
+  useMasterCategoriesQuery,
+  useMasterChannelSpecsQuery,
+  useMasterCountriesQuery,
+  useN5BlocksQuery,
+} from '@/lib/queries/pixlate';
+
+// ─────────────────────────────────────────────────────────────────
+// N5 — 실제 A+ 작업의 모듈 검수(A+ 1.2.0 실사용 연결). N5View 가 A+ 실사용 릴리스 범위(lib/aplus/live-release.ts)가 켜졌고
+// 작업이 A+ 작업(site + amazon_us_aplus 채널 — lib/aplus/channel.ts)일 때만 그린다. 원본 규격 N5 와 API 경로를 섞지 않는다.
+//
+// 데이터: GET /jobs/{jobId}/aplus(결과 판) · GET /jobs/{jobId}/blocks(출처 원문 — sourceBlockIds) · 작업 aplus(고정 판 5개).
+// 개발 fixture 를 쓰지 않는다. 판이 FE 렌더러와 맞지 않거나(정보 없음 포함) 모듈을 그릴 수 없으면 그리지 않고 확정을 막는다.
+//
+// 화면은 개발 검수 화면(app/_components/aplus/review)의 ModuleCanvas · ModuleTag · SourceCard 와 원본 규격 N5 의 번호 배지 ·
+// SignalRows · CellFailureMessage · ZoomControls 를 그대로 쓴다. 새 배지 · 토큰을 만들지 않는다.
+// - 번역문 [확인] = PATCH text-slots(text · revision · Idempotency-Key). 저장값(서버)과 초안(로컬)을 나눠 둔다.
+// - 모듈 [제외하기] · [되돌리기] = PATCH modules(action · revision). 원본 규격 N5 의 섹션 제외 표시(Figma 1821:49608 · 1898:45712 · 1860:48214)를 그대로 쓴다.
+// - 배치 조정(layoutAdjust)은 연결하지 않는다 — 손잡이 · 끌기 · [+][−] 를 그리지 않는다(남은 계약: 실제 지원 슬롯 · 자동 조판과의 적용 순서).
+// - 확정 = 원본 규격과 같은 POST /jobs/{jobId}/confirm. A+ 전용 확정 API 를 만들지 않는다.
+// - 「번역 전」 보기(대조용 원본)는 이번 범위에 넣지 않았다.
+// ─────────────────────────────────────────────────────────────────
+
+/** 이 FE 번들의 판 — 작업에 고정된 판(job.aplus)과 대조한다 */
+const RENDER_BUNDLE = {
+  specVersion: APLUS_SPEC_SOURCE.version,
+  specSha256: APLUS_SPEC_SOURCE.sha256,
+  designVersion: APLUS_DESIGN_SOURCE.version,
+  designSha256: APLUS_DESIGN_SOURCE.sha256,
+  compatibleSpecVersions: APLUS_DESIGN.compatibleSpecVersions,
+  rendererVersion: APLUS_RENDERER_VERSION,
+};
+
+const SAVE_FAILED = '저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
+const SAVE_CONFLICT = '다른 곳에서 먼저 바뀌어 최신 내용을 다시 불러왔습니다. 확인한 뒤 다시 저장해 주세요.';
+const NOT_EDITABLE = '지금은 이 작업을 수정할 수 없습니다. 작업 상태를 다시 확인해 주세요.';
+
+type SaveFailure = { kind: 'conflict' } | { kind: 'not-editable' } | { kind: 'failed'; message: string };
+
+function toSaveFailure(error: unknown): SaveFailure {
+  if (error instanceof ApiRequestError) {
+    const parsed = parseApiError(error.body);
+    if (parsed && isRevisionConflict(parsed)) return { kind: 'conflict' };
+    if (parsed && isInvalidStateError(parsed)) return { kind: 'not-editable' };
+    return { kind: 'failed', message: parsed?.message ?? SAVE_FAILED };
+  }
+  return { kind: 'failed', message: SAVE_FAILED };
+}
+
+const failureText = (f: SaveFailure) => (f.kind === 'conflict' ? SAVE_CONFLICT : f.kind === 'not-editable' ? NOT_EDITABLE : f.message);
+
+/** 결과 판 · 저장 · 확정 */
+export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) {
+  const queryClient = useQueryClient();
+  const resultQuery = useAplusResultQuery(jobId, true);
+  const blocksQuery = useN5BlocksQuery(jobId);
+  const countriesQuery = useMasterCountriesQuery();
+  const categoriesQuery = useMasterCategoriesQuery();
+  const channelSpecsQuery = useMasterChannelSpecsQuery();
+  const confirmMutation = useConfirmN5Mutation(jobId);
+
+  const result = useMemo(() => (resultQuery.data === undefined ? null : parseAplusPublicResult(resultQuery.data)), [resultQuery.data]);
+  const compatibility = useMemo(() => checkAplusRenderCompatibility(readAplusJobVersions((job as { aplus?: unknown }).aplus ?? null), RENDER_BUNDLE), [job]);
+  const review = useMemo(
+    () => (result ? buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, blocksQuery.data ?? null, { tolerateEmptyRequired: true }) : null),
+    [result, compatibility, blocksQuery.data],
+  );
+  const moduleBySlot = useMemo(() => new Map((result?.modules ?? []).map((m) => [m.position, m])), [result]);
+
+  const [drafts, setDrafts] = useState<Map<string, string>>(new Map());
+  const [zoom, setZoom] = useState(1);
+  const [selectedKey, setSelectedKey] = useState<AplusReviewKey | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
+  const [measuredBySlot, setMeasuredBySlot] = useState<Record<number, Record<string, AplusBox | null>>>({});
+  const [fieldErrors, setFieldErrors] = useState<Map<string, string>>(new Map());
+  const [moduleErrors, setModuleErrors] = useState<Map<number, string>>(new Map());
+  const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
+  const [savingModules, setSavingModules] = useState<Set<number>>(new Set());
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [showBlocks, setShowBlocks] = useState(false);
+  const overlayRefs = useRef(new Map<string, HTMLElement>());
+  const rowRefs = useRef(new Map<string, HTMLElement>());
+
+  const excludedSlots = useMemo(() => new Set((result?.modules ?? []).filter((m) => m.bucket === 'exclude').map((m) => m.position)), [result]);
+  const noAdjusts = useMemo(() => new Map(), []);
+
+  const renders: ModuleRender[] = useMemo(
+    () =>
+      (review?.modules ?? []).map((m) => {
+        if (m.server?.renderBlocked) return { review: m, baseModel: null, model: null, reason: m.server.renderBlocked };
+        const r = buildAplusModule(APLUS_SPEC, applyAplusTextEdits(m.slot, m.module, drafts, aplusReviewKeyOf(m)), m.resolve, { tolerateEmptyRequired: true });
+        if (r.status !== 'ok') return { review: m, baseModel: null, model: null, reason: r.reason };
+        return { review: m, baseModel: r.model, model: r.model, reason: null };
+      }),
+    [review, drafts],
+  );
+
+  // 같은 모듈 글끼리 겹침 — 제외 모듈은 보지 않는다
+  const textOverlaps = useMemo(
+    () =>
+      aplusTextOverlaps(
+        renders.flatMap((r) =>
+          r.model
+            ? [
+                {
+                  moduleNumber: r.review.moduleNumber,
+                  excluded: excludedSlots.has(r.review.slot),
+                  texts: r.review.fields.map((f) => ({ key: f.key, number: f.number, box: measuredBySlot[r.review.slot]?.[`text:${f.fieldPath}`] ?? null })),
+                },
+              ]
+            : [],
+        ),
+      ),
+    [renders, measuredBySlot, excludedSlots],
+  );
+
+  // 이미지(모듈 970×300) 경계 이탈 — FE 미리보기 측정(module_boundary). 공개 render 의 overflow 로 추정하지 않는다
+  const boundaryKeys = useMemo(() => {
+    const out = new Set<string>();
+    for (const r of renders) {
+      const measured = measuredBySlot[r.review.slot];
+      if (!r.model || !measured || excludedSlots.has(r.review.slot)) continue;
+      const keyOf = aplusReviewKeyOf(r.review);
+      for (const d of aplusVisualDiagnostics(r.model, measured)) if (d.code === 'module_boundary') out.add(keyOf(d.field));
+    }
+    return out;
+  }, [renders, measuredBySlot, excludedSlots]);
+
+  const requiredEmpty = useMemo(() => (review ? aplusRequiredEmptyFields(review, APLUS_SPEC, drafts, excludedSlots) : []), [review, drafts, excludedSlots]);
+  const requiredEmptyByKey = new Map(requiredEmpty.map((r) => [r.key, r.source]));
+
+  const fieldsOf = (slot: number) => review?.modules.find((m) => m.slot === slot)?.fields ?? [];
+  const includedModules = (review?.modules ?? []).filter((m) => !excludedSlots.has(m.slot));
+  const judgingCount = includedModules.flatMap((m) => m.fields).filter((f) => f.server?.check?.state === 'in_progress').length;
+  const unsavedKeys = (review?.modules ?? []).flatMap((m) => m.fields).filter((f) => drafts.has(f.key) && drafts.get(f.key) !== f.text);
+  const blocks = aplusLiveConfirmBlocks({
+    includedCount: includedModules.length,
+    requiredEmptyCount: requiredEmpty.length,
+    judgingCount,
+    boundaryCount: boundaryKeys.size,
+    undrawnIncludedCount: renders.filter((r) => !r.model && !excludedSlots.has(r.review.slot)).length,
+    unsavedCount: unsavedKeys.length,
+    saving: savingKeys.size > 0 || savingModules.size > 0 || confirmMutation.isPending,
+  });
+
+  const onMeasured = useCallback((slot: number, m: Record<string, AplusBox | null>) => setMeasuredBySlot((prev) => ({ ...prev, [slot]: m })), []);
+
+  const refetchResult = () => queryClient.invalidateQueries({ queryKey: pixlateKeys.aplusResult(jobId) });
+
+  const selectField = (key: AplusReviewKey, from: 'left' | 'right') => {
+    setSelectedKey(key);
+    setSelectedSlot(review?.modules.find((m) => m.fields.some((f) => f.key === key))?.slot ?? null);
+    const target = from === 'left' ? rowRefs.current.get(key) : overlayRefs.current.get(key);
+    target?.scrollIntoView({ block: 'nearest' });
+  };
+  const selectModule = (slot: number, from: 'left' | 'right') => {
+    setSelectedSlot(slot);
+    setSelectedKey((key) => (key && fieldsOf(slot).some((f) => f.key === key) ? key : null));
+    const testId = from === 'left' ? `aplus-review-group-${slot}` : `aplus-review-module-${slot}`;
+    document.querySelector(`[data-testid="${testId}"]`)?.scrollIntoView({ block: 'nearest' });
+  };
+
+  const setMapEntry = <K, V>(setter: React.Dispatch<React.SetStateAction<Map<K, V>>>, key: K, value: V | null) =>
+    setter((prev) => {
+      const next = new Map(prev);
+      if (value === null) next.delete(key);
+      else next.set(key, value);
+      return next;
+    });
+  const setFlag = <K,>(setter: React.Dispatch<React.SetStateAction<Set<K>>>, key: K, on: boolean) =>
+    setter((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+
+  /** 번역문 [확인] — 바뀐 글만 저장한다. 결과를 알 수 없으면(연결 끊김) 같은 키 · 같은 본문으로 한 번 다시 보낸다 */
+  const saveText = useMutation({
+    mutationFn: async ({ textSlotId, body }: { key: string; textSlotId: number; body: { text: string; revision: number } }) => {
+      const idempotencyKey = createIdempotencyKey();
+      if (!idempotencyKey) throw new Error(SAVE_FAILED);
+      try {
+        return await patchAplusTextSlot(jobId, textSlotId, body, { idempotencyKey, timeoutMs: 30_000 });
+      } catch (error) {
+        if (error instanceof ApiRequestError) throw error;
+        return await patchAplusTextSlot(jobId, textSlotId, body, { idempotencyKey, timeoutMs: 30_000 });
+      }
+    },
+    onMutate: ({ key }) => {
+      setFlag(setSavingKeys, key, true);
+      setMapEntry(setFieldErrors, key, null);
+    },
+    onSuccess: (res, { key, body }) => {
+      const next = res.replayed ? null : replaceAplusTextSlot(queryClient.getQueryData(pixlateKeys.aplusResult(jobId)), res.data.textSlot);
+      if (next) queryClient.setQueryData(pixlateKeys.aplusResult(jobId), next);
+      else void refetchResult();
+      // 보낸 글 그대로인 초안만 지운다(저장 중에 더 고친 글은 남긴다)
+      setDrafts((prev) => {
+        if (prev.get(key) !== body.text) return prev;
+        const nextDrafts = new Map(prev);
+        nextDrafts.delete(key);
+        return nextDrafts;
+      });
+    },
+    onError: (error, { key }) => {
+      const failure = toSaveFailure(error);
+      setMapEntry(setFieldErrors, key, failureText(failure));
+      // 충돌 · 상태 오류 · 결과 불명 — 서버 정본을 다시 받는다. 초안은 지우지 않는다
+      void refetchResult();
+      if (failure.kind === 'not-editable') void queryClient.invalidateQueries({ queryKey: pixlateKeys.job(jobId), exact: true });
+    },
+    onSettled: (_r, _e, { key }) => setFlag(setSavingKeys, key, false),
+  });
+
+  /** 모듈 [제외하기] · [되돌리기] — bucket 만 바뀐다(문구 · 배치 · state 그대로). 응답은 모듈 전체 */
+  const patchModule = useMutation({
+    mutationFn: async ({ moduleId, body }: { slot: number; moduleId: number; body: { action: 'exclude' | 'restore'; revision: number } }) => {
+      const idempotencyKey = createIdempotencyKey();
+      if (!idempotencyKey) throw new Error(SAVE_FAILED);
+      try {
+        return await patchAplusModule(jobId, moduleId, body, { idempotencyKey, timeoutMs: 30_000 });
+      } catch (error) {
+        if (error instanceof ApiRequestError) throw error;
+        return await patchAplusModule(jobId, moduleId, body, { idempotencyKey, timeoutMs: 30_000 });
+      }
+    },
+    onMutate: ({ slot }) => {
+      setFlag(setSavingModules, slot, true);
+      setMapEntry(setModuleErrors, slot, null);
+      setConfirmError(null);
+    },
+    onSuccess: (res) => {
+      const next = res.replayed ? null : replaceAplusModule(queryClient.getQueryData(pixlateKeys.aplusResult(jobId)), res.data);
+      if (next) queryClient.setQueryData(pixlateKeys.aplusResult(jobId), next);
+      else void refetchResult();
+    },
+    onError: (error, { slot }) => {
+      const failure = toSaveFailure(error);
+      setMapEntry(setModuleErrors, slot, failureText(failure));
+      void refetchResult();
+    },
+    onSettled: (_r, _e, { slot }) => setFlag(setSavingModules, slot, false),
+  });
+
+  const toggleModule = (m: AplusPublicModule) => {
+    if (typeof m.moduleId !== 'number' || m.revision === null || savingModules.has(m.position)) return;
+    patchModule.mutate({ slot: m.position, moduleId: m.moduleId, body: { action: m.bucket === 'exclude' ? 'restore' : 'exclude', revision: m.revision } });
+  };
+
+  const confirmText = (field: AplusReviewField) => {
+    const draft = drafts.get(field.key);
+    const slotId = field.server?.textSlotId;
+    if (draft === undefined || typeof slotId !== 'number') return;
+    const body = buildAplusTextSlotPatch({ text: field.text, revision: field.server?.revision ?? null }, draft);
+    if (!body) {
+      setMapEntry<string, string>(setDrafts, field.key, null);
+      return;
+    }
+    saveText.mutate({ key: field.key, textSlotId: slotId, body });
+  };
+
+  async function handleConfirm() {
+    if (blocks.length > 0) {
+      setShowBlocks(true);
+      return;
+    }
+    setConfirmError(null);
+    try {
+      const visible = (blocksQuery.data ?? []).filter(isN5VisibleBlock).map(toBlockViewModel);
+      await confirmMutation.mutateAsync({ acknowledgedWarnings: buildAcknowledgedWarnings(visible) });
+      // 화면 전환은 재조회한 작업 currentStep 으로 page.tsx 가 정한다(원본 규격과 같다)
+    } catch (error) {
+      const parsed = error instanceof ApiRequestError ? parseApiError(error.body) : null;
+      if (parsed && isAllSectionsExcludedError(parsed)) {
+        setConfirmError(APLUS_LIVE_BLOCK_MESSAGES['all-excluded']);
+        void refetchResult();
+        return;
+      }
+      if (parsed && isCheckNotSettledError(parsed)) {
+        void queryClient.invalidateQueries({ queryKey: pixlateKeys.n5Blocks(jobId) });
+        void refetchResult();
+        return;
+      }
+      if (parsed && isInvalidStateError(parsed)) {
+        // 빈 필수 슬롯 등 서버 확정 조건 — 세부 사유 필드는 아직 확정되지 않아 읽지 않는다. 최신 결과 판 · 블록을 다시 받아 경고를 저장값 기준으로 다시 그린다
+        setConfirmError('지금 상태로는 저장할 수 없습니다. 최신 내용을 다시 불러왔으니 표시된 항목을 확인해 주세요.');
+        void refetchResult();
+        void queryClient.invalidateQueries({ queryKey: pixlateKeys.n5Blocks(jobId) });
+        return;
+      }
+      setConfirmError(parsed?.message ?? (error instanceof Error ? error.message : '저장하지 못했습니다.'));
+    }
+  }
+
+  const jobMeta = toJobMetaViewModel(job, countriesQuery.data ?? [], categoriesQuery.data ?? [], INSPECTION_BASIS_LABELS, channelSpecsQuery.data ?? [], OTC_MONOGRAPH_NAMES);
+
+  if (resultQuery.isLoading) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-white">
+        <span className="text-sm text-gray-400">검수 데이터를 불러오는 중...</span>
+      </div>
+    );
+  }
+  if (resultQuery.isError || !result || !review) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-white">
+        <p data-testid="aplus-live-load-error" className="text-sm text-red-500">
+          A+ 결과를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.
+        </p>
+      </div>
+    );
+  }
+
+  const confirmBlocked = blocks.length > 0;
+
+  return (
+    <div className="flex h-full min-h-0 w-full bg-white" data-testid="aplus-live-review">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 gap-[clamp(24px,calc((100vw_-_1440px)_*_0.06_+_24px),52px)] pr-[clamp(32px,calc((100vw_-_1440px)_*_0.06_+_32px),60px)] pl-[clamp(0px,calc(6.25vw_-_80px),40px)]">
+        {/* 왼쪽 작업 영역(회색 workspace) */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#f5f5f5] pt-[96px]">
+          <div className="flex shrink-0 items-start justify-between gap-4 pr-6 pl-8">
+            <JobMetaTags meta={jobMeta} testId="aplus-live-job-meta" />
+            <div className="pt-2">
+              <ZoomControls
+                zoom={zoom}
+                onZoomIn={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+                onZoomOut={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+                onSetZoom={(z) => setZoom(clampZoom(z))}
+              />
+            </div>
+          </div>
+          <div data-testid="aplus-review-scroll-translated" className="pix-hover-scroll min-h-0 flex-1 overflow-auto px-12 pt-6 pb-24">
+            <div className="flex flex-col gap-4">
+              {result.resultId === null && (
+                <p data-testid="aplus-live-no-result" className="text-[13px] text-[#707070]">
+                  아직 만들어진 A+ 결과가 없습니다.
+                </p>
+              )}
+              {renders.map((r) => {
+                const server = moduleBySlot.get(r.review.slot);
+                const excluded = excludedSlots.has(r.review.slot);
+                const busy = savingModules.has(r.review.slot);
+                return (
+                  <div key={r.review.slot} className="flex flex-col gap-1">
+                    <ModuleCanvas
+                      render={r}
+                      zoom={zoom}
+                      measured={measuredBySlot[r.review.slot]}
+                      adjusts={noAdjusts}
+                      onMeasured={onMeasured}
+                      selectedKey={selectedKey}
+                      selectedSlot={selectedSlot}
+                      onSelectField={(k) => selectField(k, 'left')}
+                      onClearSelection={() => setSelectedKey(null)}
+                      onSelectModule={(slot) => selectModule(slot, 'left')}
+                      onAdjust={() => {}}
+                      registerOverlay={(k, el) => (el ? overlayRefs.current.set(k, el) : overlayRefs.current.delete(k))}
+                      layoutEditable={false}
+                      interactive={!excluded}
+                      showServerStatus={false}
+                      canvasOverlay={
+                        server && excluded ? (
+                          // 원본 규격 N5 섹션 제외와 같은 표시(Figma 1821:49608 · 되돌리기 카드 1898:45712) — 렌더 결과는 흐리게 그대로 둔다
+                          <div
+                            key="excluded"
+                            data-testid={`aplus-live-module-excluded-${r.review.slot}`}
+                            className="absolute inset-0 z-[6] flex items-center justify-center overflow-hidden"
+                            style={{ backgroundColor: 'rgba(112, 112, 112, 0.24)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
+                          >
+                            <div className="flex w-max flex-col items-stretch gap-3 rounded-[4px] bg-white px-7 pt-4 pb-3 leading-[normal]">
+                              <p className="text-center text-[20px] font-semibold tracking-[-0.4px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
+                              <button
+                                type="button"
+                                data-testid={`aplus-live-module-restore-${r.review.slot}`}
+                                disabled={busy}
+                                aria-busy={busy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleModule(server);
+                                }}
+                                className="flex h-[30px] items-center justify-center rounded-[4px] bg-[#171717] px-5 text-[12px] tracking-[-0.24px] whitespace-nowrap text-white disabled:cursor-not-allowed disabled:bg-[#f5f5f5] disabled:text-[#999]"
+                              >
+                                되돌리기
+                              </button>
+                            </div>
+                          </div>
+                        ) : server ? (
+                          // Figma 1860:48214 — 오른쪽 위 12 · 흰 바탕 radius 4. 마우스를 올렸거나 포커스가 있을 때만 보인다
+                          <div key="exclude-action" className="absolute top-3 right-3 z-[30] opacity-0 transition-opacity group-focus-within/module:opacity-100 group-hover/module:opacity-100">
+                            <button
+                              type="button"
+                              data-testid={`aplus-live-module-exclude-${r.review.slot}`}
+                              disabled={busy}
+                              aria-busy={busy}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleModule(server);
+                              }}
+                              className="flex h-[30px] items-center justify-center rounded-[4px] bg-white px-5 text-[12px] leading-[normal] tracking-[-0.24px] whitespace-nowrap text-[#171717] disabled:cursor-not-allowed disabled:text-[#999]"
+                            >
+                              제외하기
+                            </button>
+                          </div>
+                        ) : null
+                      }
+                    />
+                    {r.model && !excluded && r.review.server && r.review.server.missingRequiredImages.length > 0 && (
+                      // 공개 응답 images[] 는 아직 늘 빈 배열이다(A11 미확정) — 사진을 지어내지 않고 비운 채 그린 사실만 알린다
+                      <p data-testid={`aplus-live-module-images-missing-${r.review.slot}`} className="text-[11px] leading-[normal] text-[#999]">
+                        이미지를 아직 받지 못해 사진 자리를 비워 두었습니다.
+                      </p>
+                    )}
+                    {moduleErrors.get(r.review.slot) && (
+                      <p role="alert" data-testid={`aplus-live-module-error-${r.review.slot}`} className="text-[11px] text-red-500">
+                        {moduleErrors.get(r.review.slot)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              {review.invalidSlots.map((s) => (
+                <p key={s.slot} data-testid={`aplus-review-invalid-${s.slot}`} className="text-[12px] text-red-500">
+                  모듈을 그릴 수 없습니다.
+                </p>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* 오른쪽 패널 — 원본 규격 N5Panel 과 같은 폭 · 여백 */}
+        <div
+          data-testid="aplus-review-panel"
+          className="flex h-full w-[var(--n5-panel-width)] shrink-0 flex-col pt-[calc(72px+clamp(16px,2.22vh,24px))] pb-[clamp(32px,5.56vh,60px)] [--n5-panel-width:clamp(360px,calc(100vw_-_1007px),433px)]"
+        >
+          <div className="flex shrink-0 items-center justify-between pb-[clamp(16px,2.59vh,28px)]">
+            <h2 className="text-[18px] leading-[normal] font-medium tracking-[-0.03em] text-[#171717]">번역문 확인 및 수정</h2>
+          </div>
+          <div className="relative flex min-h-0 flex-1">
+            <div className="pix-hover-scroll -mr-1.5 min-h-0 flex-1 overflow-auto">
+              <div className="flex w-[var(--n5-panel-width)] min-w-0 flex-col gap-6 pb-[72px] break-words">
+                {renders.map((r) => {
+                  const excluded = excludedSlots.has(r.review.slot);
+                  return (
+                    <section
+                      key={r.review.slot}
+                      data-testid={`aplus-review-group-${r.review.slot}`}
+                      data-excluded={excluded || undefined}
+                      className={`flex flex-col transition-opacity ${excluded ? 'opacity-40' : ''}`}
+                    >
+                      <div className="sticky top-0 z-10 flex items-center gap-3 bg-white pb-4">
+                        <ModuleTag n={r.review.moduleNumber} selected={selectedSlot === r.review.slot} onSelect={() => selectModule(r.review.slot, 'right')} testId={`aplus-review-group-tag-${r.review.slot}`} />
+                        {r.review.displayName && (
+                          <p data-testid={`aplus-review-group-name-${r.review.slot}`} className="text-[16px] leading-[normal] tracking-[-0.03em] text-[#171717]">
+                            {r.review.displayName}
+                          </p>
+                        )}
+                      </div>
+                      <ul className="flex flex-col gap-6">
+                        {r.review.fields.map((f) => (
+                          <LiveFieldRow
+                            key={f.key}
+                            field={f}
+                            value={drafts.get(f.key) ?? f.text}
+                            disabled={excluded}
+                            saving={savingKeys.has(f.key)}
+                            error={fieldErrors.get(f.key) ?? null}
+                            requiredEmpty={excluded ? null : (requiredEmptyByKey.get(f.key) ?? null)}
+                            issue={excluded ? null : aplusLiveFieldIssue(boundaryKeys.has(f.key), textOverlaps.has(f.key))}
+                            selected={selectedKey === f.key}
+                            onSelect={() => selectField(f.key, 'right')}
+                            onChange={(text) => setMapEntry<string, string>(setDrafts, f.key, text)}
+                            onConfirm={() => confirmText(f)}
+                            registerRow={(el) => (el ? rowRefs.current.set(f.key, el) : rowRefs.current.delete(f.key))}
+                          />
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
+            <div aria-hidden="true" className="pointer-events-none absolute right-0 bottom-0 left-0 h-[72px] bg-gradient-to-b from-white/0 to-white" />
+          </div>
+          <div className="flex shrink-0 flex-col gap-1">
+            {/* 저장 차단 안내 — 원본 규격 N5 와 같은 행. 필수 칸 공란은 칸마다 한 줄 */}
+            {requiredEmpty.length > 0 && (
+              <div data-testid="aplus-review-block-notice" role="status" className="mb-2 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
+                {requiredEmpty.map((r) => (
+                  <div key={r.key} data-testid={`aplus-review-block-row-${r.key}`} className="flex items-center gap-4 text-[12px]">
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span className="w-[44px] shrink-0 font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]">
+                        모듈 {r.moduleNumber} -{r.number}
+                      </span>
+                      <span className="w-[120px] shrink-0 tracking-[-0.24px] text-[#ff6a38]">공란</span>
+                    </div>
+                    <span className="min-w-0 font-light tracking-[-0.48px] break-keep text-[#171717]">
+                      필수 번역문이 비어 있습니다.
+                      <br />
+                      입력하거나 모듈을 제외해 주세요
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {showBlocks && blocks.filter((b) => b !== 'required-empty').length > 0 && (
+              <ul data-testid="aplus-live-block-reasons" role="status" className="mb-2 flex flex-col gap-1">
+                {blocks
+                  .filter((b) => b !== 'required-empty')
+                  .map((b) => (
+                    <li key={b} data-testid={`aplus-live-block-${b}`} className="text-[12px] leading-[normal] font-light tracking-[-0.48px] text-[#171717]">
+                      {APLUS_LIVE_BLOCK_MESSAGES[b]}
+                    </li>
+                  ))}
+              </ul>
+            )}
+            {confirmError && (
+              <p role="alert" data-testid="aplus-live-confirm-error" className="mb-2 text-[12px] text-red-500">
+                {confirmError}
+              </p>
+            )}
+            <button
+              type="button"
+              data-testid="aplus-review-save"
+              data-blocked={confirmBlocked ? blocks.join(' ') : undefined}
+              aria-disabled={confirmBlocked || undefined}
+              disabled={confirmMutation.isPending}
+              onClick={() => void handleConfirm()}
+              className={`h-[45px] w-full rounded-[6px] text-[14px] font-medium tracking-[-0.03em] ${confirmBlocked ? 'bg-[#f5f5f5] text-[#999]' : 'bg-[#171717] text-white'}`}
+            >
+              {confirmMutation.isPending ? '저장하는 중…' : '저장하러 가기'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 오른쪽 — 칸 하나(번호 · 판정 배지 · 번역문 칸 · [확인] · 연결 원문 카드) */
+function LiveFieldRow({
+  field,
+  value,
+  disabled,
+  saving,
+  error,
+  requiredEmpty,
+  issue,
+  selected,
+  onSelect,
+  onChange,
+  onConfirm,
+  registerRow,
+}: {
+  field: AplusReviewField;
+  value: string;
+  disabled: boolean;
+  saving: boolean;
+  error: string | null;
+  requiredEmpty: 'saved' | 'draft' | null;
+  issue: 'imageBoundary' | 'textOverlap' | null;
+  selected: boolean;
+  onSelect: () => void;
+  onChange: (text: string) => void;
+  onConfirm: () => void;
+  registerRow: (el: HTMLElement | null) => void;
+}) {
+  const server = field.server;
+  const dirty = value !== field.text;
+  // 칸 signals 는 check.state=settled 일 때만 최신 판정으로 보인다(지금 서버는 늘 빈 배열)
+  const badges = server?.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[]) : [];
+  return (
+    <li ref={registerRow} data-testid={`aplus-review-field-${field.key}`} data-selected={selected || undefined} className="relative flex scroll-mt-12 scroll-mb-[72px] flex-col gap-1">
+      <div className="mb-1 flex items-center justify-between">
+        <BlockNumberBadge index={field.number} isSelected={selected} />
+        {dirty && (
+          <span role="status" data-testid={`aplus-review-unsaved-${field.key}`} className="text-[12px] leading-[normal] tracking-[-0.24px] text-[#ff6a38]">
+            저장하지 않은 수정
+          </span>
+        )}
+      </div>
+      {badges.length > 0 && (
+        <div data-testid={`aplus-review-translation-signals-${field.key}`} className="mt-2 mb-1">
+          <SignalRows badges={badges} testIdPrefix={`aplus-review-signal-${field.key}`} />
+        </div>
+      )}
+      <div onClick={onSelect} className={`rounded-[6px] bg-[#f5f5f5] p-5 ${selected ? 'outline outline-1 outline-[#ff6a38]' : ''}`}>
+        <textarea
+          data-testid={`aplus-review-editor-${field.key}`}
+          aria-label={`${field.number}번 칸 번역문`}
+          value={value}
+          disabled={disabled}
+          placeholder="번역문을 입력해 주세요."
+          aria-invalid={requiredEmpty ? true : undefined}
+          onChange={(e) => onChange(e.target.value)}
+          onFocus={onSelect}
+          rows={3}
+          className="block w-full resize-none bg-transparent text-[16px] leading-[normal] tracking-[-0.03em] text-[#171717] outline-none placeholder:text-[#999] disabled:cursor-not-allowed [field-sizing:content]"
+        />
+        <div className="mt-[60px] flex items-end justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-1">
+            {requiredEmpty && (
+              <span data-testid={`aplus-review-required-empty-${field.key}`} data-source={requiredEmpty}>
+                <CellFailureMessage kind="requiredEmpty" />
+              </span>
+            )}
+            {issue === 'imageBoundary' && (
+              <span data-testid={`aplus-review-boundary-${field.key}`}>
+                <CellFailureMessage kind="imageBoundary" />
+              </span>
+            )}
+            {issue === 'textOverlap' && (
+              <span data-testid={`aplus-review-overlap-${field.key}`}>
+                <CellFailureMessage kind="textOverlap" />
+              </span>
+            )}
+            {server?.check?.state === 'failed' && (
+              <span data-testid={`aplus-review-verify-failed-${field.key}`}>
+                <CellFailureMessage kind="verify" />
+              </span>
+            )}
+            {error && (
+              <p role="alert" data-testid={`aplus-review-save-error-${field.key}`} className="text-[11px] leading-[normal] text-red-500">
+                {error}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={disabled || !dirty || saving}
+            aria-busy={saving || undefined}
+            data-testid={`aplus-review-confirm-${field.key}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onConfirm();
+            }}
+            className="flex h-6 shrink-0 items-center justify-center rounded-[4px] bg-white px-2.5 text-[12px] leading-[normal] tracking-[-0.02em] text-[#171717] disabled:cursor-not-allowed disabled:text-[#999]"
+          >
+            {saving ? '저장 중' : '확인'}
+          </button>
+        </div>
+      </div>
+      {field.sources.length > 0 &&
+        field.sources.map((s, i) => (
+          <SourceCard
+            key={s.blockKey}
+            fieldKey={field.key}
+            index={i}
+            blockKey={s.blockKey}
+            status={s.sourceStatus}
+            detail={s.linked ? linkedSourceDetail(s.linked) : undefined}
+            blockLabel=""
+            missingNote={s.missingReason === 'blocks-not-loaded' ? '불러오는 중' : undefined}
+          />
+        ))}
+    </li>
+  );
+}

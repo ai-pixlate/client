@@ -43,7 +43,8 @@ import type { N5ViewMode } from '@/lib/n5/viewport';
 
 // ─────────────────────────────────────────────────────────────────
 // N5 A+ 모듈 검수 — 개발 화면(/spike/aplus-render?view=review, dev 전용). Figma 1816:36057(기본) · 1860:42908(번역문 오류) ·
-// 1860:47056(원문 오류) · 1860:41897(번역 근거). 사용자 작업 라우팅과 연결하지 않는다.
+// 1860:47056(원문 오류) · 1860:41897(번역 근거). 이 화면(AplusReviewScreen)은 사용자 작업 라우팅과 연결하지 않는다.
+// 실제 A+ 작업의 N5(app/jobs/[jobId]/_components/aplus/aplus-live-review.tsx)는 아래 ModuleCanvas · ModuleTag · SourceCard 를 함께 쓴다.
 //
 // 결과물 영역과 편집 UI 를 나눈다: AplusModule(970×300 렌더 결과)은 그대로 두고, 그 위에 별도 UI 레이어(번호 배지 · 선택 테두리 ·
 // 손잡이 · 글자크기 툴바 · 클릭 영역)를 얹는다. 이 레이어는 렌더 결과(data-aplus-render-root)에 들어가지 않는다.
@@ -86,7 +87,7 @@ const CHECK_LABEL: Record<string, string> = {
 };
 
 /** /blocks 의 실제 블록 → 원문 카드 표시값(없는 값은 null 그대로 — 지어내지 않는다) */
-function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources'][number]['linked']>): AplusDevSourceDetail {
+export function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources'][number]['linked']>): AplusDevSourceDetail {
   const ev = linked.signals.find((sg) => sg.reason || sg.basisArticle || sg.evidenceUrl) ?? null;
   return {
     sourceText: linked.sourceKo,
@@ -96,10 +97,10 @@ function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources'][numb
   };
 }
 
-const ZOOM_MIN = 0.5;
-const ZOOM_MAX = 1.5;
-const ZOOM_STEP = 0.1;
-const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
+export const ZOOM_MIN = 0.5;
+export const ZOOM_MAX = 1.5;
+export const ZOOM_STEP = 0.1;
+export const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
 
 /** 원본 규격 N5 viewport 와 같은 화면 px 값 — 선택 테두리 여백 · 글자크기 툴바 위치 · 끌기 시작 거리 · 배지 크기 */
 const SELECTION_CHROME_PADDING_PX = 12;
@@ -114,7 +115,7 @@ const HANDLE_POSITIONS: { key: ResizeHandle; x: number; y: number; cursor: strin
 ];
 
 /** 원본 규격 N5 Tag/Selectable(SectionTag)과 같은 값 — 「Module{n}」 */
-function ModuleTag({ n, selected, onSelect, testId }: { n: number; selected: boolean; onSelect: () => void; testId: string }) {
+export function ModuleTag({ n, selected, onSelect, testId }: { n: number; selected: boolean; onSelect: () => void; testId: string }) {
   return (
     <button
       type="button"
@@ -130,7 +131,7 @@ function ModuleTag({ n, selected, onSelect, testId }: { n: number; selected: boo
   );
 }
 
-interface ModuleRender {
+export interface ModuleRender {
   review: AplusReviewModule;
   /** 조정 전(글만 반영) 모델 — 조정 시작값 계산용 */
   baseModel: AplusRenderModel | null;
@@ -169,7 +170,7 @@ function ServerRenderStatus({ slot, server }: { slot: number; server: NonNullabl
 }
 
 /** 왼쪽 — 렌더 결과(970×300) + 별도 편집 UI 레이어 */
-function ModuleCanvas({
+export function ModuleCanvas({
   render,
   zoom,
   measured,
@@ -182,6 +183,10 @@ function ModuleCanvas({
   onSelectModule,
   onAdjust,
   registerOverlay,
+  layoutEditable = true,
+  interactive = true,
+  showServerStatus = true,
+  canvasOverlay,
 }: {
   render: ModuleRender;
   zoom: number;
@@ -196,6 +201,14 @@ function ModuleCanvas({
   onSelectModule: (slot: number) => void;
   onAdjust: (key: AplusReviewKey, next: AplusLayoutAdjust) => void;
   registerOverlay: (key: AplusReviewKey, el: HTMLElement | null) => void;
+  /** 배치 조정(끌기 · 손잡이 · [+][−]) — 실제 작업 N5 는 layoutAdjust 저장을 아직 연결하지 않아 false */
+  layoutEditable?: boolean;
+  /** false 면 편집 UI 레이어(클릭 영역 · 번호 · 선택 테두리 · 손잡이)를 그리지 않는다 — 제외된 모듈 */
+  interactive?: boolean;
+  /** 서버 렌더 최신 여부 · 서버 ID(개발 확인용 회색 글) */
+  showServerStatus?: boolean;
+  /** 렌더 결과 위에 얹는 표시(제외 모듈의 「저장 시 제외됩니다」 등) — 결과물(data-aplus-render-root)에 들어가지 않는다 */
+  canvasOverlay?: React.ReactNode;
 }) {
   const { review, model, baseModel } = render;
   const handleMeasured = useCallback((m: Record<string, AplusBox | null>) => onMeasured(review.slot, m), [onMeasured, review.slot]);
@@ -226,11 +239,11 @@ function ModuleCanvas({
     <div data-testid={`aplus-review-module-${review.slot}`} data-module-id={review.server ? String(review.server.moduleId) : undefined} className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <ModuleTag n={review.moduleNumber} selected={selectedSlot === review.slot} onSelect={() => onSelectModule(review.slot)} testId={`aplus-review-module-tag-${review.slot}`} />
-        {review.server && <ServerRenderStatus slot={review.slot} server={review.server} />}
+        {showServerStatus && review.server && <ServerRenderStatus slot={review.slot} server={review.server} />}
       </div>
       {model ? (
         <div
-          className="relative w-fit"
+          className="group/module relative w-fit"
           data-testid={`aplus-review-canvas-${review.slot}`}
           onPointerDown={(e) => {
             // 칸 · 손잡이 · 글자크기 툴바가 아닌 곳(렌더 결과 빈 곳)을 누르면 선택을 푼다
@@ -241,7 +254,9 @@ function ModuleCanvas({
           <div className="bg-white">
             <AplusModule model={model} resolve={review.resolve} scale={zoom} onMeasured={handleMeasured} />
           </div>
+          {canvasOverlay}
           {/* 편집 UI 레이어 — 렌더 결과 위에 얹을 뿐 결과물에 포함되지 않는다 */}
+          {interactive && (
           <div data-testid={`aplus-review-ui-layer-${review.slot}`} className="pointer-events-none absolute inset-0" onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd}>
             {review.fields.map((f) => {
               const b = editBoxOf(f, render, adjusts.get(f.key), measured);
@@ -268,12 +283,13 @@ function ModuleCanvas({
                     }}
                     onPointerDown={(e) => {
                       onSelectField(f.key);
+                      if (!layoutEditable) return;
                       const start = startOf(f);
                       if (!start) return;
                       e.currentTarget.parentElement?.parentElement?.setPointerCapture?.(e.pointerId);
                       drag.current = { kind: 'move', key: f.key, start, client: { x: e.clientX, y: e.clientY }, moved: false, pointerId: e.pointerId };
                     }}
-                    className={`pointer-events-auto absolute touch-none ${selected ? 'cursor-move' : 'cursor-pointer hover:outline hover:outline-1 hover:outline-[#eaeaea]'}`}
+                    className={`pointer-events-auto absolute touch-none ${selected && layoutEditable ? 'cursor-move' : 'cursor-pointer hover:outline hover:outline-1 hover:outline-[#eaeaea]'}`}
                     style={{ left: b.x * zoom, top: b.y * zoom, width: b.w * zoom, height: b.h * zoom }}
                   />
                   <span
@@ -296,7 +312,7 @@ function ModuleCanvas({
                           height: b.h * zoom + SELECTION_CHROME_PADDING_PX * 2,
                         }}
                       />
-                      {HANDLE_POSITIONS.map((h) => (
+                      {layoutEditable && HANDLE_POSITIONS.map((h) => (
                         <span
                           key={h.key}
                           aria-hidden="true"
@@ -317,6 +333,7 @@ function ModuleCanvas({
                           }}
                         />
                       ))}
+                      {layoutEditable && (
                       <div
                         className="pointer-events-auto absolute z-20"
                         onPointerDown={(e) => e.stopPropagation()}
@@ -341,12 +358,14 @@ function ModuleCanvas({
                           );
                         })()}
                       </div>
+                      )}
                     </>
                   )}
                 </div>
               );
             })}
           </div>
+          )}
         </div>
       ) : (
         <p data-testid={`aplus-review-unrenderable-${review.slot}`} className="text-[12px] text-[#999]">
@@ -357,7 +376,7 @@ function ModuleCanvas({
   );
 }
 
-function SourceCard({
+export function SourceCard({
   fieldKey,
   index,
   blockKey,

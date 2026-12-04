@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 
 import { AplusCompressCompare } from './_components/compress/aplus-compress-compare';
 import { AplusRenderHarness } from './_components/harness';
-import { AplusReviewScreen } from './_components/review/aplus-review-screen';
+import { AplusReviewScreen } from '@/app/_components/aplus/review/aplus-review-screen';
 
 /**
  * A+ 템플릿 렌더러 개발용 검증 화면 — AI 7칸 구성 fixture(GS-01~03)와 FE 개발용 fixture 를 lib/aplus 렌더러로 그린다.

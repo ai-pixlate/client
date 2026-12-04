@@ -39,6 +39,12 @@ export function buildAplusPublicReviewModel(
   spec: AplusSpec,
   compatibility: AplusCompatibility,
   blocks: readonly ApiTextBlock[] | null,
+  /**
+   * true(실제 작업 N5) — 「필수 칸 비어 있음」만으로는 모듈을 규격 오류로 빼지 않는다. 빈 필수 텍스트는 필수 칸 공란 경고 ·
+   * 확정 차단(lib/aplus/review.ts)이 맡고, 빈 필수 이미지는 missingRequiredImages 로 알린다(서버 images[] 미제공 — A11).
+   * 다른 규격 오류(템플릿 · 자리 · layout · mode · 항목 수)는 그대로 그리지 않는다. 기본 false — 개발 화면 동작 그대로
+   */
+  options: { tolerateEmptyRequired?: boolean } = {},
 ): AplusReviewModel {
   const byId = new Map((blocks ?? []).flatMap((b) => (b.id == null ? [] : [[String(b.id), b] as const])));
   const modules: AplusReviewModule[] = [];
@@ -48,8 +54,22 @@ export function buildAplusPublicReviewModel(
     const input = aplusPublicRenderInput(m);
     let renderBlocked: string | null = compatibility.status === 'compatible' ? null : `판 ${compatibility.status === 'mismatch' ? '불일치' : '정보 없음'} — ${compatibility.problems.join(' / ')}`;
     if (!renderBlocked && !input.ok) renderBlocked = input.reason;
+    const missingRequiredImages: string[] = [];
     if (!renderBlocked && input.ok) {
-      const specIssues = checkAplusModuleAgainstSpec(spec, m.position, input.value.module);
+      const allIssues = checkAplusModuleAgainstSpec(spec, m.position, input.value.module);
+      const emptyRequired = (issue: string) => /^(.+): 필수 칸 비어 있음$/.exec(issue)?.[1] ?? null;
+      const textPaths = new Set(m.texts.map((t) => aplusFieldPath(t.field, t.itemIndex)));
+      const isImagePath = (path: string) => /(^|\.)(image|mark)$/.test(path);
+      // 넘기는 것은 ① 서버 슬롯이 있는 빈 필수 텍스트(필수 칸 공란 경고가 맡는다) ② 빈 필수 이미지 뿐. 슬롯 자체가 없는 필수 텍스트는 규격 오류 그대로
+      const tolerated = (issue: string) => {
+        const path = emptyRequired(issue);
+        return options.tolerateEmptyRequired === true && path !== null && (textPaths.has(path) || isImagePath(path));
+      };
+      const specIssues = allIssues.filter((issue) => !tolerated(issue));
+      for (const issue of allIssues) {
+        const path = emptyRequired(issue);
+        if (tolerated(issue) && path !== null && !textPaths.has(path)) missingRequiredImages.push(path);
+      }
       if (specIssues.length > 0) {
         // 규격 오류 — 그리지 않고 따로 알린다(개발 fixture 경로와 같은 처리)
         invalidSlots.push({ slot: m.position, reasons: [`모듈 ${m.moduleId}`, ...specIssues, ...m.issues] });
@@ -107,6 +127,7 @@ export function buildAplusPublicReviewModel(
         hasRenderResult: !!m.render?.result,
         renderBlocked,
         skippedImages: input.ok ? input.skippedImages : [],
+        missingRequiredImages,
         issues: m.issues,
       },
     });

@@ -375,6 +375,37 @@ export interface IdempotentPatchResponse<T> {
   replayed: boolean;
 }
 
+// ─────────────────────────────────────────────
+// A+ 결과 판(BE openapi 7b009f2 — aplusGet · aplusTextSlotPatch · aplusModulePatch). 호출은 A+ 실사용 릴리스 범위
+// (lib/aplus/live-release.ts)가 켜졌고 작업이 A+ 작업일 때만이다. 응답 형식 확인은 lib/aplus/public-response.ts 가 한다.
+// 두 PATCH 는 블록 PATCH 와 같은 「저장 공통」(Idempotency-Key · Idempotent-Replayed · 409 REVISION_CONFLICT details.current · 503)이다.
+// ─────────────────────────────────────────────
+
+/** GET /jobs/{jobId}/aplus — 결과 판이 없으면 200 + resultId null · 빈 배열 */
+export function getAplusResult(jobId: string): Promise<unknown> {
+  return apiFetch<unknown>(`/jobs/${jobId}/aplus`);
+}
+
+/** PATCH /jobs/{jobId}/aplus/text-slots/{textSlotId} — 본문은 바꾼 필드만(text · layoutAdjust) + revision. 응답 { textSlot, rerenderTaskId } */
+export function patchAplusTextSlot(
+  jobId: string,
+  textSlotId: number,
+  payload: { text?: string; revision: number },
+  options: IdempotentPatchOptions = {},
+): Promise<IdempotentPatchResponse<{ textSlot: unknown; rerenderTaskId: number | null }>> {
+  return sendIdempotentPatch(`/jobs/${jobId}/aplus/text-slots/${textSlotId}`, payload, options);
+}
+
+/** PATCH /jobs/{jobId}/aplus/modules/{moduleId} — { action: exclude | restore, revision }. 응답은 갱신된 모듈 전체 */
+export function patchAplusModule(
+  jobId: string,
+  moduleId: number,
+  payload: { action: 'exclude' | 'restore'; revision: number },
+  options: IdempotentPatchOptions = {},
+): Promise<IdempotentPatchResponse<unknown>> {
+  return sendIdempotentPatch(`/jobs/${jobId}/aplus/modules/${moduleId}`, payload, options);
+}
+
 /** 블록·섹션 PATCH 공통 전송. 같은 본문 객체는 같은 JSON 으로 직렬화된다(요청 기록의 본문은 freeze 돼 바뀌지 않는다) */
 async function sendIdempotentPatch<T>(url: string, payload: unknown, options: IdempotentPatchOptions): Promise<IdempotentPatchResponse<T>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
