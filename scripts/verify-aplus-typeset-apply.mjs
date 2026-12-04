@@ -18,7 +18,9 @@ import {
 } from '../lib/aplus/applied-layout.ts';
 import { buildAplusModule } from '../lib/aplus/layout.ts';
 import { APLUS_AUTO_ADJUST_RELEASED, APLUS_LIVE_SERVER_RELEASED, APLUS_SLOT_C1_RELEASED } from '../lib/aplus/live-release.ts';
+import { aplusContinueDraft, aplusDraftForSellerLayout, aplusDraftPatch, aplusSellerLayoutOf, sameAplusSellerLayout } from '../lib/aplus/live-history.ts';
 import { aplusLayoutDraftPatch } from '../lib/aplus/live-review.ts';
+import { EMPTY_N5_HISTORY, commitRedo, commitUndo, peekRedo, peekUndo, pushCommitted } from '../lib/n5/history.ts';
 import {
   aplusMeasureBaseStyles,
   applyAplusMeasureTrials,
@@ -216,6 +218,77 @@ check('failed: 측정 실패 — measure null · 사유 코드(넘침 없음으�
 const flow = byPath.get('items[1].title');
 check('flow: 판정 상자 없음 → excluded no-judge-box · measure null · unjudged 진단만', flow.status === 'excluded' && flow.reason === 'no-judge-box' && flow.measure === null && flow.judgeBox === null && flow.unjudged.fontPx === 14);
 check('그리지 않은 칸 → excluded(빈 글 아님 = not-drawn)', byPath.get('items[2].title').status === 'excluded' && byPath.get('items[2].title').reason === 'not-drawn');
+
+console.log('\n[7] 실행 취소 이력 — 셀러 값 그대로(C-1: null · 1.0 · 1.1 · 상자 null · 기본 상자 명시 · 셀러 상자 구분)');
+{
+  const DEFB = { x: 48, y: 30, w: 400, h: 60 };
+  const SB = { x: 60, y: 40, w: 300, h: 60 };
+  const AUTO9 = { box: null, fontScale: 0.9, lineBreakApplied: false };
+  const ctxFor = (saved, semantics = 'c1', auto = AUTO9) => ({ semantics, saved, auto, defaultBox: DEFB, start: aplusAdjustStart(resolveAplusAppliedLayout(saved, auto), DEFB) });
+  const V = {
+    scaleNull: { box: null, fontScale: null },
+    scale10: { box: null, fontScale: 1 },
+    scale11: { box: null, fontScale: 1.1 },
+    boxDefault: { box: { ...DEFB }, fontScale: null },
+    boxSeller: { box: { ...SB }, fontScale: null },
+  };
+  const names = Object.keys(V);
+  check('여섯 값(null · 1.0 · 1.1 · 상자 null · 기본 상자 명시 · 셀러 상자)이 서로 다른 값', names.every((a, i) => names.every((b, j) => i === j || !sameAplusSellerLayout(V[a], V[b]))));
+  check('상자 null 과 기본 상자 명시는 화면 상자가 같아도 다른 값', (() => {
+    const a = aplusDraftForSellerLayout(V.scaleNull, { saved: V.boxSeller, auto: AUTO9, defaultBox: DEFB });
+    const b = aplusDraftForSellerLayout(V.boxDefault, { saved: V.boxSeller, auto: AUTO9, defaultBox: DEFB });
+    return JSON.stringify(a.bbox) === JSON.stringify(b.bbox) && a.exact.box === null && b.exact.box.w === 400;
+  })());
+  // 모든 (저장값 → 되돌릴 값) 쌍에서 저장 본문이 그 값을 정확히 만든다(합치지 않음)
+  let allExact = true;
+  const bad = [];
+  for (const from of names) {
+    for (const to of names) {
+      const ctx = ctxFor(V[from]);
+      const draft = aplusDraftForSellerLayout(V[to], ctx);
+      if (from === to) {
+        if (draft !== null) (allExact = false), bad.push(`${from}→${to} 초안이 생김`);
+        continue;
+      }
+      const plan = planAplusSlotSave({ savedText: 'x', savedLayout: V[from], draftLayout: aplusDraftPatch(draft, ctx), autoBox: null, defaultBox: DEFB });
+      const result = plan.kind === 'send' ? mergeAplusSlotLayout(V[from], plan.change.layoutAdjust) : null;
+      if (!result || !sameAplusSellerLayout(result, V[to])) (allExact = false), bad.push(`${from}→${to} ${JSON.stringify(plan)}`);
+    }
+  }
+  check('되돌릴 값 30쌍 — PATCH 결과가 정확히 그 셀러 값(같으면 초안 없음)', allExact, bad.join(' | '));
+  const p1 = aplusDraftPatch(aplusDraftForSellerLayout(V.scaleNull, ctxFor(V.scale10)), ctxFor(V.scale10));
+  const plan1 = planAplusSlotSave({ savedText: 'x', savedLayout: V.scale10, draftLayout: p1, autoBox: null, defaultBox: DEFB });
+  check('1.0 → null 로 되돌리면 PATCH 는 {fontScale: null} 만(1.0 · 생략과 다름)', plan1.kind === 'send' && JSON.stringify(plan1.change.layoutAdjust) === '{"fontScale":null}');
+  check('셀러 값 계산: 초안 없음 = 저장값 그대로', sameAplusSellerLayout(aplusSellerLayoutOf(undefined, ctxFor(V.scale11)), V.scale11) && sameAplusSellerLayout(aplusSellerLayoutOf(undefined, ctxFor(null)), V.scaleNull));
+  // 되돌린 정확한 값에서 이어 조작 — 손대지 않은 항목은 그 값을 지킨다
+  const ctx11 = ctxFor(V.scale11);
+  const exactNull = aplusDraftForSellerLayout(V.scaleNull, ctx11);
+  const moved = aplusContinueDraft(exactNull, { bbox: { ...exactNull.bbox, x: exactNull.bbox.x + 10 }, fontScale: exactNull.fontScale });
+  const movedLayout = aplusSellerLayoutOf(moved, ctx11);
+  check('이어 조작: 위치만 옮기면 배율은 되돌린 null 그대로(저장값 1.1 로 돌아가지 않음)', movedLayout.fontScale === null && movedLayout.box.x === 58, JSON.stringify(movedLayout));
+  const exact10 = aplusDraftForSellerLayout(V.scale10, ctxFor(V.scaleNull));
+  const moved10 = aplusContinueDraft(exact10, { bbox: { ...exact10.bbox, w: 300 }, fontScale: 1 });
+  check('이어 조작(C-1): 1.0 을 지킨다', aplusSellerLayoutOf(moved10, ctxFor(V.scaleNull)).fontScale === 1);
+  const legacyCtx = ctxFor(V.boxSeller, 'legacy', null);
+  const exactNullBox = aplusDraftForSellerLayout(V.scaleNull, legacyCtx);
+  const back = aplusContinueDraft(aplusContinueDraft(exactNullBox, { bbox: { ...DEFB, x: 70 }, fontScale: 1 }), { bbox: { ...DEFB }, fontScale: 1 });
+  check('이어 조작(현행): 기본 상자로 돌아오면 null(서버 정규화와 같음)', aplusSellerLayoutOf(back, legacyCtx).box === null);
+  // 이력 엔진 — 셀러 값 그대로 쌓고 되돌린다
+  let h = EMPTY_N5_HISTORY;
+  const cmd = (before, after) => ({ kind: 'font-scale', target: { type: 'block', id: 7201 }, before, after });
+  const c1 = cmd(V.scaleNull, V.scale10);
+  const c2 = cmd(V.scale10, V.scale11);
+  h = pushCommitted(pushCommitted(h, c1), c2);
+  check('이력: 실행 취소 대상 = 1.1 → 1.0', peekUndo(h) === c2 && sameAplusSellerLayout(peekUndo(h).before, V.scale10));
+  h = commitUndo(h, c2);
+  check('이력: 한 번 더 실행 취소 대상 = 1.0 → null(1.0 과 null 을 합치지 않음)', peekUndo(h) === c1 && peekUndo(h).before.fontScale === null && peekUndo(h).after.fontScale === 1);
+  h = commitUndo(h, c1);
+  check('이력: 다시 실행 = null → 1.0', peekRedo(h) === c1);
+  h = commitRedo(h, c1);
+  const c3 = cmd(V.scale10, V.boxDefault);
+  h = pushCommitted(h, c3);
+  check('이력: 새 조작이면 다시 실행 영역을 버린다', peekRedo(h) === null && peekUndo(h) === c3);
+}
 
 console.log(`\n${pass} PASS · ${fail} FAIL`);
 if (fail > 0) process.exit(1);
