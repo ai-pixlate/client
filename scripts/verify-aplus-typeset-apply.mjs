@@ -31,7 +31,7 @@ import {
 } from '../lib/aplus/measure-contract.ts';
 import { checkAplusSlotBox, mergeAplusSlotLayout, planAplusSlotSave } from '../lib/aplus/slot-save.ts';
 import { aplusTypesetStyle } from '../lib/aplus/typeset-input.ts';
-import { effectiveFontSize } from '../lib/n5/layout-edit.ts';
+import { N5_FONT_SCALE_STEP, effectiveFontSize, nextUserScale } from '../lib/n5/layout-edit.ts';
 
 const spec = JSON.parse(readFileSync(new URL('../lib/aplus/spec/aplus-spec-2026-11-24.3.json', import.meta.url), 'utf8'));
 let pass = 0;
@@ -288,6 +288,44 @@ console.log('\n[7] 실행 취소 이력 — 셀러 값 그대로(C-1: null · 1.
   const c3 = cmd(V.scale10, V.boxDefault);
   h = pushCommitted(h, c3);
   check('이력: 새 조작이면 다시 실행 영역을 버린다', peekRedo(h) === null && peekUndo(h) === c3);
+}
+
+console.log('\n[8] BE 확정 시험 사례 — 누락분(렌더 문구 · C-1 저장)');
+{
+  const R = (t) => aplusRenderText(t, true);
+  const j = (v) => JSON.stringify(v);
+  check('CRLF · CR · LF · U+2028 · U+2029 각각 공백 하나', ['A\r\nB', 'A\rB', 'A\nB', 'A B', 'A B'].every((t) => R(t) === 'A B'));
+  check('연속 개행은 개행마다 공백(CRLF+LF = 공백 둘)', R('A\r\n\nB') === 'A  B' && R('A\n\n\nB') === 'A   B');
+  check('개행에 붙은 일반 공백 · 탭만 정리', R('A \t\n\t B') === 'A B');
+  check('앞뒤 trim 없음(앞뒤 개행도 공백으로 남는다)', R('\nA\n') === ' A ' && R('  A\nB  ') === '  A B  ');
+  check('개행과 떨어진 일반 연속 공백은 그대로', R('A  B\nC   D') === 'A  B C   D');
+  check('NBSP · 좁은 NBSP · 전각 공백은 개행에 붙어도 그대로', R('A \nB') === 'A  B' && R('A\n B') === 'A  B' && R('A　\n　B') === 'A　 　B');
+  check('개행 없으면 그대로(전각 공백 · 연속 공백 포함)', R('A　　B  C') === 'A　　B  C');
+
+  const D = { x: 48, y: 30, w: 400, h: 60 };
+  const SB = { x: 60, y: 40, w: 300, h: 60 };
+  const plan = (saved, draftLayout) => planAplusSlotSave({ savedText: 'x', savedLayout: saved, draftLayout, autoBox: null, defaultBox: D });
+  const p0 = plan({ box: SB, fontScale: 1.1 }, {});
+  check('C-1 생략 = 유지(바뀐 키 없으면 layoutAdjust 를 보내지 않는다)', p0.kind !== 'send' || !('layoutAdjust' in p0.change), j(p0));
+  const pAll = plan({ box: SB, fontScale: 1.1 }, { box: null, fontScale: null });
+  check('C-1 전체 해제 — 두 키 모두 null 로 보낸다(서버 D6: 전체 null 과 같은 결과 = 셀러 조정 없음)', pAll.kind === 'send' && j(pAll.change.layoutAdjust) === '{"box":null,"fontScale":null}' && mergeAplusSlotLayout({ box: SB, fontScale: 1.1 }, pAll.change.layoutAdjust).box === null);
+  const pScale = plan({ box: SB, fontScale: 1.1 }, { fontScale: null });
+  check('C-1 fontScale:null 은 배율만 해제 · 상자 유지', pScale.kind === 'send' && j(pScale.change.layoutAdjust) === '{"fontScale":null}' && j(mergeAplusSlotLayout({ box: SB, fontScale: 1.1 }, pScale.change.layoutAdjust)) === j({ box: SB, fontScale: null }));
+  const AUTO = { box: null, fontScale: 0.9, lineBreakApplied: false };
+  check('C-1 1.0 은 명시 고정(자동 0.9 를 대체 → 적용 1.0)', resolveAplusAppliedLayout({ box: null, fontScale: 1 }, AUTO).fontScale === 1 && plan(null, { fontScale: 1 }).change?.layoutAdjust?.fontScale === 1);
+  check('C-1 1.1 은 자동 배율을 대체(곱하지 않음)', resolveAplusAppliedLayout({ box: null, fontScale: 1.1 }, AUTO).fontScale === 1.1);
+  const p10 = plan({ box: null, fontScale: 1 }, { fontScale: null });
+  check('C-1 1.0 → null 은 실제 변경(보낸다)', p10.kind === 'send' && p10.change.layoutAdjust.fontScale === null);
+  check('원본 블록 규칙은 그대로 — 현행(legacy) 조작 1.0 은 null 로 보낸다', aplusLayoutDraftPatchFor('legacy', { bbox: D, fontScale: 1 }, { box: null, fontScale: 1.2 }, D, aplusAdjustStart(resolveAplusAppliedLayout({ box: null, fontScale: 1.2 }, null), D)).fontScale === null);
+  // Undo/Redo 는 이전 저장값 그대로([7] 30쌍) — 여기서는 저장값 자체를 되돌리는 한 쌍을 다시 본다
+  const ctx = { semantics: 'c1', saved: { box: null, fontScale: 1.1 }, auto: AUTO, defaultBox: D, start: aplusAdjustStart(resolveAplusAppliedLayout({ box: null, fontScale: 1.1 }, AUTO), D) };
+  const undoTo10 = aplusDraftPatch(aplusDraftForSellerLayout({ box: null, fontScale: 1 }, ctx), ctx);
+  check('Undo/Redo: 이전 저장값 1.0 을 그대로 보낸다(null 로 바꾸지 않음)', plan({ box: null, fontScale: 1.1 }, undoTo10).change?.layoutAdjust?.fontScale === 1);
+
+  // §5 사실 확인 — [+][−] 로 정확한 1.0 에 닿는가(격자 반올림 없음)
+  const steps = (s0, n) => Array.from({ length: n }).reduce((s) => nextUserScale(s, N5_FONT_SCALE_STEP, 'increase'), s0);
+  check('[+][−] 사실: 자동 0.9 → [+]×2 = 정확히 1.0', steps(0.9, 2) === 1);
+  check('[+][−] 사실: 자동 0.912345 → [+]×1 · ×2 는 1.0 을 건너뛴다(0.962345 · 1.012345)', steps(0.912345, 1) === 0.962345 && steps(0.912345, 2) === 1.012345);
 }
 
 console.log(`\n${pass} PASS · ${fail} FAIL`);
