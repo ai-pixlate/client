@@ -3,6 +3,7 @@
 import { useState } from 'react';
 
 import { INSPECTION_BASIS_LABELS } from '@/lib/job/regulatory-class-labels';
+import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
 import {
   useJobQuery,
   useMasterCategoriesQuery,
@@ -313,7 +314,7 @@ export function N5View({ jobId }: { jobId: string }) {
     .filter((block) => block.isExcluded === true && block.role === 'product_label')
     .map(toBlockViewModel);
 
-  const jobMeta = toJobMetaViewModel(jobQuery.data, countriesQuery.data ?? [], categoriesQuery.data ?? [], INSPECTION_BASIS_LABELS, channelSpecsQuery.data ?? []);
+  const jobMeta = toJobMetaViewModel(jobQuery.data, countriesQuery.data ?? [], categoriesQuery.data ?? [], INSPECTION_BASIS_LABELS, channelSpecsQuery.data ?? [], OTC_MONOGRAPH_NAMES);
 
   const taskItems = reviewTasksQuery.data?.items ?? [];
   const sectionStatusById = new Map(

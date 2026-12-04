@@ -17,13 +17,19 @@ export const N1_OTC_MONOGRAPH_SERVER_RELEASED = true;
 
 export const OTC_MONOGRAPH_COUNTRY = 'US';
 
-/** 라벨은 Figma(1170:7877) 태그 표기 — 한글명과 영문명을 함께 보인다 */
+/**
+ * label 은 N1 Figma(1170:7877) 태그 표기 — 한글명과 영문명을 함께 보인다.
+ * name 은 N3·N5 「검사 기준」 태그의 한국어 이름(PRD F-LNG-03 · PM 12-04 — 「OTC 의약품 — 선크림」)
+ */
 export const OTC_MONOGRAPH_OPTIONS = [
-  { value: 'M020', label: '선크림 (Sunscreen)' },
-  { value: 'M006', label: '여드름 (Acne)' },
-  { value: 'M032', label: '비듬 · 지루성 피부염 · 건선 (Dandruff · Seborrheic Dermatitis · Psoriasis)' },
-  { value: 'M016', label: '피부보호제 (Skin Protectant)' },
+  { value: 'M020', label: '선크림 (Sunscreen)', name: '선크림' },
+  { value: 'M006', label: '여드름 (Acne)', name: '여드름' },
+  { value: 'M032', label: '비듬 · 지루성 피부염 · 건선 (Dandruff · Seborrheic Dermatitis · Psoriasis)', name: '비듬·지루성 피부염·건선' },
+  { value: 'M016', label: '피부보호제 (Skin Protectant)', name: '피부보호제' },
 ] as const;
+
+/** OTC 종류 코드 → 한국어 이름(N3·N5 검사 기준 태그). 목록에 없는 코드는 없다 — 짐작해 붙이지 않는다 */
+export const OTC_MONOGRAPH_NAMES: Readonly<Record<string, string>> = Object.fromEntries(OTC_MONOGRAPH_OPTIONS.map((o) => [o.value, o.name]));
 
 /** OTC 종류를 고르는(그리고 골라야 하는) 조합인가 */
 export function requiresOtcType(targetCountry: string, regulatoryClass: ApiRegulatoryClass | ''): boolean {

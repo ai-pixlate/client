@@ -869,17 +869,25 @@ export interface JobMetaViewModel {
 }
 
 export function toJobMetaViewModel(
-  job: { targetCountry?: string | null; channelSpecId?: number | null; regulatoryClass?: string | null; categoryId?: number | null },
+  job: { targetCountry?: string | null; channelSpecId?: number | null; regulatoryClass?: string | null; categoryId?: number | null; otcMonograph?: unknown },
   countries: readonly { code?: string; name?: string }[],
   categories: readonly { id?: number; name?: string }[],
   regulatoryClassLabels: Readonly<Record<string, string>>,
   channelSpecs: readonly { id?: number; name?: string }[] = [],
+  otcMonographNames: Readonly<Record<string, string>> = {},
 ): JobMetaViewModel {
   const channelName = job.channelSpecId != null ? channelSpecs.find((spec) => spec.id === job.channelSpecId)?.name : undefined;
+  const classLabel = job.regulatoryClass ? (regulatoryClassLabels[job.regulatoryClass] ?? null) : null;
+  // 검사 기준에 셀러가 고른 OTC 종류를 붙인다(PRD F-LNG-03 · 「OTC 의약품 — 선크림」). OTC 의약품 · 복합에서만,
+  // 저장값(Job.otcMonograph)이 아는 코드일 때만 — 미선택(null) · 모르는 코드 · 다른 분류면 분류 이름만 둔다
+  const otcName =
+    (job.regulatoryClass === 'otc' || job.regulatoryClass === 'combination') && typeof job.otcMonograph === 'string'
+      ? otcMonographNames[job.otcMonograph]
+      : undefined;
   return {
     countryLabel: countries.find((country) => country.code === job.targetCountry)?.name ?? null,
     channelLabel: channelName ? channelName : null,
-    regulatoryClassLabel: job.regulatoryClass ? (regulatoryClassLabels[job.regulatoryClass] ?? null) : null,
+    regulatoryClassLabel: classLabel && otcName ? `${classLabel} — ${otcName}` : classLabel,
     categoryLabel: categories.find((category) => category.id === job.categoryId)?.name ?? null,
   };
 }
