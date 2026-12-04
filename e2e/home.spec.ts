@@ -89,7 +89,7 @@ test('배너는 Figma 에서 Export 한 정지 이미지를 cover 로 쓰고, �
   await expect(page.getByTestId('home-banner')).toBeVisible();
 });
 
-test('브랜드 영역 — API 브랜드만, [정보 수정]·선택 없음, 카드 → 그 브랜드 M1, [모든 브랜드 보기] → M0, [새 브랜드 등록] → M2 등록(1:N)', async ({ page }) => {
+test('브랜드 영역 — API 브랜드만, [정보 수정]·선택 없음, 카드 → 그 브랜드 M1, [모든 브랜드 보기] → M0, [새 브랜드 추가] → M2 등록(1:N)', async ({ page }) => {
   await page.goto('/home');
   const brands = page.getByTestId('home-brands');
   await expect(brands.getByRole('heading', { name: '브랜드를 선택하세요.' })).toBeVisible();
@@ -110,6 +110,7 @@ test('브랜드 영역 — API 브랜드만, [정보 수정]·선택 없음, 카
   expect(card.y).toBe(list.y);
 
   const add = page.getByTestId('home-new-brand');
+  await expect(add).toContainText('새 브랜드 추가'); // PM 12-03 명칭 통일
   await expect(add).toHaveAttribute('href', '/brand?mode=create&from=home');
   // 브랜드 카드는 그 브랜드의 M1(/archive?brandId=) 링크다(2026-11-30 확정) — 카드 안에 다른 링크·버튼은 없다(N1 로 바로 보내지 않는다)
   await expect(page.getByTestId('brand-card-101').locator('a, button')).toHaveCount(0);
@@ -470,14 +471,14 @@ test('서비스 첫 주소 — 로그인 유지 중이면 / 에서 H0 로, 로�
   await expect(page.getByTestId('app-header-home')).toHaveAttribute('href', '/home');
 });
 
-test('푸터 — 이용약관·개인정보처리방침은 G1 과 같은 문서 주소로 새 탭, AI·데이터 이용 안내·고객지원은 링크 없음', async ({ page }) => {
+test('푸터 — 이용약관·개인정보 처리방침은 G1 과 같은 문서 주소로 새 탭, AI 데이터 이용 안내·고객지원은 링크 없음', async ({ page }) => {
   await page.goto('/home');
   const footer = page.getByTestId('home-footer');
   await expect(footer).toBeVisible();
   await expect(footer.getByRole('link')).toHaveCount(2);
   for (const [testId, name, url] of [
     ['home-footer-terms', '이용약관', LEGAL_TERMS_URL],
-    ['home-footer-privacy', '개인정보처리방침', LEGAL_PRIVACY_URL],
+    ['home-footer-privacy', '개인정보 처리방침', LEGAL_PRIVACY_URL],
   ] as const) {
     const link = page.getByTestId(testId);
     await expect(link).toHaveText(name);
@@ -489,7 +490,7 @@ test('푸터 — 이용약관·개인정보처리방침은 G1 과 같은 문서 
     await expect(link).toHaveCSS('color', 'rgb(23, 23, 23)');
     await expect(link.locator('xpath=..')).toHaveCSS('opacity', '0.62');
   }
-  for (const label of ['AI·데이터 이용 안내', '고객지원']) {
+  for (const label of ['AI 데이터 이용 안내', '고객지원']) {
     await expect(footer.getByText(label, { exact: true })).toBeVisible();
     await expect(footer.getByRole('link', { name: label })).toHaveCount(0);
   }

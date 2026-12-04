@@ -68,10 +68,12 @@ export interface ProcessingStageLayoutProps {
     status?: string;
     description: string;
   };
-  /** Figma 사용자 단계 묶음(N2 3개 · N4 4개). 화면마다 개수는 고정이다 */
+  /** Figma 사용자 단계 묶음(N2 2개 · N4 4개). 화면마다 개수는 고정이다 */
   steps: ProcessingStageGroup[];
   progressPercent: number;
   progressHint: string;
+  /** 처리 범위를 설명하는 정적 안내 — 진행 상태가 아니다. 안내 줄 바로 아래에 겹쳐 두어 로그 위치를 바꾸지 않는다 */
+  scopeNotice?: string;
   /**
    * 처리 중 [중단](PRD v3.6.4 F-JOB-08 · 화면정의서 N2·N3 — N2 → N1 · N4 → N3, 작업은 삭제하지 않는다). Figma 의 일시 정지 아이콘 자리를
    * 그대로 쓴다 — 일시 정지·이어서 처리가 아니다. 오류 화면 [중단]과 같은 요청·잠금·재조회(useJobAbort)를 쓴다.
@@ -145,6 +147,7 @@ export function ProcessingStageLayout({
   steps,
   progressPercent,
   progressHint,
+  scopeNotice,
   abort,
   failedItems,
   error,
@@ -252,7 +255,7 @@ export function ProcessingStageLayout({
                   </div>
 
                   {/* Figma 「N2 / Step List」(N4 도 같은 컴포넌트) — 사용자 단계 묶음 단위로 그린다. 묶음 개수는 화면마다
-                      고정이라(N2 3 · N4 4) 처리 중에 진행률 블록 위치가 바뀌지 않는다. 「진행 중」은 최대 1개다(keepSingleActive). */}
+                      고정이라(N2 2 · N4 4) 처리 중에 진행률 블록 위치가 바뀌지 않는다. 「진행 중」은 최대 1개다(keepSingleActive). */}
                   <div className="flex flex-col" data-testid="processing-step-list">
                     {steps.map((step) => (
                       <StageGroup key={step.no} no={step.no} labels={step.labels} state={step.state} />
@@ -261,7 +264,7 @@ export function ProcessingStageLayout({
 
                   {/* Figma 「Frame 999」 — [숫자 64 · 일시정지 버튼(아래 맞춤)] 24 [막대 3] 8 [안내 14].
                       예전 「전체 분석」 라벨은 최신 Figma 에 없어 그리지 않고, 진행률 이름은 progressbar 의 aria-label 로 둔다. */}
-                  <div className="flex flex-col">
+                  <div className="relative flex flex-col">
                     <div className="flex items-end justify-between">
                       <div className="flex items-baseline">
                         <span className="font-semibold text-[58px] leading-[64px] text-[#171717]">
@@ -312,6 +315,14 @@ export function ProcessingStageLayout({
                     ) : (
                       <p className="mt-2 font-light leading-[normal] text-[12px] tracking-[-0.04em] text-[#999]">
                         {abort?.abortPending ? '작업을 중단하고 있습니다.' : progressHint}
+                      </p>
+                    )}
+                    {scopeNotice && (
+                      <p
+                        data-testid="processing-scope-notice"
+                        className="absolute top-full left-0 mt-1 whitespace-nowrap font-light leading-[normal] text-[12px] tracking-[-0.04em] text-[#999]"
+                      >
+                        {scopeNotice}
                       </p>
                     )}
                   </div>

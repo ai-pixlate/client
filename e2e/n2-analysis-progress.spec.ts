@@ -20,11 +20,11 @@ import {
 //
 // lib/msw/handlers.ts __pixlateMockN2Script 로 poll 마다 응답을 하나씩 정한다(값은 OpenAPI 의
 // JobTasksN2* 예시를 따른다). 확인하는 것:
-// - analysisProgress 유무와 관계없이 Figma 1821:46419 의 단계 묶음 3개(순서 고정)가 항상 있고,
+// - analysisProgress 유무와 관계없이 단계 묶음 2개(순서 고정 — BE 12/3 확정)가 항상 있고,
 //   상세 값은 기존 동적 문구(GIF 하단 caption·ANALYSIS LOG 설명 줄)에 들어감 — 별도 상세 패널 없음
 // - analysisProgress 가 있으면 묶음 상태도 같은 poll 값으로 정해 문구와 모순되지 않음
 //   (analyze running 은 01 묶음 하나가 진행 중 — 원본마다 split/ocr/merge 가 반복돼도 묶음이 돌아가지 않고 실제
-//   작업은 LOG 설명 줄에만 보임, judge 는 02·03 을 가르지 않아 02 만 진행 중·03 대기, waiting/retrying 은 진행 중 아님)
+//   작업은 LOG 설명 줄에만 보임, judge running 은 02 진행 중, waiting/retrying 은 진행 중 아님)
 // - 「진행 중」은 어느 순간에도 최대 1개(묶음 안 label 이 여러 줄이어도 상태 글자는 하나)
 // - 표시 % 는 phase 가 상한만 열고 점프·감소 없이 오르며, N3 응답 뒤에만 100 을 보여 주고 넘어감
 // - null 은 정보 없음(0·완료·이전 값으로 채우지 않음), 재시도 때 이전 시도 detail 이 남지 않음
@@ -95,9 +95,9 @@ async function setup(page: Page, script: unknown[]) {
       const caption = document.querySelector('[data-testid="processing-log-description"]');
       const text = caption ? (caption.textContent ?? '').replace(/\s+/g, ' ').trim() : '';
       if (text && w.__detailLog[w.__detailLog.length - 1] !== text) w.__detailLog.push(text);
-      // 키는 사용자 단계 묶음 번호(01·02·03 — Figma 1821:46419), 값은 그 묶음의 상태 글자 하나
+      // 키는 사용자 단계 묶음 번호(01·02), 값은 그 묶음의 상태 글자 하나
       const groups = Array.from(document.querySelectorAll('[data-testid="processing-step"]'));
-      if (groups.length === 3) {
+      if (groups.length === 2) {
         const states: Record<string, string> = {};
         groups.forEach((g) => {
           const no = g.querySelector('[data-testid="processing-step-no"]')?.textContent?.trim() ?? '';
@@ -128,7 +128,7 @@ async function setup(page: Page, script: unknown[]) {
 
 const detailLog = (page: Page) => page.evaluate(() => (window as unknown as { __detailLog: string[] }).__detailLog);
 const rowsLog = (page: Page) => page.evaluate(() => (window as unknown as { __rowsLog: Record<string, string>[] }).__rowsLog);
-const allDone = (s: Record<string, string>) => ['01', '02', '03'].every((no) => s[no] === '완료');
+const allDone = (s: Record<string, string>) => ['01', '02'].every((no) => s[no] === '완료');
 const stepGroups = (page: Page) => page.getByTestId('processing-step');
 // LOG 설명 줄 = [현재 상태 · 세부 설명]. 세부 설명(logCaption)은 서버 detail 에서 만든 문구, 현재 상태(logStatus)는 예전 GIF
 // 하단 caption 자리에서 옮겨 온 문구다
@@ -149,17 +149,17 @@ async function expectRows(page: Page, expected: Record<string, string>, timeout 
 }
 
 /**
- * Figma 1821:46419 의 목록 — 사용자 단계 묶음 3개. 01 묶음은 label 3줄이지만 번호·dot·상태 글자는 하나다.
- * 02 라벨은 Figma 의 복사 오류(01 첫 줄과 같음) 대신 현재 의미 있는 라벨을 유지한다(PM 확인 항목).
+ * Figma 1821:46419 의 목록 — 사용자 단계 묶음 2개. 01 묶음은 label 3줄이지만 번호·dot·상태 글자는 하나다.
+ * Figma 의 「제품 라벨 자동 제외」는 BE 12/3 확정(라벨 판정은 N4 · 2f36a0d)으로 뺐다.
  */
 async function expectFigmaGroups(page: Page) {
-  await expect(stepGroups(page)).toHaveCount(3);
-  await expect(page.getByTestId('processing-step-no')).toHaveText(['01', '02', '03']);
+  await expect(stepGroups(page)).toHaveCount(2);
+  await expect(page.getByTestId('processing-step-no')).toHaveText(['01', '02']);
   await expect(stepGroups(page).nth(0).getByTestId('processing-step-title')).toHaveText(['콘텐츠 영역 나누기', '전체 텍스트 인식', '문단별 역할 파악']);
-  await expect(stepGroups(page).nth(1).getByTestId('processing-step-title')).toHaveText(['제품 라벨 자동 제외']);
-  await expect(stepGroups(page).nth(2).getByTestId('processing-step-title')).toHaveText(['규제 · 현지 적합성 확인']);
-  await expect(page.getByTestId('processing-step-dot')).toHaveCount(3);
-  await expect(page.getByTestId('processing-step-status')).toHaveCount(3);
+  await expect(page.getByText('제품 라벨 자동 제외')).toHaveCount(0);
+  await expect(stepGroups(page).nth(1).getByTestId('processing-step-title')).toHaveText(['규제 · 현지 적합성 확인']);
+  await expect(page.getByTestId('processing-step-dot')).toHaveCount(2);
+  await expect(page.getByTestId('processing-step-status')).toHaveCount(2);
 }
 
 /** 순서대로 나타났는지(사이에 다른 상태가 끼어도 된다) */
@@ -224,7 +224,7 @@ test.describe('N2 analysisProgress 상세 진행', () => {
     await expect(logCaption(page)).toHaveText(DEFAULT_LOG_CAPTION);
     await expect(logStatus(page)).toHaveText('텍스트 영역 인식 중');
     // 행 상태도 기존 coarse stages 해석(ocr running → 01 진행 중) 그대로다
-    await expectRows(page, rowsOf(A, P, P));
+    await expectRows(page, rowsOf(A, P));
   });
 
   test('C·E. null 은 정보 없음으로 두고, 재시도 뒤에는 이전 시도 detail 이 남지 않는다', async ({ page }) => {
@@ -319,7 +319,7 @@ test.describe('N2 analysisProgress 상세 진행', () => {
     await expect(page.getByTestId('processing-error')).toBeVisible({ timeout: 15_000 });
     // 최신 Figma 793:4890 에는 좌상단 「오류」 칩이 없다 — 오류는 ERROR!·상태 제목이 알린다
     await expect(page.getByText('ERROR!', { exact: true })).toBeVisible();
-    await expect(page.getByText('분석이 중단되었습니다')).toBeVisible();
+    await expect(page.getByText('분석을 완료하지 못했습니다')).toBeVisible();
     await expect(page.getByText('이미지 분석 중 오류가 발생했습니다.')).toBeVisible();
     // 진행 중 LOG 상태·안내와 자동 이동 문구는 남기지 않는다(판정 중단을 진행 중 상태처럼 보이지 않는다)
     await expect(page.getByTestId('processing-log-status')).toHaveCount(0);
@@ -479,35 +479,35 @@ test.describe('N2 analysisProgress 상세 진행', () => {
       tick: ocrTick(S1),
       title: '이미지 구조 분석 중',
       line: '원본 2장 중 1번째 · 영역 2개 중 1번째 텍스트 추출 중',
-      rows: rowsOf(A, P, P),
+      rows: rowsOf(A, P),
     },
     {
       name: 'K-2. merge: 실제 작업(병합·역할 분석)은 LOG 에, 01 분석 묶음 하나만 진행 중',
       tick: mergeTick(S1),
       title: '이미지 구조 분석 중',
       line: '원본 2장 중 1번째 · 영역 2개 중 1번째 병합·역할 분석 중',
-      rows: rowsOf(A, P, P),
+      rows: rowsOf(A, P),
     },
     {
-      name: 'K-3. finalize: 01 완료, 02·03 대기',
+      name: 'K-3. finalize: 01 완료, 02 대기',
       tick: analyzingTick(analyze('running', 'finalize', null, { done: 5, known: 5, totalFixed: true })),
       title: '분석 결과 정리 중',
       line: '원본 2장 · 분석 결과를 정리하는 중',
-      rows: rowsOf(D, P, P),
+      rows: rowsOf(D, P),
     },
     {
-      name: 'K-4. judge 전체 waiting: 판정 대기 중이고 대기 개수가 보이며 02·03 은 대기',
+      name: 'K-4. judge 전체 waiting: 판정 대기 중이고 대기 개수가 보이며 02 는 대기',
       tick: judgeTick('waiting', { total: 5, done: 0, excluded: 0, running: 0, waiting: 5, retrying: 0, failed: 0, cancelled: 0 }),
       title: '영역별 판정 대기 중',
       line: '판정 대상 5개 · 완료 0 · 자동 제외 0 · 진행 중 0 · 대기 5',
-      rows: rowsOf(D, P, P),
+      rows: rowsOf(D, P),
     },
     {
-      name: 'K-5. judge retrying: 판정 재시도 대기 중이고 대기·재시도 대기 개수가 보이며 02·03 은 대기',
+      name: 'K-5. judge retrying: 판정 재시도 대기 중이고 대기·재시도 대기 개수가 보이며 02 는 대기',
       tick: judgeTick('retrying', { total: 5, done: 0, excluded: 0, running: 0, waiting: 1, retrying: 4, failed: 0, cancelled: 0 }),
       title: '영역별 판정 재시도 대기 중',
       line: '판정 대상 5개 · 완료 0 · 자동 제외 0 · 진행 중 0 · 대기 1 · 재시도 대기 4',
-      rows: rowsOf(D, P, P),
+      rows: rowsOf(D, P),
     },
   ];
 
@@ -533,20 +533,20 @@ test.describe('N2 analysisProgress 상세 진행', () => {
     ]);
     await expect(logCaption(page)).toHaveText('판정 대상 5개 · 완료 1 · 자동 제외 0 · 진행 중 2 · 대기 2', { timeout: 15_000 });
     await expect(logStatus(page)).toHaveText('영역별 판정 중');
-    await expectRows(page, rowsOf(D, A, P));
+    await expectRows(page, rowsOf(D, A));
     expectInOrder((await rowsLog(page)).map((r) => JSON.stringify(r)), [
-      JSON.stringify(rowsOf(A, P, P)),
-      JSON.stringify(rowsOf(D, A, P)),
+      JSON.stringify(rowsOf(A, P)),
+      JSON.stringify(rowsOf(D, A)),
     ]);
   });
 
   test('K-8. analyze running 인데 activity=null 이거나 waiting 이면 진행 중 행을 추정하지 않는다', async ({ page }) => {
     await setup(page, [analyzingTick(analyze('waiting', null, null, null)), analyzingTick(analyze('waiting', null, null, null)), analyzingTick(analyze('running', null, null, null))]);
     await expect(logStatus(page)).toHaveText('분석 대기 중');
-    await expectRows(page, rowsOf(P, P, P));
+    await expectRows(page, rowsOf(P, P));
     await expect(logCaption(page)).toHaveText('원본 2장', { timeout: 10_000 });
     await expect(page.getByText('이미지 분석 중', { exact: true })).toBeVisible();
-    await expectRows(page, rowsOf(P, P, P));
+    await expectRows(page, rowsOf(P, P));
     for (const r of await rowsLog(page)) expect(Object.values(r), JSON.stringify(r)).not.toContain(A);
   });
 });
@@ -582,7 +582,7 @@ test.describe('N2 로딩 표현', () => {
     const timeline = formatTimeline(rec);
     const snaps = processingSnaps(rec, N2_TITLE, 'N3');
     // analyze 동안 01 은 원본별로 반복되는 "이미지 분석 묶음"이다 — 진행 중이 다른 묶음으로 오가지 않는다
-    expect(rowSequence(snaps), timeline).toEqual(['APP']);
+    expect(rowSequence(snaps), timeline).toEqual(['AP']);
     expect(new Set(snaps.map((s) => s.cap)), timeline).toEqual(new Set(['이미지 구조 분석 중']));
     expectInOrder(await detailLog(page), [
       '원본 2장 중 1번째 · 영역을 나누는 중',
@@ -605,7 +605,7 @@ test.describe('N2 로딩 표현', () => {
 
     const timeline = formatTimeline(rec);
     const snaps = processingSnaps(rec, N2_TITLE, 'N3');
-    expect(rowSequence(snaps), timeline).toEqual(['APP', 'DPP']);
+    expect(rowSequence(snaps), timeline).toEqual(['AP', 'DP']);
     expect(snaps.at(-1)!.cap, timeline).toBe('분석 결과 정리 중');
     expectSmoothProcessing(snaps, timeline);
     for (const s of snaps) expect(s.pct!, timeline).toBeLessThanOrEqual(79);
@@ -619,12 +619,12 @@ test.describe('N2 로딩 표현', () => {
 
     const timeline = formatTimeline(rec);
     const snaps = processingSnaps(rec, N2_TITLE, 'N3');
-    expect(rowSequence(snaps), timeline).toEqual(['APP', 'DPP', 'DAP']);
+    expect(rowSequence(snaps), timeline).toEqual(['AP', 'DP', 'DA']);
     const caps = snaps.map((s) => s.cap).filter((c, i, arr) => c !== arr[i - 1]);
     expect(caps, timeline).toEqual(['이미지 구조 분석 중', '영역별 판정 대기 중', '영역별 판정 재시도 대기 중', '영역별 판정 중']);
     expectSmoothProcessing(snaps, timeline);
     // judge running 에 들어간 뒤에도 숫자가 멈추지 않고 오른다
-    const firstRunning = snaps.find((s) => s.rows === 'DAP')!;
+    const firstRunning = snaps.find((s) => s.rows === 'DA')!;
     expect(snaps.at(-1)!.pct!, timeline).toBeGreaterThan(firstRunning.pct!);
   });
 
@@ -641,7 +641,7 @@ test.describe('N2 로딩 표현', () => {
     const { first100At, leftAt } = expectCompletionPresentation(rec, N2_TITLE, 'N3', timeline);
     // 완료 표시 동안 모든 묶음이 완료다
     const completion = onScreen(rec.dom, N2_TITLE).filter((d) => d.t >= first100At && d.t < leftAt);
-    expect(completion.every((d) => d.rows === 'DDD'), timeline).toBe(true);
+    expect(completion.every((d) => d.rows === 'DD'), timeline).toBe(true);
   });
   const N2_COMPLETION_COPY = {
     heading: '분석 완료',
@@ -672,7 +672,7 @@ test.describe('N2 로딩 표현', () => {
     const timeline = formatTimeline(rec);
     const snaps = processingSnaps(rec, N2_TITLE, 'N3');
     // 01 만 진행 중이다가 끝나는 레거시 표시가 아니라 analyze 묶음 → finalize → judge 다
-    expect(rowSequence(snaps), timeline).toEqual(['APP', 'DPP', 'DAP']);
+    expect(rowSequence(snaps), timeline).toEqual(['AP', 'DP', 'DA']);
     const caps = snaps.map((d) => d.cap).filter((c, i, arr) => c !== arr[i - 1]);
     expect(caps, timeline).toEqual(['이미지 구조 분석 중', '분석 결과 정리 중', '영역별 판정 중']);
     // 실제 세부 작업은 LOG 설명 줄에서 바뀐다
@@ -825,10 +825,10 @@ test.describe('N2 대기·재시도·failed 동안 표시 % 일시정지', () =>
   }
 
   const singlePauseCases = [
-    { name: 'P-1. analyze waiting', tick: analyzePaused('waiting'), cap: '분석 대기 중', rows: 'PPP' },
-    { name: 'P-2. analyze retrying', tick: analyzePaused('retrying'), cap: '분석 재시도 대기 중', rows: 'PPP' },
-    { name: 'P-3. judge waiting', tick: judgeTick('waiting'), cap: '영역별 판정 대기 중', rows: 'DPP' },
-    { name: 'P-4. judge retrying', tick: judgeTick('retrying'), cap: '영역별 판정 재시도 대기 중', rows: 'DPP' },
+    { name: 'P-1. analyze waiting', tick: analyzePaused('waiting'), cap: '분석 대기 중', rows: 'PP' },
+    { name: 'P-2. analyze retrying', tick: analyzePaused('retrying'), cap: '분석 재시도 대기 중', rows: 'PP' },
+    { name: 'P-3. judge waiting', tick: judgeTick('waiting'), cap: '영역별 판정 대기 중', rows: 'DP' },
+    { name: 'P-4. judge retrying', tick: judgeTick('retrying'), cap: '영역별 판정 재시도 대기 중', rows: 'DP' },
   ];
   for (const c of singlePauseCases) {
     test(`${c.name}: 여러 poll 동안 표시 % 가 오르지 않는다`, async ({ page }) => {
@@ -887,7 +887,7 @@ test.describe('N2 대기·재시도·failed 동안 표시 % 일시정지', () =>
     expect(segs.map((s) => s.cap), context).toEqual(['이미지 구조 분석 중', '영역별 판정 대기 중', '영역별 판정 중']);
     const [running, waiting, judging] = segs;
     expectHeld(waiting, running, context);
-    expect(judging.rows, context).toBe('DAP');
+    expect(judging.rows, context).toBe('DA');
     expectResumed(judging, waiting, context);
     expectSmoothProcessing(snaps, timeline);
   });
@@ -896,7 +896,7 @@ test.describe('N2 대기·재시도·failed 동안 표시 % 일시정지', () =>
     const rec = await recordProcessing(page);
     await setup(page, [ocr, ...repeat(LOCAL_JUDGE_EXCLUDED_TICK, 3), N3_ADVANCE]);
     await expect(logCaption(page)).toHaveText(LOCAL_JUDGE_EXCLUDED_LINE, { timeout: 10_000 });
-    await expectRows(page, rowsOf(D, A, P));
+    await expectRows(page, rowsOf(D, A));
     await expect(page.getByRole('button', { name: '이대로 진행' })).toBeVisible({ timeout: 25_000 });
 
     const timeline = formatTimeline(rec);
@@ -907,7 +907,7 @@ test.describe('N2 대기·재시도·failed 동안 표시 % 일시정지', () =>
     const judging = segment(segs, '영역별 판정 중', context);
     expect(judging.pcts.at(-1)!, `부분 실패여도 증가\n${context}`).toBeGreaterThan(judging.pcts[0] + 5);
     for (const s of snaps) expect(s.heading, context).toBe('지금 처리하는 일');
-    expect(judging.rows, context).toBe('DAP');
+    expect(judging.rows, context).toBe('DA');
     expectSmoothProcessing(snaps, timeline);
     expectCompletionPresentation(rec, N2_TITLE, 'N3', timeline);
   });
@@ -952,7 +952,7 @@ test.describe('N2 대기·재시도·failed 동안 표시 % 일시정지', () =>
     expect(segs.map((s) => s.cap), context).toEqual(['이미지 구조 분석 중', '이미지 분석 중']);
     const [running, failed] = segs;
     expect(running.pcts.at(-1)!, context).toBeGreaterThanOrEqual(10);
-    expect(failed.rows, context).toBe('PPP');
+    expect(failed.rows, context).toBe('PP');
     expectHeld(failed, running, context);
     await expectNotWholeFailure(page, snaps, context);
     // 화면을 임의로 넘기지 않고 polling 도 계속한다(전체 실패만 polling 을 멈춘다)
@@ -973,7 +973,7 @@ test.describe('N2 대기·재시도·failed 동안 표시 % 일시정지', () =>
     console.log(`P-11\n${describeSegments(segs)}`);
     expect(segs.map((s) => s.cap), context).toEqual(['이미지 구조 분석 중', '영역별 판정 중', '영역별 판정 중단']);
     const [, judging, failed] = segs;
-    expect(failed.rows, context).toBe('DPP');
+    expect(failed.rows, context).toBe('DP');
     expectHeld(failed, judging, context);
     await expectNotWholeFailure(page, snaps, context);
     expectSmoothProcessing(snaps, timeline);

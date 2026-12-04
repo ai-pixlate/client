@@ -928,12 +928,10 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
           예전 제목·설명 행(이미지 입력)은 최신 Figma 에서 빠졌다 — 작업용 헤더의 화면명이 대신한다. */}
       <div className="flex min-h-0 min-w-0 flex-1 gap-5 px-[60px] pt-[72px] pb-[60px]">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-          {/* 국가선택 / 언어선택 — Figma(525:3023, node 787:6016) 두 필드를 한 줄에 배치. 1920 에서 각 그룹 385 · 사이 gap 40 ·
-              행 810 이다(넓어져도 더 퍼지지 않는다 — 최대 810). 좌측 열이 810 보다 좁은 창(1512 이하)에서는 행이 열 폭을 따르고
-              두 그룹이 반씩 줄어든다(라벨 41 고정 · select 가 줄어듦) — 예전 385 고정은 1512·1440·1280 에서 언어 선택이
-              우측 패널 밑으로 넘쳤다(실측: 행 오른쪽 950 > 패널 x 936·864·704). */}
-          <div data-testid="n1-target-row" className="flex w-full max-w-[810px] min-w-0 shrink-0 items-center gap-10 self-start">
-            <div className="flex min-w-0 flex-1 items-center gap-5">
+          {/* 국가선택 / 언어선택 / 판매 사이트 — 12/3 최종 시안: 업로더와 같은 폭(1184)의 한 줄. 라벨 길이만 다르고 select 폭은 같다.
+              좁은 창에서는 열 폭을 따라 세 칸이 함께 줄어든다(우측 패널을 침범하지 않는다) */}
+          <div data-testid="n1-target-row" className="grid w-full min-w-0 shrink-0 grid-cols-[360fr_358fr_372fr] items-center gap-[clamp(12px,2.45vw,47px)]">
+            <div className="flex min-w-0 items-center gap-5">
               <p className="shrink-0 text-[12px] tracking-[-0.02em] text-[#707070]">국가선택</p>
               <div className="relative min-w-0 flex-1">
                 <select
@@ -952,7 +950,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
               </div>
             </div>
 
-            <div className="flex min-w-0 flex-1 items-center gap-5">
+            <div className="flex min-w-0 items-center gap-5">
               <p className="shrink-0 text-[12px] tracking-[-0.02em] text-[#707070]">언어선택</p>
               {/* 국가 select와 같은 구조 — 국가를 고르면 기본 언어가 자동으로 들어가고, 여기서 다른 언어로 바꿀 수 있다 */}
               <div className="relative min-w-0 flex-1">
@@ -971,7 +969,55 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                 </div>
               </div>
             </div>
+
+            {/* 판매 사이트(PRD v3.6.4 F-CH-12) — 규격과 독립, 원본 유지에서도 보인다. 선택 사항이라 * 없음. 12/3 최종 시안: 국가·언어와 같은 줄 */}
+            <div className="flex min-w-0 items-center gap-5" data-testid="n1-sales-site">
+              <label htmlFor="n1-sales-site-select" className="shrink-0 text-[12px] tracking-[-0.02em] text-[#707070]">
+                판매 사이트
+              </label>
+              <div className="relative min-w-0 flex-1">
+                <select
+                  id="n1-sales-site-select"
+                  ref={salesSiteSelectRef}
+                  value={salesSite ?? ''}
+                  onChange={(e) => handleSalesSiteChange(e.target.value)}
+                  aria-describedby={salesSiteDescribedBy}
+                  aria-invalid={salesSiteFieldError || undefined}
+                  className="h-[39px] w-full appearance-none truncate rounded-[6px] border border-[#eaeaea] bg-white pr-9 pl-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
+                >
+                  {salesSiteOptions.map((o) => (
+                    <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
+                  ))}
+                </select>
+                <div className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2">
+                  <ChevronDownIcon />
+                </div>
+              </div>
+            </div>
           </div>
+
+          {((salesSite && !salesSiteServer) || salesSiteFieldError || salesSiteNote) && (
+            <div data-testid="n1-sales-site-notes" className="flex shrink-0 flex-col items-end">
+              {/* 서버에 저장되지 않는 동안에는 사이트 규칙 검사를 한 것처럼 보이지 않게 알린다(Figma 없음 — 보완 문구) */}
+              {salesSite && !salesSiteServer && (
+                <p id="n1-sales-site-unsaved" data-testid="n1-sales-site-unsaved" className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
+                  판매 사이트는 아직 작업에 저장되지 않아 이번 작업에서는 사이트 규칙을 검사하지 않아요.
+                </p>
+              )}
+              {/* 목록 상태 · 목록 밖 저장값 · 입력 오류(Figma 없음 — 같은 보조 문구 모양으로 보완). 채널 정책 판정 완료를 뜻하지 않는다 */}
+              {salesSiteFieldError && <FieldError id="n1-sales-site-error">선택한 판매 사이트를 저장할 수 없어요. 다시 골라 주세요.</FieldError>}
+              {salesSiteNote && (
+                <p id="n1-sales-site-note" data-testid={`n1-sales-site-note-${salesSiteNote.kind}`} className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
+                  {salesSiteNote.text}
+                  {salesSiteNote.kind === 'list-failed' && (
+                    <button type="button" data-testid="n1-sales-site-retry" onClick={() => void salesSitesQuery.refetch()} className="ml-2 underline underline-offset-2 text-[#707070]">
+                      다시 불러오기
+                    </button>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* 좌측 — 업로드 영역. 우측 열은 패널만 스크롤되고 동의 체크와 버튼은 늘 보인다 */}
           <div
@@ -1352,7 +1398,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                     aria-checked={false}
                     aria-disabled="true"
                     title="9월 MVP는 다중 섹션 이미지 유형만 지원합니다."
-                    className="flex h-5 w-9 shrink-0 cursor-not-allowed items-center rounded-full border border-[#eaeaea] bg-[#f5f5f5] p-0.5 opacity-60"
+                    className="flex h-5 w-9 shrink-0 cursor-not-allowed items-center rounded-full border border-[#eaeaea] bg-[#eaeaea] p-0.5"
                   >
                     <div className="size-4 rounded-full bg-white shadow-sm" />
                   </div>
@@ -1381,52 +1427,6 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                     </FieldError>
                   )}
                 </SizeSelection>
-              </div>
-
-              {/* 판매 사이트(PRD v3.6.4 F-CH-12) — 규격과 독립, 원본 유지에서도 보인다. 선택 사항이라 * 없음.
-                  전용 Figma 프레임이 없어 N1 국가·언어 select와 같은 드롭다운과 FieldLabel을 그대로 쓴다 */}
-              <div className="flex flex-col gap-1" data-testid="n1-sales-site">
-                <div className="mb-1">
-                  <label htmlFor="n1-sales-site-select">
-                    <FieldLabel>판매 사이트</FieldLabel>
-                  </label>
-                </div>
-                <div className="relative">
-                  <select
-                    id="n1-sales-site-select"
-                    ref={salesSiteSelectRef}
-                    value={salesSite ?? ''}
-                    onChange={(e) => handleSalesSiteChange(e.target.value)}
-                    aria-describedby={salesSiteDescribedBy}
-                    aria-invalid={salesSiteFieldError || undefined}
-                    className="h-[39px] w-full appearance-none truncate rounded-[6px] border border-[#eaeaea] bg-white pr-9 pl-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
-                  >
-                    {salesSiteOptions.map((o) => (
-                      <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
-                    ))}
-                  </select>
-                  <div className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2">
-                    <ChevronDownIcon />
-                  </div>
-                </div>
-                {/* 서버에 저장되지 않는 동안에는 사이트 규칙 검사를 한 것처럼 보이지 않게 알린다(Figma 없음 — 보완 문구) */}
-                {salesSite && !salesSiteServer && (
-                  <p id="n1-sales-site-unsaved" data-testid="n1-sales-site-unsaved" className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
-                    판매 사이트는 아직 작업에 저장되지 않아 이번 작업에서는 사이트 규칙을 검사하지 않아요.
-                  </p>
-                )}
-                {/* 목록 상태 · 목록 밖 저장값 · 입력 오류(Figma 없음 — 같은 보조 문구 모양으로 보완). 채널 정책 판정 완료를 뜻하지 않는다 */}
-                {salesSiteFieldError && <FieldError id="n1-sales-site-error">선택한 판매 사이트를 저장할 수 없어요. 다시 골라 주세요.</FieldError>}
-                {salesSiteNote && (
-                  <p id="n1-sales-site-note" data-testid={`n1-sales-site-note-${salesSiteNote.kind}`} className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
-                    {salesSiteNote.text}
-                    {salesSiteNote.kind === 'list-failed' && (
-                      <button type="button" data-testid="n1-sales-site-retry" onClick={() => void salesSitesQuery.refetch()} className="ml-2 underline underline-offset-2 text-[#707070]">
-                        다시 불러오기
-                      </button>
-                    )}
-                  </p>
-                )}
               </div>
 
               <div className="flex flex-col gap-1">
@@ -1538,7 +1538,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                   onClick={handleSubmit}
                   aria-disabled={!canSubmit}
                   aria-describedby={hasSubmitBlock ? 'n1-next-tooltip' : undefined}
-                  className="h-[45px] w-[148px] shrink-0 rounded-[6px] bg-[#171717] px-8 py-3.5 text-[14px] leading-[normal] font-medium tracking-[-0.03em] text-white transition-opacity aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+                  className="h-[45px] w-[148px] shrink-0 rounded-[6px] bg-[#171717] px-8 py-3.5 text-[14px] leading-[normal] font-medium tracking-[-0.03em] text-white aria-disabled:cursor-not-allowed aria-disabled:bg-[#f5f5f5] aria-disabled:text-[#999]"
                 >
                   {isSubmitting ? '생성 중...' : '다음'}
                 </button>

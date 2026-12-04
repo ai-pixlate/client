@@ -155,7 +155,7 @@ test('3. 판매 사이트 미선택이면 [다음]에서 확인 모달 ① — [
   await expect(dialog).toContainText('사이트 규칙은 검사하지 않고 국가 기준으로만 검사합니다. 이대로 진행할까요?');
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await expect(dialog).not.toContainText('다음부터 보지 않기');
-  await expect(dialog.getByRole('button')).toHaveText(['사이트 고르기', '이대로 진행']);
+  await expect(dialog.getByRole('button')).toHaveText(['', '사이트 고르기', '이대로 진행']);
 
   // [사이트 고르기] — 닫고 판매 사이트 칸으로. 작업을 만들지 않는다
   await dialog.getByRole('button', { name: '사이트 고르기' }).click();

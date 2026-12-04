@@ -42,18 +42,39 @@ test('GET /library 카드 4건 + 추가 생성 카드, 같은 상품도 국가·
   await expect(page.getByTestId('library-grid').getByText('비타민C 세럼')).toHaveCount(3);
 });
 
-test('카드에는 최신 Figma(21:246)대로 상품명과 상태 「완료」만 보인다 — 규격·저장일·국가/언어는 없다', async ({ page }) => {
-  const c = card(page, 9002);
+test('카드에는 상품명 · 규격 · 저장일 · 완료 · 국가 · 언어가 보이고 선택해도 그대로다(PM 12-03 · Figma 2111:48308)', async ({ page }) => {
   await expect(page.getByTestId('library-card-title-9002')).toHaveText('비타민C 세럼');
   await expect(page.getByTestId('library-card-status-9002')).toHaveText('완료');
   await expect(page.getByTestId('library-card-status-9002')).toHaveCSS('color', 'rgb(153, 153, 153)');
   await expect(page.getByTestId('library-card-status-9002')).toHaveCSS('font-size', '12px');
   await expect(page.getByTestId('library-card-title-9002')).toHaveCSS('font-size', '14px');
   await expect(page.getByTestId('library-card-title-9002')).toHaveCSS('font-weight', '500');
-  for (const removed of ['library-card-date-9002', 'library-card-spec-9002', 'library-card-locale-9002', 'library-card-version-9002']) {
-    await expect(page.getByTestId(removed)).toHaveCount(0);
-  }
-  await expect(c.getByText('일본')).toHaveCount(0);
+  const expectMeta = async () => {
+    await expect(page.getByTestId('library-card-spec-9002')).toHaveText(/^(원본 유지|판매처 맞춤|커스텀)$/);
+    await expect(page.getByTestId('library-card-date-9002')).toHaveText(/^\d{4}\.\d{2}\.\d{2}$/);
+    await expect(page.getByTestId('library-card-locale-9002')).toHaveText('일본 일본어');
+  };
+  await expectMeta();
+  await page.getByTestId('library-card-select-9002').check();
+  await expectMeta();
+  // (+) 다른 버전 만들기는 역할 미확정이라 없다
+  await expect(page.getByTestId('library-card-version-9002')).toHaveCount(0);
+});
+
+test('카드 — 값이 없으면 국가 · 언어 · 규격 · 저장일을 만들지 않고 자리를 비운다', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
+      return new URL(url, window.location.href).pathname === '/library'
+        ? Promise.resolve(new Response(JSON.stringify([{ jobId: 1000, productName: '값 없는 상품', targetCountry: null, targetLanguage: null, thumbnailUrl: null, savedAt: null }]), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+        : original(input, init);
+    };
+  });
+  await page.goto('/archive');
+  await expect(page.getByTestId('library-card-title-1000')).toHaveText('값 없는 상품');
+  for (const key of ['spec', 'date', 'locale']) await expect(page.getByTestId(`library-card-${key}-1000`)).toHaveCount(0);
+  await expect(page.getByTestId('library-card-status-1000')).toHaveText('완료');
 });
 
 test('thumbnailUrl null이면 #F5F5F5 placeholder, 값이 있으면 이미지', async ({ page }) => {
@@ -87,17 +108,20 @@ test('상품명 검색 + 국가 필터(동시 적용)', async ({ page }) => {
   expect(await cardOrder(page)).toHaveLength(4);
 });
 
-test('카드 내부 — padding 12 · Slot 과 텍스트 gap 8 · 상품명과 상태 gap 4, 선택 checkbox 는 상품명 앞', async ({ page }) => {
+test('카드 내부 — padding 12 · 머리 24 · Slot 374×176 · 정보 줄 14, 각 gap 12(Figma 2111:48308)', async ({ page }) => {
   const c = await box(card(page, 9003));
   const slot = await box(page.getByTestId('library-card-slot-9003'));
   const checkbox = await box(page.getByTestId('library-card-select-9003'));
   const title = await box(page.getByTestId('library-card-title-9003'));
   const status = await box(page.getByTestId('library-card-status-9003'));
-  // Figma 21:246 Slot 374×195 — 상품명 줄은 17(체크박스 20 이 줄을 키우지 않는다), 체크박스는 상품명과 세로 가운데
-  expect([slot.x - c.x, slot.y - c.y, slot.width, slot.height]).toEqual([13, 13, 374, 195]);
+  const locale = await box(page.getByTestId('library-card-locale-9003'));
+  near(slot.x - c.x, 13);
+  near(slot.y - c.y, 49);
+  near(slot.width, 374);
+  near(slot.height, 176);
+  near(status.y - (slot.y + slot.height), 12);
   near(status.y + status.height, c.y + c.height - 13);
-  near(status.y - (title.y + title.height), 4);
-  near(title.y - (slot.y + slot.height), 8);
+  near(locale.x + locale.width, c.x + c.width - 13);
   near(checkbox.y + checkbox.height / 2, title.y + title.height / 2);
   expect(title.x - (checkbox.x + checkbox.width)).toBe(8);
 });
@@ -139,10 +163,10 @@ test('개별·복수 선택, 전체선택/해제 — 다운로드는 선택 1건
   const count = page.getByTestId('library-selected-count');
   await expect(download).toBeDisabled();
   await expect(del).toBeDisabled();
-  await expect(count).toHaveText('');
+  await expect(count).toHaveText('선택된 카드: 0개');
 
   await page.getByTestId('library-card-select-9001').check();
-  await expect(count).toHaveText('1개 선택');
+  await expect(count).toHaveText('선택된 카드: 1개');
   await expect(page.getByTestId('library-card-select-9001')).toBeChecked();
   await expect(download).toBeEnabled();
   await expect(del).toBeDisabled();
@@ -151,17 +175,17 @@ test('개별·복수 선택, 전체선택/해제 — 다운로드는 선택 1건
   await expect(page.getByTestId('library-card-select-9001')).toBeChecked();
   await expect(page.getByTestId('library-card-select-9002')).toBeChecked();
   await expect(page.getByTestId('library-select-all')).not.toBeChecked();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택된 카드: 2개');
 
   await page.getByTestId('library-card-select-9001').uncheck();
-  await expect(count).toHaveText('1개 선택');
+  await expect(count).toHaveText('선택된 카드: 1개');
   await page.getByTestId('library-card-select-9001').check();
 
   await page.getByTestId('library-select-all').check();
   for (const id of [9001, 9002, 9003, 9004]) {
     await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
   }
-  await expect(count).toHaveText('4개 선택');
+  await expect(count).toHaveText('선택된 카드: 4개');
   await expect(download).toBeEnabled();
   await expect(del).toBeDisabled();
 
@@ -169,7 +193,7 @@ test('개별·복수 선택, 전체선택/해제 — 다운로드는 선택 1건
   for (const id of [9001, 9002, 9003, 9004]) {
     await expect(page.getByTestId(`library-card-select-${id}`)).not.toBeChecked();
   }
-  await expect(count).toHaveText('');
+  await expect(count).toHaveText('선택된 카드: 0개');
   await expect(download).toBeDisabled();
 });
 
@@ -180,14 +204,14 @@ test('전체선택은 현재 검색·필터 결과에만 적용되고, 선택 �
   await page.getByTestId('library-country-filter').selectOption('US');
   expect(await cardOrder(page)).toEqual([9003, 9001]);
   await selectAll.check();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택된 카드: 2개');
   await expect(selectAll).toBeChecked();
 
   // 필터를 풀면 결과 밖(9002·9004)은 선택되지 않았고, 전체선택은 해제 상태로 보인다
   await page.getByTestId('library-country-filter').selectOption('');
   for (const id of [9001, 9003]) await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
   for (const id of [9002, 9004]) await expect(page.getByTestId(`library-card-select-${id}`)).not.toBeChecked();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택된 카드: 2개');
   await expect(selectAll).not.toBeChecked();
 });
 
@@ -335,7 +359,8 @@ test('Figma 719:7428(2026-11) — 1920×1080 위치·크기(헤더/필터/action
   const add = await box(page.getByTestId('library-add-card'));
   expect([add.x, add.y, add.width, add.height]).toEqual([120, 147, 400, 264]);
   const addBtn = await box(page.getByTestId('library-add-card-link'));
-  expect([addBtn.width, addBtn.height]).toEqual([107, 37]);
+  expect([addBtn.width, addBtn.height]).toEqual([400, 264]);
+  await expect(page.getByTestId('library-add-card')).toContainText('새 이미지 생성');
   const first = await box(card(page, 9003));
   expect([first.x, first.y, first.width, first.height]).toEqual([120 + 427, 147, 400, 264]);
   const fifth = await box(card(page, 9004));
@@ -343,7 +368,7 @@ test('Figma 719:7428(2026-11) — 1920×1080 위치·크기(헤더/필터/action
 
   // 카드 내부: Slot x+13 y+13 폭 374 · 상태 「완료」 아래 끝 = 카드 아래 − 13
   const placeholder = await box(page.getByTestId('library-card-thumbnail-placeholder-9003'));
-  expect([placeholder.x, placeholder.y, placeholder.width]).toEqual([120 + 427 + 13, 147 + 13, 374]);
+  expect([placeholder.x, placeholder.y, placeholder.width]).toEqual([120 + 427 + 13, 147 + 49, 374]);
   const status = await box(page.getByTestId('library-card-status-9003'));
   expect([status.y + status.height, status.height]).toEqual([147 + 264 - 13, 14]);
 });
@@ -379,7 +404,7 @@ for (const [width, height] of [
 
     // 4건(1페이지)은 pagination 없음. 여러 페이지일 때 pagination도 가로로 viewport 안, 중앙 정렬
     await expect(page.getByTestId('library-pagination')).toHaveCount(0);
-    await openWithLibraryCards(page, 7 * 7);
+    await openWithLibraryCards(page, 19 * 7);
     const pag = await box(page.getByTestId('library-pagination'));
     expect(pag.x).toBeGreaterThanOrEqual(0);
     expect(pag.x + pag.width).toBeLessThanOrEqual(width);
@@ -407,7 +432,7 @@ test('긴 상품명은 카드 안에서 말줄임되고 checkbox 를 밀어내�
 
 // ─────────────────────────────────────────────────────────────────
 // Pagination — Figma Frame 477(832:6472). GET /library에 page 계약이 없어 FE에서 나눈다:
-// 한 페이지 = 결과 카드 7장 + 추가 생성 카드. 2페이지 이상일 때만 보인다.
+// 한 페이지 = 결과 카드 19장(PM 12-03) + 추가 생성 카드. 2페이지 이상일 때만 보인다.
 //
 // 기본 mock은 4건이라 여러 페이지 상황은 이 테스트 안에서만 만든다 — MSW(Service Worker)는
 // page.route로 가로챌 수 없어(e2e/n5-confirm.spec.ts 참고) 페이지 스크립트보다 먼저 window.fetch를
@@ -454,24 +479,26 @@ test('카드 4건(1페이지)이면 pagination을 숨기고, 아래에 빈 자�
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(1080);
 });
 
-test('정확히 1페이지(7건)면 숨김, 8건이면 2페이지로 표시 — 2페이지에는 1건 + 추가 생성 카드', async ({ page }) => {
-  await openWithLibraryCards(page, 7);
-  expect(await cardOrder(page)).toEqual(ids(0, 6));
-  await expect(page.getByTestId('library-add-card')).toBeVisible();
-  await expect(page.getByTestId('library-pagination')).toHaveCount(0);
-
-  // 같은 탭에서 8건으로 다시 연다 — 나중에 추가한 fetch 대체가 바깥에서 먼저 응답한다
-  await openWithLibraryCards(page, 8);
-  await expect(page.getByTestId('library-pagination')).toBeVisible();
-  expect(await pageLabels(page)).toEqual(['1', '2']);
-  expect(await cardOrder(page)).toEqual(ids(0, 6));
-  await page.getByTestId('library-page-2').click();
-  expect(await cardOrder(page)).toEqual([1007]);
-  await expect(page.getByTestId('library-add-card')).toBeVisible();
+test('0 · 1 · 18 · 19건은 pagination 숨김, 20 · 38건은 2페이지, 39건은 3페이지 — 추가 생성 카드는 매 페이지 첫 칸', async ({ page }) => {
+  for (const [count, pages] of [[0, 0], [1, 1], [18, 1], [19, 1], [20, 2], [38, 2], [39, 3]] as const) {
+    // 같은 탭에서 다시 연다 — 나중에 추가한 fetch 대체가 바깥에서 먼저 응답한다
+    await openWithLibraryCards(page, count);
+    await expect(page.getByTestId('library-add-card')).toBeVisible();
+    await expect(page.getByTestId('library-grid').locator(':scope > *').first()).toHaveAttribute('data-testid', 'library-add-card');
+    expect(await cardOrder(page)).toHaveLength(Math.min(count, 19));
+    if (pages <= 1) {
+      await expect(page.getByTestId('library-pagination')).toHaveCount(0);
+      continue;
+    }
+    expect(await pageLabels(page)).toEqual(Array.from({ length: pages }, (_, i) => String(i + 1)));
+    await page.getByTestId(`library-page-${pages}`).click();
+    expect(await cardOrder(page)).toEqual(ids((pages - 1) * 19, count - 1));
+    await expect(page.getByTestId('library-grid').locator(':scope > *').first()).toHaveAttribute('data-testid', 'library-add-card');
+  }
 });
 
 test('페이지 이동 — 번호·이전·다음, 현재 페이지 표시, 처음/끝에서 이전/다음은 Disabled(116:982)', async ({ page }) => {
-  await openWithLibraryCards(page, 17); // 7 + 7 + 3 → 3페이지
+  await openWithLibraryCards(page, 43); // 19 + 19 + 5 → 3페이지
   const prev = page.getByTestId('library-page-prev');
   const next = page.getByTestId('library-page-next');
   expect(await pageLabels(page)).toEqual(['1', '2', '3']);
@@ -485,18 +512,18 @@ test('페이지 이동 — 번호·이전·다음, 현재 페이지 표시, 처�
 
   await next.click();
   await expect(page.getByTestId('library-page-2')).toHaveAttribute('aria-current', 'page');
-  expect(await cardOrder(page)).toEqual(ids(7, 13));
+  expect(await cardOrder(page)).toEqual(ids(19, 37));
   await page.getByTestId('library-page-3').click();
-  expect(await cardOrder(page)).toEqual(ids(14, 16));
+  expect(await cardOrder(page)).toEqual(ids(38, 42));
   await expect(next).toBeDisabled();
   await prev.click();
-  expect(await cardOrder(page)).toEqual(ids(7, 13));
+  expect(await cardOrder(page)).toEqual(ids(19, 37));
   await page.getByTestId('library-page-1').click();
-  expect(await cardOrder(page)).toEqual(ids(0, 6));
+  expect(await cardOrder(page)).toEqual(ids(0, 18));
 });
 
 test('pagination 상태 색 — 현재 #171717 배경 + 흰 glyph, 나머지 white + #171717 glyph, Hover는 #F5F5F5(116:980)', async ({ page }) => {
-  await openWithLibraryCards(page, 17);
+  await openWithLibraryCards(page, 43);
   const one = page.getByTestId('library-page-1');
   const two = page.getByTestId('library-page-2');
   await expect(one).toHaveCSS('background-color', 'rgb(23, 23, 23)');
@@ -510,7 +537,7 @@ test('pagination 상태 색 — 현재 #171717 배경 + 흰 glyph, 나머지 whi
 });
 
 test('페이지가 많으면 번호 칸 5개 — 1 2 3 … N / 1 … 현재 … N / 1 … N−2 N−1 N', async ({ page }) => {
-  await openWithLibraryCards(page, 7 * 7 + 1); // 8페이지
+  await openWithLibraryCards(page, 19 * 7 + 1); // 8페이지
   expect(await pageLabels(page)).toEqual(['1', '2', '3', 'more', '8']);
   await page.getByTestId('library-page-3').click();
   await page.getByTestId('library-page-next').click(); // 4
@@ -518,14 +545,17 @@ test('페이지가 많으면 번호 칸 5개 — 1 2 3 … N / 1 … 현재 … 
   await expect(page.getByTestId('library-page-4')).toHaveAttribute('aria-current', 'page');
   await page.getByTestId('library-page-8').click();
   expect(await pageLabels(page)).toEqual(['1', 'more', '6', '7', '8']);
-  expect(await cardOrder(page)).toEqual([1049]);
+  expect(await cardOrder(page)).toEqual([1133]);
 });
 
-test('pagination — 1920×1080에서 Figma 위치(하단 60, 가로 중앙)와 크기(7페이지 = Frame 477 구성)', async ({ page }) => {
-  await openWithLibraryCards(page, 7 * 7);
+test('pagination — 1920×1080에서 가로 중앙 · 카드 5줄 아래 · 문서 하단 60과 크기(7페이지 = Frame 477 구성)', async ({ page }) => {
+  await openWithLibraryCards(page, 19 * 7);
   expect(await pageLabels(page)).toEqual(['1', '2', '3', 'more', '7']);
   const pag = await box(page.getByTestId('library-pagination'));
-  expect([pag.x, pag.y, pag.width, pag.height]).toEqual([838, 992, 244, 28]);
+  const grid = await box(page.getByTestId('library-grid'));
+  expect([pag.x, pag.width, pag.height, grid.height]).toEqual([838, 244, 28, 264 * 5 + 40 * 4]);
+  expect(pag.y - (grid.y + grid.height)).toBe(40);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(pag.y + 28 + 60);
   const one = await box(page.getByTestId('library-page-1'));
   const two = await box(page.getByTestId('library-page-2'));
   expect([one.width, one.height]).toEqual([28, 28]);
@@ -537,20 +567,20 @@ test('pagination — 1920×1080에서 Figma 위치(하단 60, 가로 중앙)와 
 });
 
 test('검색·필터를 바꾸면 페이지 수를 다시 계산하고, 사라진 페이지에 있었다면 마지막 페이지로 이동', async ({ page }) => {
-  await openWithLibraryCards(page, 17); // US 9건(짝수), JP 8건
+  await openWithLibraryCards(page, 43); // US 22건(짝수), JP 21건
   await page.getByTestId('library-page-3').click();
-  expect(await cardOrder(page)).toEqual(ids(14, 16));
+  expect(await cardOrder(page)).toEqual(ids(38, 42));
 
-  // US만 9건 → 2페이지. 3페이지는 없어졌으므로 2페이지(마지막)를 보여준다
+  // US만 22건 → 2페이지. 3페이지는 없어졌으므로 2페이지(마지막)를 보여준다
   await page.getByTestId('library-country-filter').selectOption('US');
   expect(await pageLabels(page)).toEqual(['1', '2']);
   await expect(page.getByTestId('library-page-2')).toHaveAttribute('aria-current', 'page');
-  expect(await cardOrder(page)).toEqual([1014, 1016]);
+  expect(await cardOrder(page)).toEqual([1038, 1040, 1042]);
 
-  // 검색으로 7건 이하 → 숨김("상품 1" = 상품 1·10~17, 그중 US는 1·11·13·15·17 = jobId 1000·1010·1012·1014·1016)
+  // 검색으로 19건 이하 → 숨김("상품 1" = 상품 1·10~19, 그중 US는 1·11·13·15·17·19)
   await page.getByTestId('library-search').fill('상품 1');
   await expect(page.getByTestId('library-pagination')).toHaveCount(0);
-  expect(await cardOrder(page)).toEqual([1000, 1010, 1012, 1014, 1016]);
+  expect(await cardOrder(page)).toEqual([1000, 1010, 1012, 1014, 1016, 1018]);
 
   // 0건 → 숨김 + Empty State
   await page.getByTestId('library-search').fill('없는상품');
@@ -564,32 +594,32 @@ test('검색·필터를 바꾸면 페이지 수를 다시 계산하고, 사라�
 });
 
 test('pagination이 있어도 전체선택은 검색·필터 결과 전체, 페이지를 옮겨도 선택 유지', async ({ page }) => {
-  await openWithLibraryCards(page, 17);
+  await openWithLibraryCards(page, 43);
   const count = page.getByTestId('library-selected-count');
 
   await page.getByTestId('library-card-select-1001').check();
   await page.getByTestId('library-page-2').click();
-  await page.getByTestId('library-card-select-1008').check();
-  await expect(count).toHaveText('2개 선택');
+  await page.getByTestId('library-card-select-1020').check();
+  await expect(count).toHaveText('선택된 카드: 2개');
   await page.getByTestId('library-page-1').click();
   await expect(page.getByTestId('library-card-select-1001')).toBeChecked();
 
-  // 전체선택 = 결과 17건 전체(현재 페이지 7건만이 아님)
+  // 전체선택 = 결과 43건 전체(현재 페이지 19건만이 아님)
   await page.getByTestId('library-select-all').check();
-  await expect(count).toHaveText('17개 선택');
+  await expect(count).toHaveText('선택된 카드: 43개');
   await page.getByTestId('library-page-3').click();
-  for (const id of ids(14, 16)) await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
+  for (const id of ids(38, 42)) await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
   await expect(page.getByTestId('library-select-all')).toBeChecked();
 
-  // 필터 결과(JP 8건) 기준 개수·전체선택 상태. 전체해제는 필터 결과에만 적용 — 가려진 US 9건은 선택 유지.
+  // 필터 결과(JP 21건) 기준 개수·전체선택 상태. 전체해제는 필터 결과에만 적용 — 가려진 US 22건은 선택 유지.
   await page.getByTestId('library-country-filter').selectOption('JP');
-  await expect(count).toHaveText('8개 선택 · 다른 조건에서 9개 선택됨');
+  await expect(count).toHaveText('선택된 카드: 21개 · 다른 조건에서 22개 선택됨');
   await expect(page.getByTestId('library-select-all')).toBeChecked();
   await page.getByTestId('library-select-all').uncheck();
-  await expect(count).toHaveText('다른 조건에서 9개 선택됨');
+  await expect(count).toHaveText('다른 조건에서 22개 선택됨');
   await expect(page.getByTestId('library-download')).toBeDisabled();
   await page.getByTestId('library-country-filter').selectOption('');
-  await expect(count).toHaveText('9개 선택');
+  await expect(count).toHaveText('선택된 카드: 22개');
   await expect(page.getByTestId('library-select-all')).not.toBeChecked();
   await page.getByTestId('library-page-1').click();
   await expect(page.getByTestId('library-card-select-1000')).toBeChecked();
@@ -604,7 +634,7 @@ test('전체선택·전체해제는 현재 검색·필터 결과에만 적용되
 
   // 결과 밖이 될 US 카드 1건(1000)을 먼저 선택
   await page.getByTestId('library-card-select-1000').check();
-  await expect(count).toHaveText('1개 선택');
+  await expect(count).toHaveText('선택된 카드: 1개');
 
   // JP 결과(8건)로 바꾸면 1000은 가려져 개수·다운로드에서 빠진다(선택 자체는 유지)
   await page.getByTestId('library-country-filter').selectOption('JP');
@@ -614,67 +644,65 @@ test('전체선택·전체해제는 현재 검색·필터 결과에만 적용되
 
   // JP 전체선택 → 8건만 더해진다
   await selectAll.check();
-  await expect(count).toHaveText('8개 선택 · 다른 조건에서 1개 선택됨');
+  await expect(count).toHaveText('선택된 카드: 8개 · 다른 조건에서 1개 선택됨');
   await expect(download).toBeEnabled();
 
   // 조건을 풀면 가려졌던 1000까지 9건, 전체(17건)가 아니라 전체선택은 꺼져 있다
   await page.getByTestId('library-country-filter').selectOption('');
-  await expect(count).toHaveText('9개 선택');
+  await expect(count).toHaveText('선택된 카드: 9개');
   await expect(selectAll).not.toBeChecked();
   await expect(page.getByTestId('library-card-select-1000')).toBeChecked();
 
   // 검색 결과(상품 1x — 1·10~17, 9건) 안에서 전체해제 → 결과 9건만 해제
   await page.getByTestId('library-search').fill('상품 1');
-  await expect(count).toHaveText('5개 선택 · 다른 조건에서 4개 선택됨'); // 1000·1009·1011·1013·1015 / 1001·1003·1005·1007
+  await expect(count).toHaveText('선택된 카드: 5개 · 다른 조건에서 4개 선택됨'); // 1000·1009·1011·1013·1015 / 1001·1003·1005·1007
   await selectAll.check();
-  await expect(count).toHaveText('9개 선택 · 다른 조건에서 4개 선택됨');
+  await expect(count).toHaveText('선택된 카드: 9개 · 다른 조건에서 4개 선택됨');
   await selectAll.uncheck();
   await expect(count).toHaveText('다른 조건에서 4개 선택됨');
   await expect(download).toBeDisabled();
 
   // 검색을 지우면 결과 밖이던 JP 1001·1003·1005·1007 4건은 그대로 선택돼 있다
   await page.getByTestId('library-search').fill('');
-  await expect(count).toHaveText('4개 선택');
+  await expect(count).toHaveText('선택된 카드: 4개');
   for (const id of [1001, 1003, 1005]) await expect(page.getByTestId(`library-card-select-${id}`)).toBeChecked();
   await expect(page.getByTestId('library-card-select-1000')).not.toBeChecked();
-  await page.getByTestId('library-page-2').click();
   await expect(page.getByTestId('library-card-select-1007')).toBeChecked();
   await expect(download).toBeEnabled();
 });
 
-test('선택 개수 — 현재 결과 선택과 다른 조건의 선택을 나눠 표시하고, 선택이 없으면 숨긴다', async ({ page }) => {
+test('선택 개수 — 현재 결과 선택과 다른 조건의 선택을 나눠 표시하고, 선택이 없으면 0개로 보인다', async ({ page }) => {
   const count = page.getByTestId('library-selected-count');
   const visible = page.getByTestId('library-selected-count-visible');
   const hidden = page.getByTestId('library-selected-count-hidden');
   const download = page.getByTestId('library-download');
 
-  // 4. 선택 없음 → 숨김
-  await expect(count).toHaveText('');
-  await expect(visible).toHaveCount(0);
+  // 4. 선택 없음 → 0개(12/3 최종 시안)
+  await expect(count).toHaveText('선택된 카드: 0개');
   await expect(hidden).toHaveCount(0);
 
-  // 1. 현재 결과에서만 선택 → "N개 선택"(#707070, Label/LM_pt_rg_12 = 12 Regular −0.24)
+  // 1. 현재 결과에서만 선택 → "선택 N개"(#707070, Label/LM_pt_rg_12 = 12 Regular −0.24)
   await page.getByTestId('library-card-select-9001').check();
   await page.getByTestId('library-card-select-9002').check();
   await page.getByTestId('library-card-select-9004').check();
-  await expect(count).toHaveText('3개 선택');
+  await expect(count).toHaveText('선택된 카드: 3개');
   await expect(hidden).toHaveCount(0);
   await expect(visible).toHaveCSS('color', 'rgb(112, 112, 112)');
   await expect(visible).toHaveCSS('font-size', '12px');
-  await expect(visible).toHaveCSS('font-weight', '400');
-  await expect(visible).toHaveCSS('letter-spacing', '-0.24px');
+  await expect(visible).toHaveCSS('font-weight', '300');
+  await expect(visible).toHaveCSS('letter-spacing', '-0.48px');
 
   // 2. 미국(9003·9001) 결과 — 9001 1개 + 다른 조건 2개(9002·9004). 보조 문구도 text/secondary #707070
   //    (흰 배경 4.95:1, #999는 2.85:1로 AA 미달), 같은 Caption 12 Light
   await page.getByTestId('library-country-filter').selectOption('US');
-  await expect(count).toHaveText('1개 선택 · 다른 조건에서 2개 선택됨');
-  await expect(visible).toHaveText('1개 선택');
+  await expect(count).toHaveText('선택된 카드: 1개 · 다른 조건에서 2개 선택됨');
+  await expect(visible).toHaveText('선택된 카드: 1개');
   await expect(hidden).toHaveText('다른 조건에서 2개 선택됨');
   await expect(hidden).toHaveCSS('color', 'rgb(112, 112, 112)');
   await expect(hidden).toHaveCSS('font-size', '12px');
   await expect(hidden).toHaveCSS('font-weight', '300');
   await expect(hidden).toHaveCSS('letter-spacing', '-0.48px');
-  await expect(visible).toHaveCSS('font-weight', '400'); // 함께 보일 때도 현재 결과 선택 수는 Regular
+  await expect(visible).toHaveCSS('font-weight', '300'); // 함께 보일 때도 현재 결과 선택 수는 Light(12/3 최종 시안)
   await expect(download).toBeEnabled();
 
   // 3. 현재 결과 선택 0 → 보조 문구만, 다운로드는 기존 정책대로 비활성
@@ -691,7 +719,7 @@ test('선택 개수 — 현재 결과 선택과 다른 조건의 선택을 나�
   // 조건을 풀면 다시 현재 결과 2개, 보조 문구 사라짐
   await page.getByTestId('library-search').fill('');
   await page.getByTestId('library-country-filter').selectOption('');
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택된 카드: 2개');
   await expect(hidden).toHaveCount(0);
   await expect(download).toBeEnabled();
 });
@@ -736,14 +764,14 @@ test('검색·필터 결과 0건이면 전체선택은 Disabled(Checkbox 28:74) 
   await expect(page.getByTestId('library-card-select-9002')).toBeChecked();
   await expect(page.getByTestId('library-card-select-9004')).toBeChecked();
   await expect(page.getByTestId('library-card-select-9001')).not.toBeChecked();
-  await expect(count).toHaveText('2개 선택');
+  await expect(count).toHaveText('선택된 카드: 2개');
   await expect(download).toBeEnabled();
 
   // 결과가 1건 이상이면 기존 전체선택·전체해제 그대로(현재 결과 전체 대상)
   await selectAll.check();
-  await expect(count).toHaveText('4개 선택');
+  await expect(count).toHaveText('선택된 카드: 4개');
   await selectAll.uncheck();
-  await expect(count).toHaveText('');
+  await expect(count).toHaveText('선택된 카드: 0개');
 });
 
 test('선택 개수에 다른 조건 문구가 붙어도 우측 action 위치와 필터 높이는 그대로다', async ({ page }) => {
@@ -756,7 +784,7 @@ test('선택 개수에 다른 조건 문구가 붙어도 우측 action 위치와
   await page.getByTestId('library-card-select-9004').check();
   await page.getByTestId('library-card-select-9001').check();
   await page.getByTestId('library-country-filter').selectOption('US');
-  await expect(page.getByTestId('library-selected-count')).toHaveText('1개 선택 · 다른 조건에서 2개 선택됨');
+  await expect(page.getByTestId('library-selected-count')).toHaveText('선택된 카드: 1개 · 다른 조건에서 2개 선택됨');
 
   const after = await actions();
   for (let i = 0; i < before.length; i++) {
@@ -772,7 +800,7 @@ test('선택 개수에 다른 조건 문구가 붙어도 우측 action 위치와
 });
 
 test('10페이지 이상이면 두 자리 번호를 이어 붙여도 pagination이 한 줄로 유지된다', async ({ page }) => {
-  await openWithLibraryCards(page, 7 * 12 - 3); // 81건 → 12페이지
+  await openWithLibraryCards(page, 19 * 12 - 3); // 225건 → 12페이지
   const pag = page.getByTestId('library-pagination');
   expect(await pageLabels(page)).toEqual(['1', '2', '3', 'more', '12']);
 
@@ -809,7 +837,7 @@ test('10페이지 이상이면 두 자리 번호를 이어 붙여도 pagination�
   expect(await pageLabels(page)).toEqual(['1', 'more', '10', '11', '12']);
   await expect(page.getByTestId('library-page-12')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('library-page-next')).toBeDisabled();
-  expect(await cardOrder(page)).toEqual(ids(77, 80));
+  expect(await cardOrder(page)).toEqual(ids(209, 224));
   await check();
   await page.getByTestId('library-page-10').click();
   await page.getByTestId('library-page-prev').click();
@@ -974,13 +1002,13 @@ test('다운로드 모달 — 열기, dim, 크기, 문구, 산출물 4행과 초
   await expect(page.getByTestId('library-download-dim')).toHaveCSS('background-color', 'rgba(23, 23, 23, 0.4)');
   const m = await box(modal);
   expect([m.width, m.height]).toEqual([420, 505]);
-  await expect(modal.getByText('선택된 산출물을 다운로드 합니다.')).toBeVisible();
+  await expect(modal.getByText('선택된 산출물을 다운로드합니다.')).toBeVisible();
 
   const rows = [
     ['images', 'images/', true],
     // HTML — 서버 내보내기 미지원(OpenAPI export 1.0.0)이라 N6 와 같이 비활성 · 처음 선택 없음(PM 12-01)
     ['html', 'HTML', false],
-    ['csv', 'content.csv', false],
+    ['csv', 'content.csv', true], // 기본 선택(PM 12-03)
     ['psd', 'PSD', false],
   ] as const;
   // PSD · HTML 은 N6와 같이 비활성 — 선택할 수 없다
@@ -1003,6 +1031,7 @@ test('다운로드 모달 — 열기, dim, 크기, 문구, 산출물 4행과 초
   await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
 
   // 산출물 체크는 FE local state로 토글된다
+  await page.getByTestId('library-download-output-csv').uncheck();
   await page.getByTestId('library-download-output-csv').check();
   await expect(page.getByTestId('library-download-output-csv')).toBeChecked();
   await expect(checkboxVisual(page, 'library-download-output-csv')).toHaveCSS('border-top-color', ORANGE);
@@ -1049,7 +1078,7 @@ test('다운로드 모달 접근성 — dialog 의미, 이름·설명, 열릴 �
   const dialog = page.getByRole('dialog', { name: '해당 작업을 다운로드할까요?' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
-  await expect(dialog).toHaveAccessibleDescription('선택된 산출물을 다운로드 합니다.');
+  await expect(dialog).toHaveAccessibleDescription('선택된 산출물을 다운로드합니다.');
 
   const focusInsideDialog = () =>
     page.evaluate(() => {
@@ -1142,7 +1171,7 @@ test('다운로드 모달 키보드 — 브라우저 기본 Tab과 무관하게 
   await page.keyboard.press('Space');
   await expect(page.getByTestId('library-card-select-9004')).toBeChecked();
   // 선택 상태·선택 개수는 모달 열기/닫기 전후로 그대로(9003은 결과 밖으로 가려졌을 뿐 유지)
-  await expect(page.getByTestId('library-selected-count')).toHaveText('1개 선택 · 다른 조건에서 1개 선택됨');
+  await expect(page.getByTestId('library-selected-count')).toHaveText('선택된 카드: 1개 · 다른 조건에서 1개 선택됨');
 });
 
 test('다운로드 모달 — 연 버튼이 닫힐 때 비활성이면 화면 제목으로 포커스가 간다', async ({ page }) => {
@@ -1285,16 +1314,17 @@ test.describe('브랜드 보관함', () => {
 test('브랜드 보관함 [브랜드 정보] → 그 브랜드의 M2 · 전체 보관함에는 없다', async ({ page }) => {
   await expect(page.getByTestId('library-brand-info')).toHaveCount(0);
   await page.goto('/archive?brandId=101');
-  // 03_화면정의서 M1 [브랜드 정보] — 브랜드 이름 오른쪽 gap 12, Button Secondary/XS(h24 · border #EAEAEA) · 그 브랜드의 M2 링크
+  // 03_화면정의서 M1 [브랜드 정보] — 브랜드 이름 오른쪽, 12/3 최종 시안: 테두리 없는 회색 글자 + 화살표(h24) · 그 브랜드의 M2 링크
   await expect(page.getByTestId('library-grid')).toHaveAttribute('data-scope', 'brand');
   const info = page.getByTestId('library-brand-info');
   await expect(info).toHaveText('브랜드 정보');
   await expect(info).toHaveAttribute('href', '/brand?brandId=101');
   const titleBox = (await page.getByTestId('app-header-title').boundingBox())!;
   const infoBox = (await info.boundingBox())!;
-  expect(Math.round(infoBox.x - (titleBox.x + titleBox.width))).toBe(12);
+  expect(Math.round(infoBox.x - (titleBox.x + titleBox.width))).toBe(25);
   expect(infoBox.height).toBe(24);
-  await expect(info).toHaveCSS('border-top-color', 'rgb(234, 234, 234)');
+  await expect(info).toHaveCSS('border-top-width', '0px');
+  await expect(info).toHaveCSS('color', 'rgb(112, 112, 112)');
   await info.click();
   await expect(page).toHaveURL(/\/brand\?brandId=101$/);
   await expect(page.getByTestId('m2-name-ko')).toHaveValue('픽슬레이트');
@@ -1320,7 +1350,7 @@ test('다운로드 — 작업 하나: 고른 산출물 POST /export → GET 링�
   await page.getByTestId('library-download').click();
   await expect(page.getByTestId('library-download-confirm')).toBeEnabled();
 
-  await page.getByTestId('library-download-output-csv').check();
+  // 기본 선택 그대로 — images · csv 만 보내고 HTML · PSD · manifest 는 보내지 않는다
   const bulk = page.waitForEvent('download');
   await page.getByTestId('library-download-confirm').click();
   expect((await bulk).suggestedFilename()).toBe('export.zip');
@@ -1399,7 +1429,9 @@ test('삭제(Mock 스위치) — 확인창 · 취소는 선택 유지 · 카드�
   await expect(modal).toBeVisible();
   const m = await box(modal);
   expect([m.width, m.height]).toEqual([360, 193]);
-  await expect(modal).toContainText('삭제된 카드는 되돌릴 수 없습니다.');
+  await expect(modal.locator('#library-delete-description p')).toHaveText(['결과물(이미지 · content.csv)이 함께 지워지며', '되살릴 수 없습니다.']);
+  const lines = await modal.locator('#library-delete-description p').evaluateAll((els) => els.map((el) => [el.getBoundingClientRect().height, el.scrollWidth - el.clientWidth]));
+  expect(lines).toEqual([[17, 0], [17, 0]]);
   await page.getByTestId('library-delete-cancel').click();
   await expect(modal).toHaveCount(0);
   await expect(page.getByTestId('library-card-select-9001')).toBeChecked();
@@ -1437,8 +1469,9 @@ test('브랜드 보관함으로 앱 안에서 옮기면 캐시에 남은 전체 
   await expect(page.getByTestId('library-download')).toBeDisabled();
   await expect(page.getByTestId('library-delete')).toBeDisabled();
   await expect(card(page, 9004)).toHaveCount(0);
+  await expect(page.getByTestId('library-selected-count-visible')).toHaveText('선택된 카드: 0개');
   await page.getByTestId('library-select-all').check();
-  await expect(page.getByTestId('library-selected-count-visible')).toHaveText('3개 선택');
+  await expect(page.getByTestId('library-selected-count-visible')).toHaveText('선택된 카드: 3개');
 });
 
 // ─────────────────────────────────────────────────────────────────

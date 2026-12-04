@@ -131,18 +131,17 @@ export function countHiddenSelected(
 }
 
 /**
- * 선택 개수 문구 — 현재 결과 안 선택(visible)과 결과 밖 선택(hidden)을 나눠 돌려준다. 둘 다 0이면 null(숨김).
- *   visible만:  "3개 선택"
- *   둘 다:      "2개 선택" + "다른 조건에서 12개 선택됨"
+ * 선택 개수 문구 — 현재 결과 안 선택(visible)과 결과 밖 선택(hidden)을 나눠 돌려준다. 12/3 최종 시안: 0개여도 「선택된 카드: 0개」를 보인다.
+ *   visible만:  "선택된 카드: 3개"
+ *   둘 다:      "선택된 카드: 2개" + "다른 조건에서 12개 선택됨"
  *   hidden만:   "다른 조건에서 14개 선택됨"
  */
 export function getSelectionSummary(
   visibleCount: number,
   hiddenCount: number,
-): { visible: string | null; hidden: string | null } | null {
-  if (visibleCount <= 0 && hiddenCount <= 0) return null;
+): { visible: string | null; hidden: string | null } {
   return {
-    visible: visibleCount > 0 ? `${visibleCount}개 선택` : null,
+    visible: visibleCount > 0 || hiddenCount <= 0 ? `선택된 카드: ${visibleCount}개` : null,
     hidden: hiddenCount > 0 ? `다른 조건에서 ${hiddenCount}개 선택됨` : null,
   };
 }
@@ -169,10 +168,9 @@ export function toggleSelectAll(selected: ReadonlySet<number>, jobIds: number[])
  * ------------------------------------------------------------------ */
 
 /**
- * 한 페이지의 결과 카드 수. Figma 719:7428의 4열×2줄 grid는 결과 카드 7장 + "이미지 추가 생성"
- * 카드 1장이다 — 추가 카드는 매 페이지 마지막 칸에 둔다(2026-10-14 사용자 확정).
+ * 한 페이지의 결과 카드 수 — 신규 작업 카드 1장(매 페이지 첫 칸) + 결과 카드 19장 = 4열×5줄(PM 12-03 확정 · Figma 2111:48294).
  */
-export const LIBRARY_PAGE_SIZE = 7;
+export const LIBRARY_PAGE_SIZE = 19;
 
 /** 결과 0건이면 0페이지. */
 export function getTotalPages(count: number, pageSize: number = LIBRARY_PAGE_SIZE): number {

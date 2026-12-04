@@ -35,8 +35,8 @@ export function StatusTag({ tone, fixedWidth = false, children }: { tone: Signal
   );
 }
 
-/** Figma Badge — h24, 6px 점 + 12px 글자 */
-export function VerdictBadge({ label }: { label: string }) {
+/** Figma Badge — h24, 6px 점 + 12px 글자(N3 포함 섹션 판정) */
+function VerdictBadge({ label }: { label: string }) {
   return (
     <span className="flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border border-[#ff6a38] bg-[#fff0eb] px-2 text-[12px] leading-[normal] tracking-[-0.02em] whitespace-nowrap text-[#ff6a38]">
       <span aria-hidden="true" className="size-1.5 rounded-full bg-[#ff6a38]" />
@@ -54,7 +54,7 @@ export function SignalRows({ badges, testIdPrefix }: { badges: SignalBadge[]; te
   return (
     <div className="flex flex-col gap-1">
       {badges.map((badge, i) => {
-        const tone = getSignalTone(badge.code);
+        const tone = getSignalTone(badge.code, badge.regulationVerdict);
         const evidenceHref = toEvidenceHref(badge.evidenceUrl);
         return (
           // key 는 code 만이 아니라 순서·판정 유형을 함께 쓴다 — 같은 code 의 금지·조건부 칩이 서로를 덮지 않는다
@@ -67,7 +67,7 @@ export function SignalRows({ badges, testIdPrefix }: { badges: SignalBadge[]; te
             <StatusTag tone={tone} fixedWidth>{badge.label}</StatusTag>
             {/* 사유가 없어도 서버가 준 조문·근거 주소가 있으면 그 근거만 보인다(문장을 지어내지 않는다) */}
             {(badge.reason || badge.basisArticle || evidenceHref) && (
-              <p className={`min-w-0 flex-1 py-1.5 text-[12px] leading-[normal] font-light break-words ${TONE_REASON_CLASS[tone]}`}>
+              <p className={`min-w-0 flex-1 py-1.5 break-keep text-[12px] leading-[normal] font-light [overflow-wrap:anywhere] ${TONE_REASON_CLASS[tone]}`}>
                 {badge.reason}
                 {badge.basisArticle ? (badge.reason ? ` (${badge.basisArticle})` : badge.basisArticle) : ''}
                 {/* 근거 [보기] — Figma 1860:41892(번역근거 줄의 [보기]: 12 Regular · #999 · 밑줄). 서버 evidenceUrl 이 있을 때만 새 탭으로 연다(N3 판정 카드와 같은 규칙) */}
@@ -165,10 +165,12 @@ function SectionStatusRows({
       )}
       {variant === 'canvas' && hasTagRow && (
         <div data-testid={`${testIdPrefix}-tags`} className={`flex items-center ${variant === 'canvas' ? 'gap-2' : 'flex-wrap gap-1'}`}>
-          {status.restoredInN3 && <StatusTag tone="neutral">N3에서 되살린 섹션</StatusTag>}
-          {status.verdictLabels.map((label) => (
-            <VerdictBadge key={label} label={label} />
-          ))}
+          {/* 되살린 섹션은 배지 하나 — 「되살린 섹션 · 채널 정책」(대표 사유 · 12/3 지시). 사유를 모르면 앞말만 */}
+          {status.restoredInN3 ? (
+            <StatusTag tone="neutral">{['되살린 섹션', ...status.verdictLabels.slice(0, 1)].join(' · ')}</StatusTag>
+          ) : (
+            status.verdictLabels.map((label) => <VerdictBadge key={label} label={label} />)
+          )}
         </div>
       )}
       {/* 인페인팅 잔존율 배지(처리 실패 · 품질 주의)는 이후 범위 — 값은 받아 두고 보이지 않는다 */}

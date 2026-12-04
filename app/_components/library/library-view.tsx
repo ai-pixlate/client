@@ -35,6 +35,7 @@ import { LibraryDeleteModal } from './library-delete-modal';
 import { LibraryDownloadModal } from './library-download-modal';
 import { applyLibraryDeleteResults, isLibraryDeleteEnabled } from '@/lib/library/delete';
 import { libraryDownloadTarget } from '@/lib/library/download';
+import { useMasterLanguagesQuery } from '@/lib/queries/pixlate';
 import { LibraryPagination } from './library-pagination';
 
 // ─────────────────────────────────────────────────────────────────
@@ -54,7 +55,7 @@ import { LibraryPagination } from './library-pagination';
 // (lib/library/view.ts) → 카드. 국가·언어 표시 이름은 GET /master/countries·languages.
 //
 // 하단 pagination(832:6472): GET /library에 page 계약이 없어 받은 목록을 FE에서 나눈다. 한 페이지는 결과
-// "이미지 추가 생성" 카드(매 페이지 첫 칸) + 결과 카드 LIBRARY_PAGE_SIZE(7)장이다. 페이지 수는 현재
+// "이미지 추가 생성" 카드(매 페이지 첫 칸) + 결과 카드 LIBRARY_PAGE_SIZE(19)장이다. 페이지 수는 현재
 // 검색·필터 결과 수로 계산하고, 2페이지 이상일 때만 pagination을 렌더한다(0건·1페이지는 숨김).
 // 페이지는 세로 flex라 내용이 짧으면 pagination이 화면 하단(아래 여백 60)에, 길면 내용 아래에 온다.
 // pagination이 없을 때도 아래 여백 60은 main이 유지한다.
@@ -112,6 +113,7 @@ export default function LibraryView() {
         : resolveNewJobEntry(brandsQuery.data)
       : 'loading';
   const countriesQuery = useMasterCountriesQuery();
+  const languagesQuery = useMasterLanguagesQuery();
 
   const [query, setQuery] = useState('');
   const [country, setCountry] = useState('');
@@ -136,6 +138,7 @@ export default function LibraryView() {
   const pageCards = useMemo(() => getPageItems(visibleCards, currentPage), [visibleCards, currentPage]);
 
   const countryNames = useMemo(() => toNameMap(countriesQuery.data), [countriesQuery.data]);
+  const languageNames = useMemo(() => toNameMap(languagesQuery.data), [languagesQuery.data]);
   const countryCodes = useMemo(() => getCountryFilterCodes(cards), [cards]);
 
   // 확정 정책: 전체선택의 대상은 현재 검색·필터 결과(visibleCards 전체)다. pagination이 있어도
@@ -290,37 +293,21 @@ export default function LibraryView() {
             </div>
 
             <div className="flex shrink-0 items-center gap-3">
-              {/* 선택 개수(F-LST-03 ②) — Figma 필터1에 자리가 없어 전체선택 왼쪽에 같은 Caption
-                  (12 Light −0.48)의 보조색 #707070으로 최소 보완했다. 선택이 하나도 없으면 문구를 비운다. 우측
-                  group은 오른쪽 끝 정렬이라 문구가 생겨도 전체선택·다운로드·삭제 위치는 움직이지 않는다.
-                  검색·필터에 가려진 선택은 "다른 조건에서 N개 선택됨"을 덧붙인다(현재 결과 선택이 있으면 " · "로
-                  이어 쓴다). 보조 문구도 text/secondary #707070(흰 배경 4.95:1)을 쓴다 — text/territory #999는
-                  2.85:1로 일반 텍스트 AA(4.5:1)에 못 미친다. 위계는 굵기로 둔다 — 현재 결과 선택 수는
-                  Label/LM_pt_rg_12(12 Regular −0.24), 다른 조건 문구와 구분점은 Body/Caption_pt_lt_12(12 Light −0.48). */}
+              {/* 선택 개수(F-LST-03 ②) — 12/3 최종 시안: 「선택된 카드: n개」(0개도 보인다 · 12 Light −0.48), 전체선택과 20 떨어진다.
+                  검색·필터에 가려진 선택은 " · 다른 조건에서 N개 선택됨"을 덧붙인다. 우측 group은 오른쪽 끝 정렬이라 문구 길이가
+                  바뀌어도 전체선택·다운로드·삭제 위치는 움직이지 않는다. 시안의 #999는 흰 배경 2.85:1이라 text/secondary #707070을 유지한다. */}
               <span
                 role="status"
                 data-testid="library-selected-count"
-                className="text-[12px] leading-[normal] font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]"
+                className="mr-2 text-[12px] leading-[normal] font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]"
               >
-                {selectionSummary && (
-                  <>
-                    {selectionSummary.visible && (
-                      <span data-testid="library-selected-count-visible" className="font-normal tracking-[-0.24px]">
-                        {selectionSummary.visible}
-                      </span>
-                    )}
-                    {selectionSummary.visible && selectionSummary.hidden && <span> · </span>}
-                    {selectionSummary.hidden && (
-                      <span data-testid="library-selected-count-hidden">
-                        {selectionSummary.hidden}
-                      </span>
-                    )}
-                  </>
-                )}
+                {selectionSummary.visible && <span data-testid="library-selected-count-visible">{selectionSummary.visible}</span>}
+                {selectionSummary.visible && selectionSummary.hidden && <span> · </span>}
+                {selectionSummary.hidden && <span data-testid="library-selected-count-hidden">{selectionSummary.hidden}</span>}
               </span>
               {/* 검색·필터 결과 0건이면 전체선택 대상이 없어 Disabled(Checkbox 28:74 — box #F5F5F5·border #EAEAEA,
                   label text/territory #999). native disabled라 클릭·키보드로 바뀌지 않고, 결과 밖 선택 Set은 그대로다. */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1">
                 <CompactCheckbox
                   id="library-select-all"
                   checked={allSelected}
@@ -349,7 +336,7 @@ export default function LibraryView() {
                 onClick={() => setDownloadOpen(true)}
                 aria-haspopup="dialog"
                 data-testid="library-download"
-                className="flex items-center justify-center rounded-[4px] bg-white px-5 py-2 text-[12px] leading-[normal] tracking-[-0.24px] whitespace-nowrap text-[#171717] disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex items-center justify-center rounded-[4px] bg-white px-5 py-2 text-[12px] leading-[normal] tracking-[-0.24px] whitespace-nowrap text-[#171717] disabled:cursor-not-allowed disabled:text-[#999]"
               >
                 다운로드
               </button>
@@ -360,7 +347,7 @@ export default function LibraryView() {
                 onClick={() => setDeleteOpen(true)}
                 aria-haspopup="dialog"
                 data-testid="library-delete"
-                className="flex items-center justify-center rounded-[4px] border border-[#e5484d] bg-white px-[11px] py-1 text-[12px] leading-[normal] tracking-[-0.24px] whitespace-nowrap text-[#e5484d] disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex items-center justify-center rounded-[4px] border border-[#e5484d] bg-white px-[11px] py-1 text-[12px] leading-[normal] tracking-[-0.24px] whitespace-nowrap text-[#e5484d] disabled:cursor-not-allowed disabled:border-[#f5f5f5] disabled:bg-[#f5f5f5] disabled:text-[#999]"
               >
                 삭제
               </button>
@@ -421,6 +408,8 @@ export default function LibraryView() {
                     key={card.jobId}
                     card={card}
                     selected={selected.has(card.jobId)}
+                    countryNames={countryNames}
+                    languageNames={languageNames}
                     onToggleSelect={() => setSelected((prev) => toggleSelection(prev, card.jobId))}
                   />
                 ))}

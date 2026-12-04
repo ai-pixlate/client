@@ -56,9 +56,9 @@ test('오류 종합 — section·signal·번역문 칸 실패가 함께 보이�
   await expect(section).toContainText('렌더링');
   await expect(section).toContainText('인페인팅'); // 인페인팅 「실행」 실패는 현재 범위
   await expect(page.getByTestId('n5-section-header-1').getByTestId('n5-canvas-section-status-render-retry')).toHaveText('렌더링 다시 시도');
-  await expect(section).toContainText('N3에서 되살린 섹션');
+  await expect(section).toContainText('되살린 섹션 ·');
   // 되살린 섹션의 제외 이유는 대표 하나(PRD v3.6.4 — 규제 > 채널 정책 > … > 현지, 수정 필수 > 확인 필요)
-  await expect(section.getByText('규제 위반', { exact: true })).toBeVisible();
+  await expect(section.getByText('되살린 섹션 · 규제 위반', { exact: true })).toBeVisible();
   for (const label of ['채널 정책', '규제 표현', '조건부 규제', '현지 수정 필수', '현지 확인 필요']) {
     await expect(section.getByText(label, { exact: true })).toHaveCount(0);
   }
@@ -67,7 +67,7 @@ test('오류 종합 — section·signal·번역문 칸 실패가 함께 보이�
   await expect(panel).not.toContainText('품질 주의');
   // 패널 — 좌측과 같은 섹션 행이 없다. 첫 Section 태그 y154, 아래 16 에 첫 번호(y198)
   await expect(page.getByTestId('n5-section-status-1')).toHaveCount(0);
-  await expect(panel.getByText('N3에서 되살린 섹션')).toHaveCount(0);
+  await expect(panel.getByText('되살린 섹션')).toHaveCount(0);
   await expect(panel.getByText('실행 실패', { exact: true })).toHaveCount(0);
   const panelBody = page.getByTestId('n5-panel-body');
   await panelBody.evaluate((el) => el.scrollTo(0, 0));
@@ -199,7 +199,7 @@ test('기본 화면 — signal 사유가 바로 읽히고 하단 중앙 도구�
 test('되살린 섹션을 N5 에서 제외했다가 되돌리면 원래 판정 배지(N3에서 되살린 섹션 · 대표 사유)가 서버 값으로 다시 보인다', async ({ page }) => {
   await reachN5(page, { mockScenario: 'n5-errors' });
   const status = page.getByTestId('n5-section-header-1').getByTestId('n5-canvas-section-status');
-  await expect(status).toContainText('N3에서 되살린 섹션');
+  await expect(status).toContainText('되살린 섹션 ·');
   const statusGets = { count: 0 };
   page.on('request', (req) => {
     if (req.method() === 'GET' && /\/jobs\/[^/]+\/sections(\?|$)/.test(req.url())) statusGets.count += 1;
@@ -211,6 +211,6 @@ test('되살린 섹션을 N5 에서 제외했다가 되돌리면 원래 판정 �
   await expect(page.getByTestId('n5-section-exclude-501')).toBeVisible({ timeout: 15_000 });
   // 저장이 끝나면 섹션 상태(배지) 조회를 다시 받는다 — 화면에 남은 이전 캐시로 판단하지 않는다
   await expect.poll(() => statusGets.count - beforeRestore, { timeout: 15_000 }).toBeGreaterThan(0);
-  await expect(status).toContainText('N3에서 되살린 섹션', { timeout: 15_000 });
-  await expect(status.getByText('규제 위반', { exact: true })).toBeVisible();
+  await expect(status).toContainText('되살린 섹션 ·', { timeout: 15_000 });
+  await expect(status.getByText('되살린 섹션 · 규제 위반', { exact: true })).toBeVisible();
 });

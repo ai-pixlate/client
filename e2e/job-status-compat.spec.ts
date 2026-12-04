@@ -452,7 +452,7 @@ test('N6 [다시 렌더링] 409 RETRY_NOT_ALLOWED → 재조회 cancelled → �
 // ── 12 PROCESSING_TIMEOUT — N2 · N4 ─────────────────────────────
 
 for (const [step, taskType, title] of [
-  ['N2', 'ocr', '분석이 중단되었습니다'],
+  ['N2', 'ocr', '분석을 완료하지 못했습니다'],
   ['N4', 'translate', '번역을 완료하지 못했습니다'],
 ] as const) {
   test(`${step} PROCESSING_TIMEOUT — 서버가 failed 로 바꾼 상태 그대로 기존 오류 화면`, async ({ page }) => {
