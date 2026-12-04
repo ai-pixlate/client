@@ -20,7 +20,15 @@ export const MOCK_APLUS_JOB_PINS = {
   rendererVersion: APLUS_RENDERER_VERSION,
 };
 
-const slot = (textSlotId: number, field: string, itemIndex: number | null, order: number, text: string, sourceBlockIds: number[] = []) => ({
+const slot = (
+  textSlotId: number,
+  field: string,
+  itemIndex: number | null,
+  order: number,
+  text: string,
+  sourceBlockIds: number[] = [],
+  layoutAdjust: { box: { x: number; y: number; w: number; h: number } | null; fontScale: number | null } | null = null,
+) => ({
   textSlotId,
   field,
   itemIndex,
@@ -31,7 +39,7 @@ const slot = (textSlotId: number, field: string, itemIndex: number | null, order
   sourceBlockIds,
   revision: 1,
   edited: false,
-  layoutAdjust: null,
+  layoutAdjust: layoutAdjust as { box: { x: number; y: number; w: number; h: number } | null; fontScale: number | null } | null,
   check: null,
   signals: [],
 });
@@ -58,7 +66,8 @@ export function createMockAplusResult() {
           slot(7202, 'title', 0, 2, '+ Pores'),
           slot(7203, 'title', 1, 3, '+ Deep Elasticity'),
           slot(7204, 'title', 2, 4, '+ Stratum Corneum Pigmentation'),
-          slot(7205, 'title', 3, 5, '+ Wrinkles & Lifting'),
+          // 저장된 셀러 배치(글자 배율만) — 다시 열었을 때 복원되는지 본다
+          slot(7205, 'title', 3, 5, '+ Wrinkles & Lifting', [], { box: null, fontScale: 0.9 }),
         ],
         images: [],
         render: null,

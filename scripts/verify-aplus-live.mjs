@@ -10,7 +10,11 @@ import { APLUS_LIVE_SERVER_RELEASED } from '../lib/aplus/live-release.ts';
 import {
   aplusLiveConfirmBlocks,
   aplusLiveFieldIssue,
-  buildAplusTextSlotPatch,
+  aplusIssueLocation,
+  aplusLayoutDraftPatch,
+  aplusSavedAdjustStart,
+  buildAplusLiveConfirmIssues,
+  readAplusSavedLayout,
   replaceAplusModule,
   replaceAplusTextSlot,
 } from '../lib/aplus/live-review.ts';
@@ -18,6 +22,7 @@ import { parseAplusPublicResult } from '../lib/aplus/public-response.ts';
 import { buildAplusPublicReviewModel } from '../lib/aplus/public-review.ts';
 import { aplusRequiredEmptyFields } from '../lib/aplus/review.ts';
 import { buildAplusModule } from '../lib/aplus/layout.ts';
+import { planAplusSlotSave } from '../lib/aplus/slot-save.ts';
 import { INITIAL_SIZE_SELECTION, resolveSizeChangeChannel } from '../app/jobs/new/_lib/size-selection.ts';
 import { getN1SubmitBlockMessages, isN1Ready } from '../app/jobs/new/_lib/n1-readiness.ts';
 
@@ -58,18 +63,42 @@ const ready = { brandId: '1', productName: 'p', targetCountry: 'US', targetLangu
 check('readiness: 사이즈 변경 + 지원 경로 → 진행', isN1Ready({ ...ready, sizeTab: 'change', sizeChangeSupported: true }) && getN1SubmitBlockMessages({ ...ready, sizeTab: 'change', sizeChangeSupported: true, isUploadBusy: false }).length === 0);
 check('readiness: 사이즈 변경 · 지원 아님(기존) → 막힘', !isN1Ready({ ...ready, sizeTab: 'change' }) && getN1SubmitBlockMessages({ ...ready, sizeTab: 'change', isUploadBusy: false }).length === 1);
 
-console.log('\n[N5 확정 차단]');
-const base = { includedCount: 2, requiredEmptyCount: 0, judgingCount: 0, boundaryCount: 0, undrawnIncludedCount: 0, unsavedCount: 0, saving: false };
+console.log('\n[N5 확정 정책 — 원본 규격 N5 · PRD F-CFM-09]');
+const base = { includedCount: 2, requiredEmptyCount: 0, judgingCount: 0, boundaryCount: 0, undrawnIncludedCount: 0, unmeasuredIncludedCount: 0, saving: false };
 check('막을 것 없음 → []', aplusLiveConfirmBlocks(base).length === 0);
 check('포함 모듈 0개 → all-excluded', j(aplusLiveConfirmBlocks({ ...base, includedCount: 0 })) === j(['all-excluded']));
-check('필수 칸 공란 → required-empty', j(aplusLiveConfirmBlocks({ ...base, requiredEmptyCount: 1 })) === j(['required-empty']));
-check('판정 중 · 경계 이탈 · 못 그림 · 미저장 · 저장 중', j(aplusLiveConfirmBlocks({ ...base, judgingCount: 1, boundaryCount: 1, undrawnIncludedCount: 1, unsavedCount: 1, saving: true })) === j(['saving', 'judging', 'image-boundary', 'not-drawn', 'unsaved']));
+check('필수 칸 공란(저장값) → required-empty', j(aplusLiveConfirmBlocks({ ...base, requiredEmptyCount: 1 })) === j(['required-empty']));
+check('저장 중 · 판정 중 · 경계 이탈 · 못 그림', j(aplusLiveConfirmBlocks({ ...base, judgingCount: 1, boundaryCount: 1, undrawnIncludedCount: 1, saving: true })) === j(['saving', 'judging', 'image-boundary', 'not-drawn']));
+check('측정 전 → measuring(못 그림이 있으면 못 그림만)', j(aplusLiveConfirmBlocks({ ...base, unmeasuredIncludedCount: 1 })) === j(['measuring']) && j(aplusLiveConfirmBlocks({ ...base, unmeasuredIncludedCount: 1, undrawnIncludedCount: 1 })) === j(['not-drawn']));
+check('미저장 초안 · 겹침은 막는 이유에 없다', !Object.keys(base).some((k) => /unsaved|overlap/i.test(k)));
 check('칸 표시: 경계 이탈이 겹침보다 먼저', aplusLiveFieldIssue(true, true) === 'imageBoundary' && aplusLiveFieldIssue(false, true) === 'textOverlap' && aplusLiveFieldIssue(false, false) === null);
 
-console.log('\n[저장 본문 · 캐시 교체]');
-check('바뀐 글 → { text, revision }', j(buildAplusTextSlotPatch({ text: 'a', revision: 3 }, 'b')) === j({ text: 'b', revision: 3 }));
-check('같은 글 · revision 없음 → 요청 없음', buildAplusTextSlotPatch({ text: 'a', revision: 3 }, 'a') === null && buildAplusTextSlotPatch({ text: 'a', revision: null }, 'b') === null);
-check('빈 글도 저장할 수 있다(확정만 막힘)', j(buildAplusTextSlotPatch({ text: 'a', revision: 1 }, '')) === j({ text: '', revision: 1 }));
+console.log('\n[확인창 항목]');
+const fA = { slot: 2, moduleNumber: 1, number: 1, key: 'a' };
+const fB = { slot: 2, moduleNumber: 1, number: 2, key: 'b' };
+const fC = { slot: 7, moduleNumber: 3, number: 1, key: 'c' };
+const issues = buildAplusLiveConfirmIssues({ unsaved: [fC], fields: [fA, fB, fC], overlaps: new Map([['a', ['b']], ['b', ['a']]]) });
+check('미저장 번역문 → unsaved-translation(이전에 저장된 문장)', issues[0].kind === 'unsaved-translation' && issues[0].sectionOrder === 3 && issues[0].blockOrder === 1 && /이전에 저장된 문장/.test(issues[0].message));
+check('겹침 A↔B → 앞 번호 칸에 한 번만, 상대 위치 「모듈 1 -2」', issues.filter((i) => i.kind === 'overlap').length === 1 && issues[1].blockOrder === 1 && issues[1].message.includes('모듈 1 -2'));
+check('위치 표기 「모듈 N -m」', aplusIssueLocation(3, 2) === '모듈 3 -2');
+
+console.log('\n[셀러 배치 layoutAdjust — D6]');
+check('저장값 null · undefined → 조정 없음', readAplusSavedLayout(null) === null && readAplusSavedLayout(undefined) === null);
+check('저장값 { box, fontScale } 읽기', j(readAplusSavedLayout({ box: { x: 10, y: 20, w: 300, h: 60 }, fontScale: 0.9 })) === j({ box: { x: 10, y: 20, w: 300, h: 60 }, fontScale: 0.9 }));
+check('형식 오류(키 누락 · 모르는 키 · 0 이하 배율) → undefined(그리지 않음)',
+  readAplusSavedLayout({ box: null }) === undefined && readAplusSavedLayout({ box: null, fontScale: null, x: 1 }) === undefined && readAplusSavedLayout({ box: null, fontScale: 0 }) === undefined);
+const def = { x: 48, y: 58, w: 500, h: 80 };
+check('기본 상자 그대로 · 배율 1 → 둘 다 null', j(aplusLayoutDraftPatch({ bbox: def, fontScale: 1 }, null, def)) === j({ box: null, fontScale: null }));
+check('옮긴 상자 · 배율 1.1 → 그 값', j(aplusLayoutDraftPatch({ bbox: { ...def, x: 60 }, fontScale: 1.1 }, null, def)) === j({ box: { ...def, x: 60 }, fontScale: 1.1 }));
+check('저장된 셀러 상자가 있으면 기본과 같아도 상자를 보낸다', j(aplusLayoutDraftPatch({ bbox: def, fontScale: 1 }, { box: { ...def, x: 60 }, fontScale: null }, def).box) === j(def));
+check('조작 시작값 = 저장값(상자 없으면 기본 · 배율 없으면 1)', j(aplusSavedAdjustStart({ box: null, fontScale: 0.9 }, def)) === j({ bbox: def, fontScale: 0.9 }));
+const planOf = (draftLayout, extra = {}) => planAplusSlotSave({ savedText: 'a', savedLayout: null, draftLayout, autoBox: null, defaultBox: def, ...extra });
+check('배율만 바꿈 → layoutAdjust.fontScale 만', (() => { const p = planOf({ box: null, fontScale: 1.1 }); return p.kind === 'send' && p.change.text === undefined && j(p.change.layoutAdjust) === j({ fontScale: 1.1 }); })(), JSON.stringify(planOf({ box: null, fontScale: 1.1 })));
+check('바뀐 것 없음 → skip', planOf({ box: null, fontScale: null }).kind === 'skip');
+check('캔버스 밖 상자 → invalid(보내지 않음)', planOf({ box: { x: 900, y: 0, w: 200, h: 50 }, fontScale: null }).kind === 'invalid');
+check('글 + 배치 함께 → 한 요청', (() => { const p = planOf({ box: null, fontScale: 1.2 }, { draftText: 'b' }); return p.kind === 'send' && p.change.text === 'b' && p.change.layoutAdjust.fontScale === 1.2; })());
+
+console.log('\n[캐시 교체]');
 const raw = { resultId: 1, omittedPositions: [{ position: 5, reason: 'no_material' }], modules: [{ moduleId: 10, bucket: 'include', revision: 0, texts: [{ textSlotId: 100, text: 'x', revision: 1 }] }, { moduleId: 11, bucket: 'include', revision: 2, texts: [] }] };
 const slotReplaced = replaceAplusTextSlot(raw, { textSlotId: 100, text: 'y', revision: 2 });
 check('슬롯 교체 — 그 슬롯만', slotReplaced.modules[0].texts[0].text === 'y' && slotReplaced.modules[1] === raw.modules[1] && slotReplaced.omittedPositions === raw.omittedPositions);

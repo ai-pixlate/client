@@ -104,6 +104,34 @@ async function idempotent(operation: string, targetId: number, key: string | nul
 
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
 
+type MockLayout = { box: { x: number; y: number; w: number; h: number } | null; fontScale: number | null };
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const inCanvas = (b: { x: number; y: number; w: number; h: number }) => b.x >= 0 && b.y >= 0 && b.w > 0 && b.h > 0 && b.x + b.w <= 970 && b.y + b.h <= 300;
+
+/** 저장값 + 요청 → 새 저장값(둘 다 없으면 null). 형식 오류면 'invalid'(422) */
+function mergeMockLayout(saved: MockLayout | null, patch: unknown): MockLayout | null | 'invalid' {
+  if (patch === null) return null;
+  if (typeof patch !== 'object' || Array.isArray(patch)) return 'invalid';
+  const p = patch as Record<string, unknown>;
+  const keys = Object.keys(p);
+  if (keys.length === 0 || keys.some((k) => k !== 'box' && k !== 'fontScale')) return 'invalid';
+  const base: MockLayout = saved ?? { box: null, fontScale: null };
+  let box = base.box;
+  if ('box' in p) {
+    const b = p.box as Record<string, unknown> | null;
+    if (b === null) box = null;
+    else if (typeof b === 'object' && isNum(b.x) && isNum(b.y) && isNum(b.w) && isNum(b.h) && Object.keys(b).length === 4) box = { x: b.x, y: b.y, w: b.w, h: b.h };
+    else return 'invalid';
+  }
+  let fontScale = base.fontScale;
+  if ('fontScale' in p) {
+    if (p.fontScale === null) fontScale = null;
+    else if (isNum(p.fontScale) && p.fontScale > 0) fontScale = p.fontScale === 1 ? null : p.fontScale;
+    else return 'invalid';
+  }
+  return box === null && fontScale === null ? null : { box, fontScale };
+}
+
 export const aplusLiveHandlers = [
   http.get('/jobs/:jobId/aplus', ({ params }) => {
     if (params.jobId !== MOCK_JOB_ID) return err(404, 'NOT_FOUND', 'job not found');
@@ -123,12 +151,24 @@ export const aplusLiveHandlers = [
       const t = current().modules.flatMap((m) => m.texts).find((x) => x.textSlotId === id);
       if (!t) return err(404, 'NOT_FOUND', 'text slot not found');
       if (body.revision !== t.revision) return err(409, 'REVISION_CONFLICT', 'revision conflict', { current: t });
-      // 배치(layoutAdjust)는 이 Mock 에서 받지 않는다 — FE 가 아직 보내지 않는다
-      if ('layoutAdjust' in body) return err(422, 'VALIDATION_ERROR', 'layoutAdjust is not supported by this mock');
-      if (body.text === t.text) return HttpResponse.json({ textSlot: t, rerenderTaskId: null });
-      t.text = body.text as string;
+      // 배치(D6) — 생략 = 유지 · null = 전부 해제 · 안쪽 키 생략 = 유지 · 안쪽 null = 그 값 해제 · fontScale 1.0 = null · 최종 셀러 상자가 캔버스 밖이면 400
+      let layout = t.layoutAdjust as MockLayout | null;
+      if ('layoutAdjust' in body) {
+        const next = mergeMockLayout(layout, body.layoutAdjust);
+        if (next === 'invalid') return err(422, 'VALIDATION_ERROR', 'invalid layoutAdjust');
+        if (next !== null && next.box !== null && !inCanvas(next.box)) {
+          return err(400, 'VALIDATION_ERROR', 'box out of canvas', { fields: [{ loc: ['body', 'layoutAdjust', 'box'], msg: 'out of canvas' }] });
+        }
+        layout = next;
+      }
+      const textChanged = 'text' in body && body.text !== t.text;
+      if (!textChanged && JSON.stringify(layout) === JSON.stringify(t.layoutAdjust)) return HttpResponse.json({ textSlot: t, rerenderTaskId: null });
+      if (textChanged) {
+        t.text = body.text as string;
+        t.edited = true;
+      }
+      t.layoutAdjust = layout;
       t.revision += 1;
-      t.edited = true;
       return HttpResponse.json({ textSlot: t, rerenderTaskId: null });
     });
   }),
