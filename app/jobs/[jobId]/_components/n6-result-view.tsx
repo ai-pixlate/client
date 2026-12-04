@@ -592,7 +592,7 @@ const ARTIFACT_DISPLAY_ORDER = ['images', 'html', 'csv', 'psd'];
 // state에서 다시 계산한다) — 화면 표시만 바꾸는 별도 상수를 추가하지 않는다.
 const DEFAULT_SELECTED_TYPES = new Set(['images', 'csv']);
 
-// HTML/PSD는 1.0.0에서 제공하지 않는다(PM 확정) — 체크박스 비활성, 행 우측에 "12월 제공 예정"만
+// HTML/PSD는 1.0.0에서 제공하지 않는다(PM 확정) — 체크박스 비활성, 행 우측에 "준비 중"만
 // 표시하고 개별 다운로드 컨트롤을 렌더하지 않는다. backend export 계약(csv/images)은 그대로다.
 const COMING_SOON_TYPES = new Set(['html', 'psd']);
 
@@ -649,7 +649,7 @@ function ArtifactActionSlot({ type, children }: { type: string; children: React.
 }
 
 function ComingSoonLabel() {
-  return <span className="text-center leading-[normal] text-[12px] font-light tracking-[-0.04em] whitespace-nowrap text-[#999]">12월 제공 예정</span>;
+  return <span className="text-center leading-[normal] text-[12px] font-light tracking-[-0.04em] whitespace-nowrap text-[#999]">준비 중</span>;
 }
 
 /**

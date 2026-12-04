@@ -3,6 +3,7 @@
 import { useRef, useState, type RefObject } from 'react';
 
 import {
+  LIBRARY_POLICY_DISABLED,
   libraryDownloadFailureText,
   libraryExportComponents,
   libraryOutputAvailability,
@@ -77,7 +78,7 @@ export function LibraryDownloadModal({
         ? { kind: 'failed' }
         : { kind: 'loaded', components: deliverablesQuery.data?.components ?? [] };
   const availabilityOf = (key: OutputKey): LibraryOutputAvailability =>
-    jobId == null ? 'unavailable' : libraryOutputAvailability(key, componentsState);
+    jobId == null && !LIBRARY_POLICY_DISABLED.has(key) ? 'unavailable' : libraryOutputAvailability(key, componentsState);
   const exportComponents = jobId == null ? [] : libraryExportComponents(OUTPUT_ORDER, checked, componentsState);
 
   // 창 하나의 요청 잠금 — 묶음 · 행별 다운로드가 함께 쓴다. 한 번에 export 하나만(같은 작업에 겹친 내보내기를 만들지 않는다).
@@ -260,18 +261,24 @@ function OutputRow({
               {output.description}
             </span>
           </label>
-          {/* Button Tertiary/XS(57:1572) 97×24 — 그 산출물 하나만 내려받는다 */}
-          <button
-            type="button"
-            disabled={!usable || lock.locked}
-            onClick={startSingle}
-            aria-busy={single.isPending || undefined}
-            aria-label={`${output.name} 개별 다운로드`}
-            data-testid={`library-download-single-${output.key}`}
-            className={`flex h-6 w-[97px] shrink-0 items-center justify-center gap-0.5 rounded-[4px] bg-white px-2.5 py-[5px] ${DISABLED_CLASS}`}
-          >
-            <span className="px-0.5 text-[12px] leading-[14px] tracking-[-0.24px] whitespace-nowrap text-[#171717]">개별 다운로드</span>
-          </button>
+          {/* Button Tertiary/XS(57:1572) 97×24 — 그 산출물 하나만 내려받는다. 정책 비활성(PSD · HTML)은 같은 칸에 「준비 중」만 둔다(Figma 2114:49551 · N6 와 같은 글자) */}
+          {disabled ? (
+            <div data-testid={`library-download-coming-soon-${output.key}`} className="flex h-6 w-[97px] shrink-0 items-center justify-center">
+              <span className="text-center text-[12px] leading-[normal] font-light tracking-[-0.04em] whitespace-nowrap text-[#999]">준비 중</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={!usable || lock.locked}
+              onClick={startSingle}
+              aria-busy={single.isPending || undefined}
+              aria-label={`${output.name} 개별 다운로드`}
+              data-testid={`library-download-single-${output.key}`}
+              className={`flex h-6 w-[97px] shrink-0 items-center justify-center gap-0.5 rounded-[4px] bg-white px-2.5 py-[5px] ${DISABLED_CLASS}`}
+            >
+              <span className="px-0.5 text-[12px] leading-[14px] tracking-[-0.24px] whitespace-nowrap text-[#171717]">개별 다운로드</span>
+            </button>
+          )}
         </div>
       </div>
       {rowError && (
