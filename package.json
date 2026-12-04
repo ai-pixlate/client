@@ -44,6 +44,7 @@
     "verify:n6-first-download": "node --experimental-strip-types scripts/verify-n6-first-download.mjs",
     "verify:n4-resume": "node --experimental-strip-types scripts/verify-n4-resume.mjs",
     "verify:n1-category": "node --experimental-strip-types scripts/verify-n1-category-tree.mjs",
+    "verify:n1-otc-monograph": "node --experimental-strip-types scripts/verify-n1-otc-monograph.mjs",
     "verify:n1-sales-site": "node --experimental-strip-types scripts/verify-n1-sales-site.mjs",
     "verify:api-field-errors": "node --experimental-strip-types scripts/verify-api-field-errors.mjs",
     "verify:n5-signal-locations": "node --experimental-strip-types scripts/verify-n5-signal-locations.mjs",

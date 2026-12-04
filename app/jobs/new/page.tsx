@@ -34,7 +34,7 @@ import {
   type CategoryNode,
 } from './_lib/category-tree';
 import { isImeComposingKeyEvent } from './_lib/ime';
-import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, resolveN1BrandId, requiresOtcType } from './_lib/n1-readiness';
+import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, resolveN1BrandId } from './_lib/n1-readiness';
 import { buildRestoredN1, parseRestoreJobId, type RestoredN1 } from './_lib/n1-restore';
 import {
   SALES_SITE_OPTIONS,
@@ -51,6 +51,16 @@ import {
   type JobSalesSiteRead,
   type SalesSiteListState,
 } from './_lib/sales-site';
+import {
+  type JobOtcMonographRead,
+  OTC_MONOGRAPH_OPTIONS,
+  buildOtcMonographPatchFields,
+  isOtcMonographFieldError,
+  readJobOtcMonograph,
+  requiresOtcType,
+  restoreOtcMonograph,
+} from './_lib/otc-monograph';
+import { isOtcMonographServerEnabled } from './_lib/otc-monograph-release';
 import { isSalesSiteServerEnabled } from './_lib/sales-site-release';
 import { INITIAL_SIZE_SELECTION, sizeSelectionReducer } from './_lib/size-selection';
 import { useSourceImageUploads } from './_lib/use-source-image-uploads';
@@ -112,18 +122,6 @@ const REGULATORY_CLASS_HELPER: Partial<Record<ApiRegulatoryClass, string[]>> = {
     '성분·함량·시험 요건의 실제 충족 여부는 확인하지 않습니다.',
   ],
 };
-
-/**
- * OTC 종류 — PRD v3.5.10 F-LNG-03 · 용어집 「OTC 종류(monograph_key)」 미국 4종. 값은 용어집의 열쇠,
- * 라벨은 Figma(1170:7877) 태그 표기 — 한글명과 영문명을 함께 보인다.
- * BLOCKED — DATA CONTRACT: OpenAPI(v3.5.10) JobPatch에 OTC 종류 필드가 없어 화면 선택(진행 조건)만 하고 서버로 보내지 않는다.
- */
-const OTC_TYPE_OPTIONS = [
-  { value: 'M020', label: '선크림 (Sunscreen)' },
-  { value: 'M006', label: '여드름 (Acne)' },
-  { value: 'M032', label: '비듬 · 지루성 피부염 · 건선 (Dandruff · Seborrheic Dermatitis · Psoriasis)' },
-  { value: 'M016', label: '피부보호제 (Skin Protectant)' },
-];
 
 /** PRD v3.5.10 F-ACC-04 동의 체크 문구 — 고지를 겸하므로 고지 문장을 따로 두지 않는다. 줄바꿈 위치는 Figma(1170:6002) */
 const RESPONSIBILITY_CONSENT_LINES = [
@@ -591,12 +589,25 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
   const analyzeMutation = useAnalyzeJobMutation();
 
   // ── 폼 상태 ─────────────────────────────────────────────────────
-  // 기존 작업 복원이면 서버 값이 첫 값이다(_lib/n1-restore.ts — 규격 탭 포함). OTC 종류·책임 동의는 서버 값이 없어 다시 고른다
+  // 기존 작업 복원이면 서버 값이 첫 값이다(_lib/n1-restore.ts — 규격 탭 포함). 책임 동의는 서버 값이 없어 다시 고른다
   const [targetCountry, setTargetCountry] = useState(restored?.targetCountry ?? '');
   const [targetLanguage, setTargetLanguage] = useState(restored?.targetLanguage ?? '');
   const [regulatoryClass, setRegulatoryClass] = useState<ApiRegulatoryClass | ''>(restored?.regulatoryClass ?? '');
-  // OTC 종류 — 화면 선택 상태만 둔다(서버 저장 계약 없음, OTC_TYPE_OPTIONS 주석)
-  const [otcType, setOtcType] = useState<string | null>(null);
+  // OTC 종류 — 서버 저장 연결은 릴리스 범위(_lib/otc-monograph-release.ts)가 켜졌을 때만이다. 꺼져 있으면 화면 선택(진행 조건)만 둔다.
+  // 미선택을 M020 으로 채우지 않는다
+  const [otcMonographServer] = useState(isOtcMonographServerEnabled);
+  const savedOtcMonographRef = useRef<JobOtcMonographRead>(
+    !otcMonographServer ? { kind: 'unsupported' } : (restored?.otcMonograph ?? { kind: 'none' }),
+  );
+  const [otcType, setOtcType] = useState<string | null>(() =>
+    otcMonographServer && restored ? restoreOtcMonograph(restored.otcMonograph, restored.targetCountry, restored.regulatoryClass) : null,
+  );
+  const [otcTypeFieldError, setOtcTypeFieldError] = useState(false);
+  // 선택을 바꾸거나 지우면 이전 입력 오류도 지운다
+  const changeOtcType = (value: string | null) => {
+    setOtcType(value);
+    setOtcTypeFieldError(false);
+  };
   // F-ACC-04 동의 — FE 진행 조건으로만 쓴다. 동의 시각·consentId·/consents 호출은 두지 않는다(PM 결정)
   const [hasAcceptedResponsibility, setHasAcceptedResponsibility] = useState(false);
   // category_master id(leaf). PATCH /jobs/{jobId}의 categoryId로 그대로 보낸다
@@ -760,12 +771,12 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
     setTargetCountry(value);
     setTargetLanguage(COUNTRY_DEFAULT_LANGUAGE[value] ?? '');
     setRegulatoryClass('');
-    setOtcType(null);
+    changeOtcType(null);
   };
 
   const handleRegulatoryClassChange = (value: ApiRegulatoryClass | '') => {
     setRegulatoryClass(value);
-    if (!requiresOtcType(value)) setOtcType(null);
+    if (!requiresOtcType(targetCountry, value)) changeOtcType(null);
   };
 
   // ── 제출 ────────────────────────────────────────────────────────
@@ -858,6 +869,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
         });
         jobId = created.jobId;
         if (salesSiteServer) savedSalesSiteRef.current = readJobSalesSite(created.job);
+        if (otcMonographServer) savedOtcMonographRef.current = readJobOtcMonograph(created.job);
         setDraftJobId(jobId);
       }
 
@@ -879,8 +891,9 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
           // GET /master/categories에서 고른 leaf id
           categoryId,
           // consentId/channelSpecId는 보내지 않는다(동의는 FE 진행 조건만 · 원본 규격은 채널 규격 없음).
-          // OTC 종류도 JobPatch에 필드가 없어 보내지 않는다(BLOCKED — DATA CONTRACT, 화면에 안내).
           keywords,
+          // OTC 종류 — 서버 지원(릴리스 범위)일 때만 보낸다. 미국 OTC · 복합이 아니면 null(JobPatch 생성 타입 미반영이라 이 한 곳에서만 넓힌다)
+          ...(buildOtcMonographPatchFields(savedOtcMonographRef.current, { targetCountry, regulatoryClass, selected: otcType }, otcMonographServer) as Partial<ApiJobPatch>),
           // 판매 사이트 — 서버 지원(릴리스 범위)일 때만 보낸다. 바뀌지 않았으면 생략(= 유지), 해제는 null. channelSpecId로 대신하지 않는다.
           // JobPatch 생성 타입에는 아직 필드가 없다(OpenAPI 미반영) — 생성 타입을 손으로 고치지 않고 이 한 곳에서만 넓힌다
           ...(buildSalesSiteUpdateFields(savedSalesSiteRef.current, salesSite, salesSiteServer) as Partial<ApiJobPatch>),
@@ -895,6 +908,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
     } catch (error) {
       // 판매 사이트 입력 오류(400 VALIDATION_ERROR · details.fields[].loc = body.salesSite)는 그 칸에 알린다 — 문구로 분기하지 않는다
       if (error instanceof ApiRequestError && isSalesSiteFieldError(error.status, error.body)) setSalesSiteFieldError(true);
+      if (error instanceof ApiRequestError && isOtcMonographFieldError(error.status, error.body)) setOtcTypeFieldError(true);
       setSubmitError(error);
     } finally {
       if (!isLeaving) {
@@ -1357,10 +1371,10 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                   </div>
 
                   {/* OTC 종류 — OTC 의약품·복합일 때만(PRD F-LNG-03). Tag / flexible(406:6648) 단일 선택 —
-                      Selected는 orange border·text. 서버 저장 필드가 아직 없어 진행 조건으로만 쓴다(OTC_TYPE_OPTIONS 주석). */}
-                  {requiresOtcType(regulatoryClass) && (
-                    <div role="radiogroup" aria-label="OTC 종류" className="flex flex-wrap gap-1" data-testid="n1-otc-type">
-                      {OTC_TYPE_OPTIONS.map((o) => {
+                      Selected는 orange border·text. 미국에서만 보인다(BE 12-03 — 선택지가 있는 국가는 미국뿐). */}
+                  {requiresOtcType(targetCountry, regulatoryClass) && (
+                    <div role="radiogroup" aria-label="OTC 종류" aria-describedby={otcTypeFieldError ? 'n1-otc-type-error' : undefined} aria-invalid={otcTypeFieldError || undefined} className="flex flex-wrap gap-1" data-testid="n1-otc-type">
+                      {OTC_MONOGRAPH_OPTIONS.map((o) => {
                         const selected = otcType === o.value;
                         return (
                           <button
@@ -1368,7 +1382,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                             type="button"
                             role="radio"
                             aria-checked={selected}
-                            onClick={() => setOtcType(o.value)}
+                            onClick={() => changeOtcType(o.value)}
                             className={`flex h-7 items-center justify-center rounded-[6px] border bg-white px-2 text-[12px] leading-[14px] transition-colors ${
                               selected ? 'border-[#ff6a38] text-[#ff6a38]' : 'border-[#eaeaea] text-[#171717] hover:bg-gray-50'
                             }`}
@@ -1379,6 +1393,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                       })}
                     </div>
                   )}
+                  {otcTypeFieldError && <FieldError id="n1-otc-type-error">선택한 OTC 종류를 저장할 수 없어요. 다시 골라 주세요.</FieldError>}
                 </div>
               </div>
 

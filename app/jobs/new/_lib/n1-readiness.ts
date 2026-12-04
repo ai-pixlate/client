@@ -3,7 +3,7 @@
  *
  * 서버 계약: JobCreate는 brandId만 필수이고, analyze(ANL-01) 게이트는 product_name NULL만 400으로 막는다.
  * 나머지는 PRD v3.5.10 N1 기준 화면 필수값이다 — 국가·도착어·규제 분류(F-LNG), 카테고리 leaf(F-SRC-04 ①),
- * OTC 의약품·복합의 OTC 종류(F-LNG-03 ⑦ — 화면 게이트일 뿐 서버로 보내지 않는다), 책임 동의(F-ACC-04),
+ * 미국 OTC 의약품·복합의 OTC 종류(F-LNG-03 ⑦ — 선택지가 없는 국가는 요구하지 않는다), 책임 동의(F-ACC-04),
  * 원본 이미지 1장 이상. 서버가 specType 'original'만 받으므로 사이즈 선택이 원본 유지일 때만 진행한다
  * (사이즈 변경을 고른 채 몰래 original로 보내지 않는다).
  * 상품코드·핵심 키워드는 선택값이라 여기서 보지 않는다. 규제 분류 'unknown'(잘 모름)도 유효한 선택이다.
@@ -12,6 +12,7 @@
  */
 
 import type { ApiRegulatoryClass } from '@/lib/api/job-schema';
+import { requiresOtcType } from './otc-monograph.ts';
 import type { SizeTab } from './size-selection';
 
 export interface N1ReadinessInput {
@@ -33,10 +34,6 @@ export const N1_SIZE_CHANGE_BLOCK_LINES = [
   '원본 유지를 선택해 주세요.',
 ];
 
-export function requiresOtcType(regulatoryClass: ApiRegulatoryClass | ''): boolean {
-  return regulatoryClass === 'otc' || regulatoryClass === 'combination';
-}
-
 /**
  * POST /jobs에 쓸 brandId. URL 쿼리가 정본이고, mockBrandId는 Mock 환경에서만 호출부가 넘긴다.
  * 실서버(mockBrandId null)에서 쿼리가 없으면 빈 값을 돌려준다 — 임의 값을 만들지 않는다.
@@ -55,7 +52,7 @@ export function getN1MissingFields(input: N1ReadinessInput): string[] {
   if (input.productName.trim() === '') missing.push('상품명');
   if (input.categoryId === null) missing.push('카테고리');
   if (!input.regulatoryClass) missing.push('규제 분류');
-  if (requiresOtcType(input.regulatoryClass) && !input.otcType) missing.push('OTC 종류');
+  if (requiresOtcType(input.targetCountry, input.regulatoryClass) && !input.otcType) missing.push('OTC 종류');
   if (!input.hasAcceptedResponsibility) missing.push('책임 동의');
   return missing;
 }

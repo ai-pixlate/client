@@ -5,13 +5,14 @@
 // 서버가 주지 않는 값은 FE 가 채우지 않는다.
 // - 규격(specType)은 탭(원본 규격 · 사이즈 변경)과 방식(판매처 · 직접 입력)까지만 복원한다. 판매처 규격 세부(channelSpecId)는 FE 가
 //   보내지 않고(채널 규격 API 미연결) 화면 선택지와 id 가 연결돼 있지 않아 복원하지 않는다. specType 이 없으면 화면 기본값(원본 규격)이다.
-// - OTC 종류(Job·JobPatch 에 필드 없음 — 서버 구현 대기) · 책임 동의(F-ACC-04, 서버 미저장 · consentId 미사용) — 다시 고른다(자동 선택하지 않는다)
+// - 책임 동의(F-ACC-04, 서버 미저장 · consentId 미사용) — 다시 고른다(자동 선택하지 않는다)
 // - 원본 파일명 — SourceImage 에 이름 필드가 없다. 화면 이름은 업로드 순서로만 부른다(원본 이미지 N)
 // 화면 선택지에 없는 값(국가·언어·규제 분류)은 고른 것으로 보이지 않게 비워 둔다 — 다시 고르게 한다.
 // ─────────────────────────────────────────────────────────────────
 
 import type { ApiJob, ApiRegulatoryClass } from '@/lib/api/job-schema';
 import type { ApiSourceImage } from '@/lib/api/n3-schema';
+import { type JobOtcMonographRead, readJobOtcMonograph } from './otc-monograph.ts';
 import { type JobSalesSiteRead, readJobSalesSite } from './sales-site.ts';
 import { INITIAL_SIZE_SELECTION, type SizeSelectionState } from './size-selection.ts';
 
@@ -32,6 +33,8 @@ export interface RestoredN1 {
   sourceImages: ApiSourceImage[];
   /** job.salesSite — 속성이 없으면 서버 미지원(null = 미선택과 다르다). 화면 표시는 목록을 받은 뒤 restoreSalesSite 가 정한다 */
   salesSite: JobSalesSiteRead;
+  /** job.otcMonograph — 속성이 없으면 서버 미지원(null = 미선택과 다르다). 미선택을 다른 값으로 채우지 않는다 */
+  otcMonograph: JobOtcMonographRead;
 }
 
 const REGULATORY_CLASSES: readonly ApiRegulatoryClass[] = ['cosmetic', 'otc', 'combination', 'unknown'];
@@ -65,6 +68,7 @@ export function buildRestoredN1(
       .filter((image) => image.id != null)
       .sort((a, b) => (a.uploadOrder ?? 0) - (b.uploadOrder ?? 0)),
     salesSite: readJobSalesSite(job),
+    otcMonograph: readJobOtcMonograph(job),
   };
 }
 
