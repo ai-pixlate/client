@@ -97,9 +97,10 @@ function expectOverflowConsistent(t: AplusMeasureTextResult) {
   });
 }
 
-const m6: { case: string; note: string; request: unknown; response: unknown }[] = [];
-function record(name: string, note: string, request: unknown, response: unknown) {
-  m6.push({ case: name, note, request, response });
+// request = 그 사례에서 실제로 부른 입력 그대로(BE 하네스가 같은 입력으로 재현) · call = 부른 함수. 둘 이상 불렀으면 { base, trial } 로 짝지어 남긴다
+const m6: { case: string; call: 'measure' | 'render'; note: string; request: unknown; response: unknown }[] = [];
+function record(name: string, note: string, request: unknown, response: unknown, call: 'measure' | 'render' = 'measure') {
+  m6.push({ case: name, call, note, request, response });
 }
 test.afterAll(() => {
   if (!M6_OUT || m6.length === 0) return;
@@ -139,15 +140,17 @@ test('계약 — 응답 모양 · 판 대조 · 렌더와 섞이지 않음 · �
   expect(both.filter((b) => !b.ok && b.reason === 'busy')).toHaveLength(1);
 
   // 1A 쌓는 글 칸 — 판정 상자 없음(excluded no-judge-box) · 넘침 없음으로 채우지 않는다. 잰 값은 unjudged 진단에만
-  const flow = okOf(await measure(page, mreq({ template: '1A', layout: 'default', mode: null, mirror: false }, [['label', 'Our story'], ['headline', 'Gentle zinc care'], ['body', 'Daily mineral protection.']], ['image'])));
+  const flowReq = mreq({ template: '1A', layout: 'default', mode: null, mirror: false }, [['label', 'Our story'], ['headline', 'Gentle zinc care'], ['body', 'Daily mineral protection.']], ['image']);
+  const flow = okOf(await measure(page, flowReq));
   for (const t of flow.texts) {
     expect([t.fieldPath, t.status, t.reason, t.measure, t.judgeBox]).toEqual([t.fieldPath, 'excluded', 'no-judge-box', null, null]);
     expect(t.unjudged!.lines.length).toBeGreaterThan(0);
   }
   // 1A 쌓는 칸의 상자 · 배율 시험은 적용하지 않는다(trial-unsupported)
-  const flowTrial = okOf(await measure(page, mreq({ template: '1A', layout: 'default', mode: null, mirror: false }, [['headline', 'Gentle zinc care', { box: { x: 40, y: 40, w: 300, h: 60 } }]], ['image'])));
+  const flowTrialReq = mreq({ template: '1A', layout: 'default', mode: null, mirror: false }, [['headline', 'Gentle zinc care', { box: { x: 40, y: 40, w: 300, h: 60 } }]], ['image']);
+  const flowTrial = okOf(await measure(page, flowTrialReq));
   expect([flowTrial.texts[0].status, flowTrial.texts[0].reason]).toEqual(['excluded', 'trial-unsupported']);
-  record('A7-flow-no-judge-box', '1A 쌓는 글 칸 — excluded no-judge-box(넘침 판정 없음) · 상자 시험은 trial-unsupported', flow, flowTrial);
+  record('A7-flow-no-judge-box', '1A 쌓는 글 칸 — excluded no-judge-box(넘침 판정 없음) · 상자 시험은 trial-unsupported', { base: flowReq, trial: flowTrialReq }, { base: flow, trial: flowTrial });
 
   // 4B 전후 라벨(알약) — 판정 상자 = 고정 슬롯 상자. 상자 · 배율 시험은 미합의라 적용하지 않는다
   const pillReq = mreq({ template: '4B', layout: 'default', mode: 'before_after', mirror: false }, [['headline', 'Before and after'], ['items[0].title', 'Before'], ['items[1].title', 'After']], ['items[0].image', 'items[1].image']);
@@ -155,10 +158,11 @@ test('계약 — 응답 모양 · 판 대조 · 렌더와 섞이지 않음 · �
   const p0 = field(pill, 'items[0].title');
   expect([p0.placement, p0.status]).toEqual(['pill', 'measured']);
   expect(p0.judgeBox).toEqual(p0.appliedBox);
-  const pillTrial = okOf(await measure(page, mreq(pillReq, [['headline', 'Before and after'], ['items[0].title', 'Before', { renderText: 'Before treatment' }], ['items[1].title', 'After', { box: { x: 500, y: 250, w: 200, h: 30 } }]], ['items[0].image', 'items[1].image'])));
+  const pillTrialReq = mreq(pillReq, [['headline', 'Before and after'], ['items[0].title', 'Before', { renderText: 'Before treatment' }], ['items[1].title', 'After', { box: { x: 500, y: 250, w: 200, h: 30 } }]], ['items[0].image', 'items[1].image']);
+  const pillTrial = okOf(await measure(page, pillTrialReq));
   expect(field(pillTrial, 'items[0].title').status).toBe('measured'); // 렌더 문구 시험은 잰다
   expect([field(pillTrial, 'items[1].title').status, field(pillTrial, 'items[1].title').reason]).toEqual(['excluded', 'trial-unsupported']);
-  record('pill-4B-before-after', '4B 전후 라벨 — judgeBox = 고정 슬롯 상자 · 렌더 문구 시험은 측정 · 상자 시험은 trial-unsupported', pillReq, { base: pill, trial: pillTrial });
+  record('pill-4B-before-after', '4B 전후 라벨 — judgeBox = 고정 슬롯 상자 · 렌더 문구 시험은 측정 · 상자 시험은 trial-unsupported', { base: pillReq, trial: pillTrialReq }, { base: pill, trial: pillTrial });
 
   // 빈 글 칸 · 지정 글꼴에 없는 글자(대체 글꼴로 그림 — 실패 아님, fallbackGraphemes 진단)
   const misc = okOf(await measure(page, mreq(H_6A, [['headline', ''], ['items[0].title', 'Zinc ✓'], ['items[1].title', 'B']])));
@@ -167,8 +171,9 @@ test('계약 — 응답 모양 · 판 대조 · 렌더와 섞이지 않음 · �
 
 test('M6 FE 실측 — 1B text_area · 6A 항목 경계 사례(서버 Chromium 대조 전)', async ({ page }) => {
   await open(page);
-  const base1B = okOf(await measure(page, mreq(H_1B, TEXTS_1B, ['image'], 'm6-1B-base')));
-  record('base-1B', '1B 기본 배치(셀러 · 자동값 없음)', mreq(H_1B, TEXTS_1B, ['image']), base1B);
+  const base1BReq = mreq(H_1B, TEXTS_1B, ['image'], 'm6-1B-base');
+  const base1B = okOf(await measure(page, base1BReq));
+  record('base-1B', '1B 기본 배치(셀러 · 자동값 없음)', base1BReq, base1B);
   const h = field(base1B, 'headline');
   const hb = h.appliedBox!;
   const hi = h.measure!.ink!;
@@ -233,8 +238,9 @@ test('M6 FE 실측 — 1B text_area · 6A 항목 경계 사례(서버 Chromium �
   expect(collapsed.renderedText).toBe('Soothing mineral care');
 
   // 6A 항목 — 기본 · 항목 제목 자동 배율 · 폭 축소
-  const base6A = okOf(await measure(page, mreq(H_6A, TEXTS_6A, [], 'm6-6A-base')));
-  record('base-6A', '6A 기본 배치', mreq(H_6A, TEXTS_6A), base6A);
+  const base6AReq = mreq(H_6A, TEXTS_6A, [], 'm6-6A-base');
+  const base6A = okOf(await measure(page, base6AReq));
+  record('base-6A', '6A 기본 배치', base6AReq, base6A);
   for (const t of base6A.texts) expectOverflowConsistent(t);
   const it = field(base6A, 'items[1].title');
   const req6 = mreq(H_6A, TEXTS_6A.map(([p, t]) => (p === 'items[1].title' ? [p, t, { box: { ...it.appliedBox!, w: Math.round(it.appliedBox!.w * 0.6) }, style: { ...it.appliedStyle!, fontScale: 0.95 } }] : [p, t])) as T[], [], 'm6-6A-item');
@@ -268,7 +274,7 @@ test('M6 FE 실측 — 내부 렌더: 셀러 값이 자동 값을 대체한 최�
     expect(res.ok, JSON.stringify(res)).toBe(true);
     if (!res.ok) throw new Error(res.detail);
     const t = res.texts.find((x) => x.fieldPath === 'headline')!;
-    record(name, note, req, { texts: res.texts });
+    record(name, note, req, { texts: res.texts }, 'render');
     return t as unknown as { baseFontSizePx: number; appliedFontSizePx: number; appliedBox: { x: number; y: number; w: number; h: number } };
   };
   const base = await font('A10-1f14e6e-base', '조정 없음 — baseFontSizePx = appliedFontSizePx', null);
