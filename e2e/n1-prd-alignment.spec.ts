@@ -342,6 +342,15 @@ test.describe('규제 분류 · OTC 종류', () => {
     await expect(helper).toHaveCount(0);
   });
 
+  test('미국 외 국가는 OTC 의약품·복합이어도 OTC 종류를 보이지 않는다(규제 분류 선택은 그대로)', async ({ page }) => {
+    await page.getByRole('combobox').nth(0).selectOption('JP');
+    for (const label of ['OTC 의약품', '화장품+OTC 복합']) {
+      await pickRegulatoryClass(page, label);
+      await expect(regulatoryClassTrigger(page)).toContainText(label);
+      await expect(otcGroup(page)).toHaveCount(0);
+    }
+  });
+
   test('태그는 하나만 선택되고, 국가를 바꾸면 규제 분류와 OTC 종류를 다시 고른다', async ({ page }) => {
     await page.getByRole('combobox').nth(0).selectOption('US');
     await pickRegulatoryClass(page, 'OTC 의약품');

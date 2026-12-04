@@ -146,6 +146,8 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:msw-flag` | `isApiMockingEnabled()`(MSW on/off SSOT)가 `NEXT_PUBLIC_API_MOCKING` 값 조합에서 `NODE_ENV`와 무관하게 정확히 동작하는지 자동 검증 (브라우저 불필요) |
 | `npm run verify:displayed-progress` | N2·N4 처리 화면 표시 %(관측 단계는 상한만 염·점프·감소 없음·처리 중 100 없음·실패 시 멈춤·완료 응답 뒤 100 표시) 순수 계산 자동 검증 (브라우저 불필요) |
 | `npm run verify:n1-category` | N1 카테고리 트리(GET /master/categories → 트리, 하위 없는 항목만 leaf)와 [다음] 진행 조건 순수 함수 자동 검증 (브라우저 불필요) |
+| `npm run verify:n1-otc-monograph` | N1 OTC 종류 저장(BE 78fc3d8 · dev 배포 2026-12-04 · 응답에 필드가 없는 서버에는 보내지 않음) — 미국 OTC·복합만 선택, 미선택≠M020, `otcMonograph` 속성 없음≠null, PATCH 값·null·생략, 저장값 복원, `details.fields[].loc` 오류 판별 (브라우저 불필요) |
+| `npx playwright test e2e/n1-otc-monograph.spec.ts --project=chromium` | 위 계약의 화면 흐름(Mock 스위치) — 저장 → N2 중단 뒤 복원, 국가·분류 변경 초기화, 400 입력 오류 표시 |
 | `npm run verify:n1-sales-site` | N1 판매 사이트 저장 계약 준비(BE 제안 · OpenAPI 미확정 · 운영 전송 없음) — 목록 조회 실패≠빈 목록·서버 미지원, `salesSite` 속성 없음≠null, 생성 생략·수정 생략(유지)/null(해제), N2 중단 뒤 복원·목록에 없는 값, `details.fields[].loc` 오류 판별 (브라우저 불필요) |
 | `npm run verify:api-field-errors` | 공통 필드 오류 파서(`lib/api/field-errors.ts`) — status·`error.code` 로만 유효성 오류 판별, `details.fields[].loc` 위치 접두어(body 등) 분리·접두어 없음 구분, 형식이 틀린 응답·항목 구분 (브라우저 불필요) |
 | `npm run verify:login-form` | G1 로그인 보조 문구 GIF 대비 판별(주황 판별·글자 전환 기준·cover 좌표), 개발용 자동 로그인 제외 경로 순수 함수 자동 검증 (브라우저 불필요) |

@@ -380,6 +380,17 @@ console.log('\ntoJobMetaViewModel');
   check('목록에 없는 id → 생략', toJobMetaViewModel({ channelSpecId: 9 }, countries, categories, labels, channels).channelLabel === null);
   check('name 없음 → 생략', toJobMetaViewModel({ channelSpecId: 4 }, countries, categories, labels, channels).channelLabel === null);
   check('채널 목록 조회 전·실패 → 생략', toJobMetaViewModel({ channelSpecId: 3 }, countries, categories, labels).channelLabel === null);
+  // OTC 종류(PRD F-LNG-03 · PM 12-04) — 「OTC 의약품 — 선크림」
+  const otcLabels = { cosmetic: '화장품', otc: 'OTC 의약품', combination: '화장품+OTC 복합', unknown: '분류 미확인 — 화장품 기준으로 검사됨' };
+  const otcNames = { M020: '선크림', M006: '여드름', M032: '비듬·지루성 피부염·건선', M016: '피부보호제' };
+  const basis = (regulatoryClass, otcMonograph) => toJobMetaViewModel({ regulatoryClass, otcMonograph }, [], [], otcLabels, [], otcNames).regulatoryClassLabel;
+  check('OTC 의약품 + M020 → 「OTC 의약품 — 선크림」', basis('otc', 'M020') === 'OTC 의약품 — 선크림');
+  check('복합 + M020 → 「화장품+OTC 복합 — 선크림」', basis('combination', 'M020') === '화장품+OTC 복합 — 선크림');
+  check('4종 이름', ['M006', 'M032', 'M016'].map((c) => basis('otc', c)).join('|') === 'OTC 의약품 — 여드름|OTC 의약품 — 비듬·지루성 피부염·건선|OTC 의약품 — 피부보호제');
+  check('미선택(null)·속성 없음 → 분류만', basis('otc', null) === 'OTC 의약품' && basis('combination', undefined) === '화장품+OTC 복합');
+  check('모르는 코드 → 짐작하지 않고 분류만', basis('otc', 'M999') === 'OTC 의약품');
+  check('화장품 · 잘 모름에는 붙이지 않는다', basis('cosmetic', 'M020') === '화장품' && basis('unknown', 'M020') === '분류 미확인 — 화장품 기준으로 검사됨');
+  check('이름 목록을 넘기지 않으면 분류만(기존 호출)', toJobMetaViewModel({ regulatoryClass: 'otc', otcMonograph: 'M020' }, [], [], otcLabels).regulatoryClassLabel === 'OTC 의약품');
 }
 
 console.log('\nN5 오류 상태');

@@ -100,6 +100,7 @@ check('동의 미체크면 불가', !isN1Ready({ ...ready, hasAcceptedResponsibi
 check('이미지 없으면 불가', !isN1Ready({ ...ready, imageCount: 0 }));
 check('brandId 없으면 불가', !isN1Ready({ ...ready, brandId: '' }));
 check('OTC는 OTC 종류(화면 게이트)가 있어야 진행', !isN1Ready({ ...ready, regulatoryClass: 'otc' }));
+check('미국 외 국가의 OTC·복합은 OTC 종류를 요구하지 않음', isN1Ready({ ...ready, targetCountry: 'JP', regulatoryClass: 'otc' }) && isN1Ready({ ...ready, targetCountry: 'DE', regulatoryClass: 'combination' }));
 check('OTC + OTC 종류면 진행', isN1Ready({ ...ready, regulatoryClass: 'combination', otcType: 'M020' }));
 
 check('빠진 항목 이름을 화면 표기로 알려 준다', getN1MissingFields({ ...ready, targetCountry: '', imageCount: 0 }).join() === '국가,이미지');
