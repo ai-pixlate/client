@@ -1113,11 +1113,12 @@ export function useMasterSalesSitesQuery(enabled: boolean) {
 }
 
 /** 판매 채널 표시 이름용. 받지 못해도 화면을 막지 않는다(그 항목만 비운다) */
-export function useMasterChannelSpecsQuery() {
+export function useMasterChannelSpecsQuery(enabled = true) {
   return useQuery({
     queryKey: pixlateKeys.masterChannelSpecs(),
     queryFn: getMasterChannelSpecs,
     staleTime: Infinity,
+    enabled,
   });
 }
 

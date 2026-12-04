@@ -8,6 +8,7 @@ import {
   useCreateJobMutation,
   useAnalyzeJobMutation,
   useMasterCategoriesQuery,
+  useMasterChannelSpecsQuery,
   useMasterSalesSitesQuery,
   usePatchJobMutation,
   useJobCancellationRecheck,
@@ -17,6 +18,9 @@ import { ApiRequestError, isJobNotFoundError } from '@/lib/api/pixlate';
 import { isCancelledJob } from '@/lib/api/job-status';
 import type { ApiJobPatch, ApiRegulatoryClass } from '@/lib/api/job-schema';
 import { isApiMockingEnabled } from '@/lib/api/session';
+import { hasBodyFieldError, parseApiFieldErrors } from '@/lib/api/field-errors';
+import { resolveAplusChannel } from '@/lib/aplus/channel';
+import { isAplusLiveEnabled } from '@/lib/aplus/live-release';
 import { ARCHIVE_PATH } from '@/lib/routes';
 import { REGULATORY_CLASS_LABELS } from '@/lib/job/regulatory-class-labels';
 import { MOCK_BRAND_ID } from '@/lib/mock-api/fixtures';
@@ -34,7 +38,7 @@ import {
   type CategoryNode,
 } from './_lib/category-tree';
 import { isImeComposingKeyEvent } from './_lib/ime';
-import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, resolveN1BrandId } from './_lib/n1-readiness';
+import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, isSizeChangeBlocked, resolveN1BrandId } from './_lib/n1-readiness';
 import { buildRestoredN1, parseRestoreJobId, type RestoredN1 } from './_lib/n1-restore';
 import {
   SALES_SITE_OPTIONS,
@@ -62,7 +66,7 @@ import {
 } from './_lib/otc-monograph';
 import { isOtcMonographServerEnabled } from './_lib/otc-monograph-release';
 import { isSalesSiteServerEnabled } from './_lib/sales-site-release';
-import { INITIAL_SIZE_SELECTION, sizeSelectionReducer } from './_lib/size-selection';
+import { INITIAL_SIZE_SELECTION, resolveSizeChangeChannel, sizeSelectionReducer } from './_lib/size-selection';
 import { useSourceImageUploads } from './_lib/use-source-image-uploads';
 import { JobHeader } from '../_components/job-header';
 import { useJobExitGuard } from '../_components/job-exit-guard';
@@ -614,8 +618,16 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
   const [categoryId, setCategoryId] = useState<number | null>(restored?.categoryId ?? null);
   // 필수값 오류는 해당 필드를 한 번 건드린 뒤에만 보인다(처음부터 모든 칸을 오류로 칠하지 않는다)
   const [touched, setTouched] = useState({ productName: false, category: false, regulatoryClass: false, size: false });
-  // 사이즈 선택 — 화면 상태만 둔다. 서버로는 보내지 않는다(_lib/size-selection.ts)
+  // 사이즈 선택 — 원본 유지면 original. 사이즈 변경은 A+ 실사용(lib/aplus/live-release.ts)이 켜졌고 채널 목록의 amazon_us_aplus 행이
+  // 활성일 때 Basic A+ 만 site + 그 행 id 로 보낸다(_lib/size-selection.ts resolveSizeChangeChannel). 꺼져 있으면 채널 목록도 받지 않는다
   const [sizeSelection, dispatchSizeSelection] = useReducer(sizeSelectionReducer, restored?.sizeSelection ?? INITIAL_SIZE_SELECTION);
+  const [aplusLive] = useState(isAplusLiveEnabled);
+  const channelSpecsQuery = useMasterChannelSpecsQuery(aplusLive);
+  const sizeChannel = resolveSizeChangeChannel(sizeSelection, resolveAplusChannel(aplusLive ? channelSpecsQuery.data : null), aplusLive);
+  // 서버에 저장된 channelSpecId — 원본 유지로 돌아갈 때 남은 채널을 비우는(null) 데만 쓴다. 없던 값을 새로 보내지 않는다
+  const savedChannelSpecIdRef = useRef<number | null>(restored?.channelSpecId ?? null);
+  // 400 VALIDATION_ERROR loc = body.channelSpecId — 생성 · 수정 · 분석 시작(채널 없음 · 비활성 · 규격 불일치)
+  const [channelSpecFieldError, setChannelSpecFieldError] = useState(false);
   const sizeSectionRef = useRef<HTMLDivElement>(null);
   // 판매 사이트(F-CH-12) — 규격과 독립, 처음은 미선택. 서버 저장 연결은 릴리스 범위(_lib/sales-site-release.ts)가 켜졌을 때만이다.
   // 꺼져 있으면 화면 상태만 두고(목록 고정 · 저장 안 함) 서버 값도 읽지 않는다. 켜져 있으면 목록은 GET /master/sales-sites,
@@ -755,6 +767,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
     hasAcceptedResponsibility,
     imageCount: images.length,
     sizeTab: sizeSelection.tab,
+    sizeChangeSupported: sizeChannel.kind === 'aplus',
   };
   const isValid = isN1Ready(readinessInput);
   const isSizeChangeSelected = sizeSelection.tab === 'change';
@@ -885,12 +898,18 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
           targetCountry,
           targetLanguage,
           regulatoryClass: regulatoryClass || null,
-          // OpenAPI: 1.0.0 specType은 original만 사용한다(사이즈 변경이면 여기까지 오지 못한다). 이미지 유형은 다중 섹션만 지원한다.
-          specType: 'original',
+          // 규격 — 원본 유지면 original, A+ 채널 경로면 site + 그 채널 id(BE 7b009f2 JobPatch). 막힌 사이즈 변경은 여기까지 오지 못한다.
+          // 판매 사이트(salesSite)와 별개 값이다 — 서로 대신하지 않는다. 이미지 유형은 다중 섹션만 지원한다.
+          specType: sizeChannel.kind === 'aplus' ? 'site' : 'original',
+          ...(sizeChannel.kind === 'aplus'
+            ? { channelSpecId: sizeChannel.channelSpecId }
+            : savedChannelSpecIdRef.current !== null
+              ? { channelSpecId: null }
+              : {}),
           imageType: 'multi_section',
           // GET /master/categories에서 고른 leaf id
           categoryId,
-          // consentId/channelSpecId는 보내지 않는다(동의는 FE 진행 조건만 · 원본 규격은 채널 규격 없음).
+          // consentId는 보내지 않는다(동의는 FE 진행 조건만).
           keywords,
           // OTC 종류 — 서버 지원(릴리스 범위)일 때만 보낸다. 미국 OTC · 복합이 아니면 null(JobPatch 생성 타입 미반영이라 이 한 곳에서만 넓힌다)
           ...(buildOtcMonographPatchFields(savedOtcMonographRef.current, { targetCountry, regulatoryClass, selected: otcType }, otcMonographServer) as Partial<ApiJobPatch>),
@@ -900,6 +919,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
         },
       });
       if (salesSiteServer) savedSalesSiteRef.current = salesSite === null ? { kind: 'none' } : { kind: 'value', code: salesSite };
+      savedChannelSpecIdRef.current = sizeChannel.kind === 'aplus' ? sizeChannel.channelSpecId : null;
       await syncServerOrder(jobId);
       await analyzeMutation.mutateAsync(jobId);
       // analyze가 접수된 뒤에는 이 draft를 다시 고칠 수 없다(PATCH 409). 화면이 바뀔 때까지 [다음]을 막아 둔다
@@ -909,6 +929,8 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
       // 판매 사이트 입력 오류(400 VALIDATION_ERROR · details.fields[].loc = body.salesSite)는 그 칸에 알린다 — 문구로 분기하지 않는다
       if (error instanceof ApiRequestError && isSalesSiteFieldError(error.status, error.body)) setSalesSiteFieldError(true);
       if (error instanceof ApiRequestError && isOtcMonographFieldError(error.status, error.body)) setOtcTypeFieldError(true);
+      // 규격 채널 오류(400 loc = body.channelSpecId) — 사이즈 선택 칸에 알린다. msg 로 분기하지 않는다
+      if (error instanceof ApiRequestError && hasBodyFieldError(parseApiFieldErrors(error.status, error.body, [400]), 'channelSpecId', false)) setChannelSpecFieldError(true);
       setSubmitError(error);
     } finally {
       if (!isLeaving) {
@@ -1432,9 +1454,13 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                   dispatch={(action) => {
                     dispatchSizeSelection(action);
                     if (action.type === 'selectTab') setTouched((prev) => ({ ...prev, size: false }));
+                    setChannelSpecFieldError(false);
                   }}
                 >
-                  {isSizeChangeSelected && touched.size && (
+                  {channelSpecFieldError && (
+                    <FieldError id="n1-channel-spec-error">선택한 규격을 지금 사용할 수 없습니다. 원본 유지를 선택하거나 잠시 뒤 다시 시도해 주세요.</FieldError>
+                  )}
+                  {isSizeChangeBlocked(readinessInput) && touched.size && (
                     <FieldError id="n1-size-error">
                       {N1_SIZE_CHANGE_BLOCK_LINES[0]}
                       <br />
