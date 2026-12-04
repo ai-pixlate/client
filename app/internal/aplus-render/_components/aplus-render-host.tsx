@@ -22,6 +22,17 @@ import {
 } from '@/lib/aplus/internal-render';
 import { type AplusBox, type AplusRenderModel, APLUS_CANVAS, buildAplusModule } from '@/lib/aplus/layout';
 import { APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
+import {
+  type AplusMeasureResponse,
+  type AplusMeasureVersions,
+  aplusMeasureBaseStyles,
+  aplusMeasureGraphics,
+  applyAplusMeasureTrials,
+  checkAplusMeasureTrialStyles,
+  collectAplusMeasureTexts,
+  prepareAplusMeasure,
+} from '@/lib/aplus/measure-contract';
+import { aplusTypesetGraphics, aplusTypesetStyle } from '@/lib/aplus/typeset-input';
 import { measureAplusModelTexts } from '@/lib/aplus/typeset-measure';
 import { checkTypesetFontReady, openTypesetMeasurer } from '@/lib/n5/typeset-measurement';
 
@@ -41,11 +52,17 @@ import { checkTypesetFontReady, openTypesetMeasurer } from '@/lib/n5/typeset-mea
  * 성공 응답을 받은 뒤에만 [data-render-module] 을 촬영한다. 실패하면 모듈을 지워 이전 결과가 촬영되지 않게 한다.
  * 개발용 placeholder 는 그리지 않는다(placeholder=false) — 이미지가 없거나 깨지면 실패다. 한 번에 한 요청만 처리한다(busy).
  * 기존 /internal/typeset-render 와 같은 준비 신호(html data-internal-render · data-fe-revision)를 쓴다.
+ *
+ *   window.__pixlateAplusMeasure.measure(req)    ← 조판 측정(12/1 FE 측정 계약안 §3.3 · §3.4 — lib/aplus/measure-contract.ts)
+ *   → 판 · bundleId 대조 → 기본 배치(셀러 · 자동 값 없음) + 칸별 시험값(trial) → 공통 조판 측정기로 칸별 ink · 줄 · 방향별 넘침
+ *   → { ok, requestKey, moduleId, versions, fonts, graphics, texts[], ms }. 모듈을 그리지 않는다(촬영 대상 [data-render-module] 을 건드리지 않음).
+ *   render 와 같은 페이지 · 번들 · 글꼴 · 측정기를 쓰고, 한 번에 한 요청만 처리한다(render 와 busy 를 함께 쓴다).
  */
 
 declare global {
   interface Window {
     __pixlateAplusRender?: { render(input: unknown): Promise<AplusInternalRenderResult> };
+    __pixlateAplusMeasure?: { measure(input: unknown): Promise<AplusMeasureResponse> };
   }
 }
 
@@ -187,6 +204,75 @@ export function AplusRenderHost() {
       };
     };
 
+    const versions: AplusMeasureVersions = {
+      specVersion: identity.specVersion,
+      specSha256: identity.specSha256,
+      designVersion: identity.designVersion,
+      designSha256: identity.designSha256,
+      rendererVersion: identity.rendererVersion,
+      bundleId: identity.bundleId,
+    };
+    const measureRun = async (raw: unknown): Promise<AplusMeasureResponse> => {
+      const startedAt = performance.now();
+      const requestKey = typeof (raw as { requestKey?: unknown } | null)?.requestKey === 'string' ? (raw as { requestKey: string }).requestKey : null;
+      const mfail = (reason: Extract<AplusMeasureResponse, { ok: false }>['reason'], detail: string, fieldPath: string | null = null): AplusMeasureResponse => ({ ok: false, requestKey, reason, detail, fieldPath, versions });
+      const prepared = prepareAplusMeasure(raw, { ...BUNDLE, bundleId: identity.bundleId });
+      if (!prepared.ok) return mfail(prepared.reason, prepared.detail, prepared.fieldPath);
+      // 기본 배치 — 셀러 값 · 자동 조판값 없음. 빈 필수 칸 · 이미지 없는 칸으로는 멈추지 않는다(측정은 글 칸만 한다)
+      const built = buildAplusModule(APLUS_SPEC, prepared.prepared.module, () => ({ kind: 'missing' }), { tolerateEmptyRequired: true });
+      if (built.status === 'spec_error') return mfail('invalid-input', `${built.reason}: ${built.issues.join(' / ')}`, aplusSpecIssueField(built.issues));
+      if (built.status !== 'ok') return mfail('unsupported-variant', built.reason);
+      const family = APLUS_DESIGN.fonts.family;
+      const baseStyles = aplusMeasureBaseStyles(built.model, (e) => aplusTypesetStyle(e, family));
+      const styleProblem = checkAplusMeasureTrialStyles(prepared.prepared, baseStyles);
+      if (styleProblem) return mfail(styleProblem.reason, styleProblem.detail, styleProblem.fieldPath);
+      const trial = applyAplusMeasureTrials(built.model, prepared.prepared.trials);
+
+      // 글꼴 — 디자인이 쓰는 굵기가 모두 실제 FontFace 로 로드돼야 잰다(대체 글꼴로 재지 않는다)
+      const fonts = await checkTypesetFontReady(document, family, APLUS_DESIGN.fonts.weightsUsed);
+      if (!fonts.ok) return mfail('font-not-ready', JSON.stringify(fonts));
+      const opened = await openTypesetMeasurer({ fontFamily: family, fontWeights: APLUS_DESIGN.fonts.weightsUsed });
+      if (!opened.ok) return mfail('font-not-ready', JSON.stringify(opened.fonts));
+      let measures: ReturnType<typeof measureAplusModelTexts>;
+      try {
+        measures = measureAplusModelTexts(opened.measurer, trial.model, family);
+      } finally {
+        opened.measurer.dispose();
+      }
+      // 글꼴 파일 SHA 는 FE 가 만들지 않는다 — 이 페이지가 받은 글꼴 URL 만 싣는다(BE 가 fonts_served 와 대조)
+      const requestedUrls = [
+        ...new Set(
+          performance
+            .getEntriesByType('resource')
+            .map((r) => r.name)
+            .filter((u) => /\.(woff2?|ttf|otf)(\?|$)/i.test(u)),
+        ),
+      ].sort();
+      return {
+        ok: true,
+        requestKey: prepared.prepared.request.requestKey,
+        moduleId: prepared.prepared.request.moduleId,
+        versions,
+        fonts: { family: fonts.family, weights: APLUS_DESIGN.fonts.weightsUsed.map((weight) => ({ weight, ready: fonts.weights.includes(weight) })), requestedUrls },
+        graphics: aplusMeasureGraphics(aplusTypesetGraphics(APLUS_SPEC, built.model)),
+        texts: collectAplusMeasureTexts(prepared.prepared, baseStyles, trial, measures),
+        ms: performance.now() - startedAt,
+      };
+    };
+    window.__pixlateAplusMeasure = {
+      async measure(raw) {
+        if (busy) return { ok: false, requestKey: null, reason: 'busy', detail: '이전 render · measure 가 진행 중이다', fieldPath: null, versions };
+        busy = true;
+        try {
+          return await measureRun(raw);
+        } catch (error) {
+          return { ok: false, requestKey: null, reason: 'measure-failed', detail: `unexpected ${errorText(error)}`, fieldPath: null, versions };
+        } finally {
+          busy = false;
+        }
+      },
+    };
+
     window.__pixlateAplusRender = {
       async render(raw) {
         if (busy) return { ok: false, reason: 'busy', detail: '이전 render 가 진행 중이다', fieldPath: null, ...identity };
@@ -213,6 +299,7 @@ export function AplusRenderHost() {
     return () => {
       unmounted = true;
       delete window.__pixlateAplusRender;
+      delete window.__pixlateAplusMeasure;
       delete html.dataset.internalRender;
       delete html.dataset.feRevision;
       delete html.dataset.aplusRendererVersion;

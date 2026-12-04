@@ -11,7 +11,7 @@
  * - 측정 결과의 좌표는 dy(세로 이동)를 더한 최종 좌표다 — 이동 전 · 후 좌표를 섞지 않는다.
  */
 
-import type { TypesetMeasureInput, TypesetMeasurer } from '../n5/typeset-measurement.ts';
+import type { TypesetMeasureInput, TypesetMeasureSuccess, TypesetMeasurer } from '../n5/typeset-measurement.ts';
 import type { InkBounds } from '../n5/typeset-rules.ts';
 import type { AplusBox, AplusRenderModel } from './layout.ts';
 import { type AplusTypesetText, aplusFlowLayout, aplusPillTextBox, aplusPillTextTop, aplusTypesetTexts, aplusVcenterTop } from './typeset-input.ts';
@@ -24,11 +24,17 @@ export type AplusTextMeasure =
       top: number;
       textHeightPx: number;
       ink: InkBounds | null;
-      lines: { text: string; top: number; bottom: number; left: number; right: number }[];
+      /** DOM 줄 조각(left · top · right · bottom) · 실제 baseline · 줄 ink(조판 측정 함수가 그대로 싣는다) */
+      lines: { text: string; top: number; bottom: number; left: number; right: number; baselineY: number; ink: InkBounds }[];
+      /** 실제 측정 글자 크기(px) */
+      fontPx: number;
+      /** 지정 글꼴에 없어 대체 글꼴로 그린 글자(진단 — 실패 아님) */
+      fallbackGraphemes: string[];
     }
   | { status: 'empty' }
   | { status: 'unsupported'; reason: string }
-  | { status: 'failed'; detail: string };
+  /** code = 측정기 실패 사유(glyph-missing 등) · 높이를 못 잼 = height-unmeasurable · flow 위치 계산 실패 = flow-position */
+  | { status: 'failed'; detail: string; code?: string };
 
 function measureInput(t: AplusTypesetText, canvasWidth: number, box: AplusBox): TypesetMeasureInput {
   return { text: t.text, role: 'body', sourceImageWidth: canvasWidth, bbox: { x: box.x, y: box.y, width: box.w, height: box.h }, serverStyle: t.style };
@@ -44,22 +50,35 @@ export function measureAplusText(measurer: TypesetMeasurer, t: AplusTypesetText,
     if (!t.pill) return { status: 'unsupported', reason: 'pill 모양 값 없음' };
     const area = aplusPillTextBox(t.box, t.pill);
     const ph = measurer.measureTextHeight(measureInput(t, canvasWidth, area));
-    if (ph === null) return { status: 'failed', detail: '글 높이를 재지 못함' };
+    if (ph === null) return { status: 'failed', detail: '글 높이를 재지 못함', code: 'height-unmeasurable' };
     const top = opts.top ?? aplusPillTextTop(t.box, ph, t.pill) + (opts.dy ?? 0);
     let m = measurer.measure(measureInput(t, canvasWidth, { ...area, y: top }));
     // 한 줄이면 알약이 글 폭으로 줄어 정렬과 무관하게 왼쪽에서 시작한다
     if (m.ok && m.lines.length <= 1 && t.style.align !== 'left') {
       m = measurer.measure(measureInput({ ...t, style: { ...t.style, align: 'left' } }, canvasWidth, { ...area, y: top }));
     }
-    if (!m.ok) return { status: 'failed', detail: `${m.reason} ${m.detail}`.trim() };
-    return { status: 'measured', top, textHeightPx: ph, ink: m.ink, lines: m.lines.map((l) => ({ text: l.text, ...l.rect })) };
+    if (!m.ok) return { status: 'failed', detail: `${m.reason} ${m.detail}`.trim(), code: m.reason };
+    return measured(measurer, m, top, ph);
   }
   const th = measurer.measureTextHeight(measureInput(t, canvasWidth, t.box));
-  if (th === null) return { status: 'failed', detail: '글 높이를 재지 못함' };
+  if (th === null) return { status: 'failed', detail: '글 높이를 재지 못함', code: 'height-unmeasurable' };
   const top = opts.top ?? (t.placement === 'vcenter' ? aplusVcenterTop(t.box, th) : t.box.y) + (opts.dy ?? 0);
   const m = measurer.measure(measureInput(t, canvasWidth, { ...t.box, y: top }));
-  if (!m.ok) return { status: 'failed', detail: `${m.reason} ${m.detail}`.trim() };
-  return { status: 'measured', top, textHeightPx: th, ink: m.ink, lines: m.lines.map((l) => ({ text: l.text, ...l.rect })) };
+  if (!m.ok) return { status: 'failed', detail: `${m.reason} ${m.detail}`.trim(), code: m.reason };
+  return measured(measurer, m, top, th);
+}
+
+function measured(measurer: TypesetMeasurer, m: TypesetMeasureSuccess, top: number, textHeightPx: number): AplusTextMeasure {
+  return {
+    status: 'measured',
+    top,
+    textHeightPx,
+    ink: m.ink,
+    lines: m.lines.map((l) => ({ text: l.text, ...l.rect, baselineY: l.baselineY, ink: l.ink })),
+    fontPx: m.fontPx,
+    // 바로 앞 measure() 의 진단이다(다음 측정 전에 읽는다)
+    fallbackGraphemes: [...(measurer.lastFallbackGraphemes ?? [])],
+  };
 }
 
 /**
@@ -125,7 +144,7 @@ export function measureAplusModelTexts(measurer: TypesetMeasurer, model: AplusRe
       const r = flowLayout?.slots.find((x) => x.key === t.flowSlot);
       // 이 칸 자체를 못 쟀으면 그 사유를, 다른 칸 때문에 위치를 못 정했으면 위치 실패를 남긴다
       if (own.status === 'failed') return { text: t, appliedBox, measure: own };
-      if (t.text.trim() && !t.unsupported && !r) return { text: t, appliedBox, measure: { status: 'failed', detail: 'flow 칸 위치를 계산하지 못함' } };
+      if (t.text.trim() && !t.unsupported && !r) return { text: t, appliedBox, measure: { status: 'failed', detail: 'flow 칸 위치를 계산하지 못함', code: 'flow-position' } };
       if (r) {
         opts = { top: r.y };
         appliedBox = { x: t.box.x, y: r.y, w: t.box.w, h: r.h };
