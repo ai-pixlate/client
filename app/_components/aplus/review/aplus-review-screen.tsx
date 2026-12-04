@@ -107,6 +107,21 @@ const SELECTION_CHROME_PADDING_PX = 12;
 const FONT_TOOLBAR_OFFSET_PX = { left: 4, top: 46 };
 const DRAG_START_DISTANCE_PX = 3;
 const BADGE_SIZE_PX = 20;
+/** 툴바를 스크롤 영역 위 끝에서 띄우는 여백(화면 px) */
+const TOOLBAR_REVEAL_MARGIN_PX = 8;
+
+/**
+ * 글 칸을 고르면 「글자크기」 툴바(선택 테두리 위에 뜬다)가 스크롤 영역 위 끝에 잘리지 않게 스크롤만 그만큼 올린다.
+ * 툴바 · 선택 테두리 위치와 모듈 · 판정 좌표는 그대로다(원본 규격 N5 와 같은 디자인). 툴바가 처음 그려질 때(= 칸을 고를 때) 한 번만 본다.
+ */
+function revealToolbar(el: HTMLElement | null) {
+  if (!el) return;
+  let scroller = el.parentElement;
+  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  if (!scroller) return;
+  const hidden = scroller.getBoundingClientRect().top + TOOLBAR_REVEAL_MARGIN_PX - el.getBoundingClientRect().top;
+  if (hidden > 0) scroller.scrollTop -= hidden;
+}
 
 /** 원본 규격 N5 와 같은 손잡이 — 좌우 변 가운데 두 개(최신 Figma 1512:23496 Selection Handle 8×20). 손잡이는 폭만 바꾼다(PRD N5 「손잡이(폭만)」) */
 const HANDLE_POSITIONS: { key: ResizeHandle; x: number; y: number; cursor: string }[] = [
@@ -339,6 +354,7 @@ export function ModuleCanvas({
                       ))}
                       {adjustable(f) && (
                       <div
+                        ref={revealToolbar}
                         className="pointer-events-auto absolute z-20"
                         onPointerDown={(e) => e.stopPropagation()}
                         style={{ left: b.x * zoom - SELECTION_CHROME_PADDING_PX + FONT_TOOLBAR_OFFSET_PX.left, top: b.y * zoom - SELECTION_CHROME_PADDING_PX - FONT_TOOLBAR_OFFSET_PX.top }}
