@@ -1385,8 +1385,10 @@ test('삭제(Mock 스위치) — 확인창 · 취소는 선택 유지 · 카드�
   await page.reload();
   await expect(card(page, 9001)).toBeVisible();
   const deletes: string[] = [];
+  let brandGets = 0;
   page.on('request', (r) => {
     if (r.method() === 'DELETE') deletes.push(new URL(r.url()).pathname);
+    if (r.method() === 'GET' && new URL(r.url()).pathname === '/brands') brandGets += 1;
   });
   const del = page.getByTestId('library-delete');
   await expect(del).toBeDisabled();
@@ -1410,8 +1412,11 @@ test('삭제(Mock 스위치) — 확인창 · 취소는 선택 유지 · 카드�
     (globalThis as Record<string, unknown>).__pixlateMockLibraryDeleteFailIds = [9001];
   });
   await del.click();
+  const brandGetsBefore = brandGets;
   await page.getByTestId('library-delete-confirm').click();
   await expect(page.getByTestId('library-delete-error')).toHaveText('1개를 삭제하지 못했습니다. 다시 시도해 주세요.');
+  // 삭제가 끝나면 보관함과 함께 브랜드 목록(최근 시각 · 순서)도 다시 받는다(BE libraryDelete)
+  await expect.poll(() => brandGets).toBeGreaterThan(brandGetsBefore);
   await expect(card(page, 9003)).toHaveCount(0);
   await expect(card(page, 9001)).toBeVisible();
   await expect(page.getByTestId('library-card-select-9001')).toBeChecked();

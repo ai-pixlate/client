@@ -538,8 +538,8 @@ export function getLibraryExportDownload(jobId: number, artifactId: number): Pro
 }
 
 /**
- * M1 결과물 카드 삭제(F-LST-04) — DELETE /library/{jobId}. OpenAPI 자리만 있고 상세 계약 · 서버 구현이 없다(lib/library/delete.ts 가 켤 때만 부른다).
- * 2xx 면 삭제로 보고 본문은 읽지 않는다(형식 미확정). 실패는 status · 본문을 보존한다.
+ * M1 결과물 카드 삭제(F-LST-04) — DELETE /library/{jobId}(BE libraryDelete · lib/library/delete.ts 가 켤 때만 부른다).
+ * 성공은 204(본문 없음)라 본문은 읽지 않는다. 404 등 실패는 status · 본문을 보존한다(성공으로 세지 않는다).
  */
 export async function deleteLibraryCard(jobId: number): Promise<void> {
   const res = await authorizedFetch(`/library/${jobId}`, { method: 'DELETE' });

@@ -1271,9 +1271,10 @@ export function useLibraryDownloadMutation(jobId: number | null) {
 }
 
 // ─────────────────────────────────────────────
-// M1 결과물 카드 삭제(F-LST-04) — 카드마다 DELETE /library/{jobId}(계약 미확정 · lib/library/delete.ts 가 켤 때만).
+// M1 결과물 카드 삭제(F-LST-04) — 카드마다 DELETE /library/{jobId}(BE libraryDelete · lib/library/delete.ts 가 켤 때만).
 // 한 장씩 차례로 보내 카드마다 결과를 모은다(원자성 · 부분 성공 형식 가정 없음). 끝나면 성공 · 실패와 관계없이 보관함을 다시 받는다 —
-// 목록은 서버 정본으로만 바뀐다. 계정이 바뀌면(AuthSessionChangedError) 남은 요청을 보내지 않고 결과를 버린다.
+// 목록은 서버 정본으로만 바뀐다. 삭제한 작업은 브랜드 최근 시각 · 순서(GET /brands)에서도 빠지므로 브랜드 목록도 다시 받는다
+// (H0 최근 작업은 지금 보관함 목록에서 만든다 — lib/home/view.ts). 계정이 바뀌면(AuthSessionChangedError) 남은 요청을 보내지 않고 결과를 버린다.
 // ─────────────────────────────────────────────
 
 export class LibraryDeleteAbandonedError extends Error {
@@ -1303,6 +1304,7 @@ export function useLibraryDeleteMutation() {
     onSettled: (_data, error) => {
       if (error instanceof LibraryDeleteAbandonedError) return;
       void queryClient.invalidateQueries({ queryKey: pixlateKeys.library() });
+      void queryClient.invalidateQueries({ queryKey: pixlateKeys.brands() });
     },
   });
 }
