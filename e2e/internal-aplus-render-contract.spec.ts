@@ -232,7 +232,7 @@ test('빈 선택 칸 — 그리지 않고 ink null, 상자를 지어내지 않�
   await open(page);
   const req = request7B('default', 2, false, false);
   const res = okOf(await render(page, { ...req, texts: req.texts.map((t) => (t.textSlotId === 11 ? { ...t, text: '' } : t)) }));
-  expect(res.texts.find((t) => t.textSlotId === 11)).toEqual({ textSlotId: 11, fieldPath: 'items[0].body', status: 'empty', ink: null, appliedBox: null, judgeBox: null, inkOverflow: null, lineCount: 0, domDelta: null });
+  expect(res.texts.find((t) => t.textSlotId === 11)).toEqual({ textSlotId: 11, fieldPath: 'items[0].body', status: 'empty', ink: null, appliedBox: null, judgeBox: null, inkOverflow: null, lineCount: 0, domDelta: null, baseFontSizePx: null, appliedFontSizePx: null });
   expect(res.overflow['11']).toBe(false);
   await expect(page.locator('[data-render-module] [data-field="items[0].body"]')).toHaveCount(0);
   expect(res.texts.filter((t) => t.status === 'measured').every((t) => t.ink !== null)).toBe(true);
@@ -347,4 +347,105 @@ test('7B 긴 문구 — 글을 줄이지 않고 넘침을 칸별로 알린다(�
   expect(res.overflow['11']).toBe(true);
   save('overflow-7B-cards-4-long-body.json', res);
   save('overflow-7B-cards-4-long-body.png', await page.locator('[data-render-module]').screenshot());
+});
+
+// ---------------------------------------------------------------- 글자 크기(baseFontSizePx · appliedFontSizePx)
+
+const REQ_2A_SINGLE = (head: Text['layoutAdjust'] = null) =>
+  request(
+    { template: '2A', layout: 'single', mode: null, mirror: false },
+    [text(1, 'headline', null, 'Firmer-looking skin', head), text(2, 'body', null, 'A single supporting line of copy.')],
+    [image(100, 'image', null, 0)],
+  );
+const REQ_4B = (label: Text['layoutAdjust'] = null) =>
+  request(
+    { template: '4B', layout: 'default', mode: 'before_after', mirror: false },
+    [text(1, 'headline', null, 'See the change'), text(2, 'title', 0, 'Before', label), text(3, 'title', 1, 'After')],
+    [image(100, 'image', 0, 0), image(101, 'image', 1, 1)],
+  );
+const REQ_FLOW = (template: '1A' | '3A', head: Text['layoutAdjust'] = null) =>
+  request({ template, layout: 'default', mode: null, mirror: false }, [text(1, 'headline', null, 'Glow daily', head), text(2, 'subheadline', null, 'One line'), text(3, 'body', null, 'Body copy.')], [image(100, 'image', null, 0)]);
+const scaled = (fontScale: number) => ({ box: null, fontScale });
+
+test('글자 크기 — 실제 선택한 기본 크기와 DOM 에 적용된 크기를 칸별로 준다. 그림은 측정 필드와 무관하다', async ({ page, browser }) => {
+  await open(page);
+  const cases: [string, AplusInternalRenderRequest, number | null][] = [
+    ['2A-list-unset', REQ_2A(), null],
+    ['2A-list-scale-1', REQ_2A({ head: scaled(1) }), 1],
+    ['2A-list-scale-up-1.25', REQ_2A({ head: scaled(1.25) }), 1.25],
+    ['2A-list-scale-down-0.8', REQ_2A({ head: scaled(0.8) }), 0.8],
+    ['2A-list-scale-1.1', REQ_2A({ head: scaled(1.1) }), 1.1],
+    ['2A-list-scale-long-1.2345678', REQ_2A({ head: scaled(1.2345678) }), 1.2345678],
+    ['2A-list-scale-long-0.7654321', REQ_2A({ head: scaled(0.7654321) }), 0.7654321],
+    ['2A-single-unset', REQ_2A_SINGLE(), null],
+    ['2A-single-scale-up-1.25', REQ_2A_SINGLE(scaled(1.25)), 1.25],
+    ['4B-before-after-unset', REQ_4B(), null],
+    ['1A-flow-unset', REQ_FLOW('1A'), null],
+    ['3A-flow-unset', REQ_FLOW('3A'), null],
+    ['7B-cards-unset', request7B('cards', 3, false), null],
+  ];
+  type FontRow = { name: string; fontScale: number | null; pngSha256: string; texts: { fieldPath: string; fontScale: number; baseFontSizePx: number | null; expectedFontSizePx: number; appliedFontSizePx: number | null; domFontSizePx: number; absError: number; relError: number }[] };
+  const rows: FontRow[] = [];
+  for (const [name, req, scale] of cases) {
+    const res = okOf(await render(page, req));
+    const shot = await page.locator('[data-render-module]').screenshot();
+    save(`font-${name}.png`, shot);
+    // DOM 값은 응답과 따로 다시 읽는다
+    const dom = await page.locator('[data-render-module]').evaluate((m) => Object.fromEntries([...m.querySelectorAll<HTMLElement>('[data-aplus-text]')].map((e) => [e.parentElement!.dataset.field!, Number.parseFloat(getComputedStyle(e).fontSize)])));
+    rows.push({
+      name,
+      fontScale: scale,
+      pngSha256: sha256(shot),
+      texts: res.texts.map((t) => {
+        const own = req.texts.find((x) => x.textSlotId === t.textSlotId)!.layoutAdjust?.fontScale ?? 1;
+        const expected = (t.baseFontSizePx as number) * own;
+        const abs = Math.abs((t.appliedFontSizePx as number) - expected);
+        return { fieldPath: t.fieldPath, fontScale: own, baseFontSizePx: t.baseFontSizePx, expectedFontSizePx: expected, appliedFontSizePx: t.appliedFontSizePx, domFontSizePx: dom[t.fieldPath], absError: abs, relError: abs / expected };
+      }),
+    });
+    if (name === '2A-list-scale-up-1.25') {
+      save('font-size-request.json', req);
+      save('font-size-response.json', res);
+    }
+  }
+  save('font-size-measurements.json', { chromium: browser.version(), rendererVersion: APLUS_RENDERER_VERSION, feRevision: process.env.NEXT_PUBLIC_PIXLATE_FE_REVISION ?? null, rows });
+
+  const row = (name: string) => rows.find((r) => r.name === name)!;
+  for (const r of rows)
+    for (const t of r.texts) {
+      expect(t.baseFontSizePx, `${r.name} ${t.fieldPath}`).toBeGreaterThan(0);
+      expect(t.appliedFontSizePx, `${r.name} ${t.fieldPath}`).toBe(t.domFontSizePx);
+      // getComputedStyle 은 유효 숫자 6자리로 직렬화한다 — BE 허용 차는 여기서 정하지 않고 값이 어긋나지 않았는지만 본다
+      expect(t.relError, `${r.name} ${t.fieldPath}`).toBeLessThan(5e-6);
+    }
+  // 기본 크기는 셀러 배율과 무관하다
+  const base = (name: string) => row(name).texts[0].baseFontSizePx;
+  for (const r of rows.filter((x) => x.name.startsWith('2A-list'))) expect(r.texts[0].baseFontSizePx).toBe(base('2A-list-unset'));
+  expect(base('2A-single-scale-up-1.25')).toBe(base('2A-single-unset'));
+  // 같은 칸 이름이라도 배치(layout)에 따라 기본 크기가 다르다
+  expect(base('2A-single-unset')).not.toBe(base('2A-list-unset'));
+  expect(row('2A-list-scale-1').pngSha256).toBe(row('2A-list-unset').pngSha256);
+});
+
+test('글자 크기 — 빈 칸은 둘 다 null, 못 재면 measure-failed, 배율 미지원 칸은 조정을 요청했을 때만 거절', async ({ page }) => {
+  await open(page);
+  const req7 = request7B('default', 2, false, false);
+  const emptied = okOf(await render(page, { ...req7, texts: req7.texts.map((t) => (t.textSlotId === 11 ? { ...t, text: ' ' } : t)) }));
+  for (const t of emptied.texts) {
+    if (t.textSlotId === 11) expect([t.status, t.baseFontSizePx, t.appliedFontSizePx]).toEqual(['empty', null, null]);
+    else expect([typeof t.baseFontSizePx, typeof t.appliedFontSizePx]).toEqual(['number', 'number']);
+  }
+  await expectFailed(page, REQ_FLOW('1A', scaled(1.2)), 'unsupported-input', 'headline');
+  await expectFailed(page, REQ_FLOW('3A', scaled(1.2)), 'unsupported-input', 'headline');
+  await expectFailed(page, REQ_4B(scaled(1.2)), 'unsupported-input', 'items[0].title');
+  // 글자 크기를 읽지 못하면 null 성공으로 바꾸지 않는다
+  await page.evaluate(() => {
+    const real = window.getComputedStyle;
+    window.getComputedStyle = (el, pseudo) => {
+      const style = real.call(window, el, pseudo);
+      if (!(el as HTMLElement).matches?.('[data-aplus-el="text:headline"] [data-aplus-text]')) return style;
+      return new Proxy(style, { get: (t, k) => (k === 'fontSize' ? '' : Reflect.get(t, k, t)) });
+    };
+  });
+  await expectFailed(page, REQ_2A(), 'measure-failed', 'headline');
 });
