@@ -96,6 +96,7 @@ import {
   type N6StatusRecheck,
 } from '@/lib/n6/first-download';
 import { isN6FirstDownloadEnabled } from '@/lib/n6/release-scope';
+import { assertLibraryBrandScope } from '@/lib/library/adapter';
 import type { LibraryDeleteResult } from '@/lib/library/delete';
 import { classifyLibraryDownloadFailure, isUsableLibraryDownloadLink, type LibraryDownloadFailure } from '@/lib/library/download';
 import { subscribeJobStateConflict } from '@/lib/api/job-state-conflict';
@@ -131,7 +132,9 @@ export const pixlateKeys = {
   n5SectionStatus: (jobId: string) => ['pixlate', 'job', jobId, 'n5-section-status'] as const,
   deliverables: (jobId: string) => ['pixlate', 'job', jobId, 'deliverables'] as const,
   validation: (jobId: string) => ['pixlate', 'job', jobId, 'validation'] as const,
+  /** 보관함 전체 무효화용 앞부분 키 — 전체 · 브랜드별 목록이 모두 이 아래다 */
   library: () => ['pixlate', 'library'] as const,
+  libraryList: (brandId: number | null) => ['pixlate', 'library', 'list', brandId ?? 'all'] as const,
   masterCountries: () => ['pixlate', 'master', 'countries'] as const,
   masterLanguages: () => ['pixlate', 'master', 'languages'] as const,
   masterCategories: () => ['pixlate', 'master', 'categories'] as const,
@@ -1062,10 +1065,10 @@ export function useSaveJobMutation(jobId: string) {
 // 맡고 이 hook은 원본 LibraryCard[]만 캐시한다(N5의 blocks/preview query와 같은 방식).
 // ─────────────────────────────────────────────
 
-export function useLibraryQuery(enabled = true) {
+export function useLibraryQuery(enabled = true, brandId: number | null = null) {
   return useQuery({
-    queryKey: pixlateKeys.library(),
-    queryFn: getLibrary,
+    queryKey: pixlateKeys.libraryList(brandId),
+    queryFn: async () => assertLibraryBrandScope(await getLibrary(brandId), brandId),
     enabled,
   });
 }

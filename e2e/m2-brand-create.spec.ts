@@ -99,7 +99,7 @@ test('B. 필수값 — 한글명·영문명이 비거나 공백이면 등록할 
   expect(calls(requests, 'POST')).toEqual([]);
 });
 
-test('C. 선택값 없이 등록 → /brand?brandId={id} 보기 화면에서 서버 값을 다시 받는다', async ({ page }) => {
+test('C. 선택값 없이 등록 → 그 브랜드 M1 → [브랜드 정보] M2 에서 서버 값을 다시 받는다', async ({ page }) => {
   const requests = recordBrandRequests(page);
   await openCreate(page);
   await fillNames(page);
@@ -111,6 +111,10 @@ test('C. 선택값 없이 등록 → /brand?brandId={id} 보기 화면에서 서
   expect(created.overview).toBeNull();
   expect(created.targetCustomer).toBeNull();
 
+  await expect(page).toHaveURL(new RegExp(`/archive\\?brandId=${created.id}$`));
+  // 저장 작업이 없는 새 브랜드 — 추가 생성 카드만(그 브랜드 N1)
+  await expect(page.getByTestId('library-add-card-link')).toHaveAttribute('href', `/jobs/new?brandId=${created.id}`);
+  await page.getByTestId('library-brand-info').click();
   await expect(page).toHaveURL(new RegExp(`/brand\\?brandId=${created.id}$`));
   await expect(m2(page)).toHaveAttribute('data-m2-status', 'edit-clean');
   await expect(page.getByTestId('m2-name-ko')).toHaveValue('새 브랜드');
@@ -130,7 +134,7 @@ test('D. 연속 클릭 — 브랜드 등록을 빠르게 두 번 눌러도 POST 
   await expect(createButton(page)).toBeDisabled();
   await expect(page.getByTestId('m2-cancel')).toBeDisabled();
   await page.getByTestId('m2-cancel').click({ force: true });
-  await expect(page).toHaveURL(/\/brand\?brandId=\d+$/, { timeout: 10_000 });
+  await expect(page).toHaveURL(/\/archive\?brandId=\d+$/, { timeout: 10_000 });
   expect(calls(requests, 'POST', '/brands')).toHaveLength(1);
 });
 
@@ -196,7 +200,7 @@ test('G. 등록 성공 + 로고 실패 — 다시 저장은 로고만 보내고 
   expect(calls(requests, 'PATCH')).toEqual([]);
 });
 
-test('1:N(F-ACC-02) — 브랜드가 있어도 M0 [브랜드 추가] → 등록 → POST 1회 → 새 브랜드 M2 · M0 에 두 브랜드', async ({ page }) => {
+test('1:N(F-ACC-02) — 브랜드가 있어도 M0 [브랜드 추가] → 등록 → POST 1회 → 새 브랜드 M1 · M2 · M0 에 두 브랜드', async ({ page }) => {
   const requests = recordBrandRequests(page);
   await page.goto('/brand/select');
   await expect(page.getByTestId('brand-card-101')).toBeVisible();
@@ -208,9 +212,10 @@ test('1:N(F-ACC-02) — 브랜드가 있어도 M0 [브랜드 추가] → 등록 
   for (const id of ['m2-name-ko', 'm2-name-en', 'm2-overview', 'm2-target-customer']) await expect(page.getByTestId(id)).toHaveValue('');
   await fillNames(page, '두 번째 브랜드', 'Second Brand');
   await createButton(page).click();
-  await expect(page).toHaveURL(/\/brand\?brandId=\d+$/);
+  await expect(page).toHaveURL(/\/archive\?brandId=\d+$/);
   const id = Number(new URL(page.url()).searchParams.get('brandId'));
   expect(id).not.toBe(101);
+  await page.getByTestId('library-brand-info').click();
   await expect(page.getByTestId('m2-name-ko')).toHaveValue('두 번째 브랜드');
   expect(calls(requests, 'POST', '/brands')).toHaveLength(1);
   // 기존 브랜드는 바뀌지 않았다(PATCH 없음)
@@ -250,7 +255,7 @@ test('중복 등록 방지(F-ACC-02a) — 공백·대소문자·특수문자를 
   await page.goto('/brand?mode=create&from=brands');
   await fillNames(page, '픽슬레이트 투', 'Pixlate Two');
   await createButton(page).click();
-  await expect(page).toHaveURL(/\/brand\?brandId=\d+$/);
+  await expect(page).toHaveURL(/\/archive\?brandId=\d+$/);
   expect(calls(requests, 'POST', '/brands')).toHaveLength(1);
 });
 

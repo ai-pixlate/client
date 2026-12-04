@@ -558,9 +558,15 @@ export function saveJob(jobId: string, payload?: ApiSaveRequest): Promise<ApiLib
   });
 }
 
-/** M1 보관함 카드 목록 (API-LIB-01). job(is_saved=true) 투영 — 페이지네이션 파라미터 없음. */
-export function getLibrary(): Promise<ApiLibraryCard[]> {
-  return apiFetch<ApiLibraryCard[]>('/library');
+/**
+ * M1 보관함 카드 목록 (API-LIB-01). job(is_saved=true) 투영 — 페이지네이션 파라미터 없음.
+ * brandId 를 주면 그 브랜드만(서버 8cf2529 — 남의 · 없는 브랜드 404 brand_not_found, 형식 오류 422). null 이면 전체(기존 동작).
+ */
+export async function getLibrary(brandId: number | null = null): Promise<ApiLibraryCard[]> {
+  if (brandId == null) return apiFetch<ApiLibraryCard[]>('/library');
+  const res = await authorizedFetch(`/library?brandId=${brandId}`);
+  if (!res.ok) throw new ApiRequestError(res.status, await res.json().catch(() => null));
+  return (await res.json()) as ApiLibraryCard[];
 }
 
 // ─────────────────────────────────────────────

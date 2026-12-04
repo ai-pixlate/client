@@ -8,7 +8,7 @@
  * 실행:  npm run verify:library-adapter
  */
 
-import { toLibraryCardViewModel, toLibraryCardViewModels } from '../lib/library/adapter.ts';
+import { assertLibraryBrandScope, toLibraryCardViewModel, toLibraryCardViewModels } from '../lib/library/adapter.ts';
 import { mockLibraryCards } from '../lib/mock-api/library-fixtures.ts';
 
 let pass = 0;
@@ -84,6 +84,24 @@ console.log('\n[3] toLibraryCardViewModels — job 1건 = 카드 1장, 순서 �
   check('같은 상품명 카드끼리 국가·언어·규격 조합이 모두 다르다', combos.size === sameProduct.length);
 
   check('빈 목록 -> 빈 배열', toLibraryCardViewModels([]).length === 0);
+}
+
+console.log('\n[4] assertLibraryBrandScope — 요청한 브랜드 카드만 통과');
+{
+  const throws = (cards, brandId) => {
+    try {
+      assertLibraryBrandScope(cards, brandId);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  check('같은 브랜드만 → 통과', !throws([{ jobId: 1, brandId: 101 }], 101));
+  check('빈 목록 → 통과', !throws([], 101));
+  check('다른 브랜드 섞임 → 실패', throws([{ jobId: 1, brandId: 101 }, { jobId: 2, brandId: 102 }], 101));
+  check('brandId 없는 카드(이전 서버) → 실패', throws([{ jobId: 1 }], 101));
+  check('전체 조회는 brandId 없이도 통과', !throws([{ jobId: 1 }], null));
+  check('카드 brandId 전달 · 없으면 null', toLibraryCardViewModel({ jobId: 1, brandId: 7 }).brandId === 7 && toLibraryCardViewModel({ jobId: 1 }).brandId === null);
 }
 
 console.log(`\n총 ${pass + fail}건 — PASS ${pass} / FAIL ${fail}`);

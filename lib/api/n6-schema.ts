@@ -41,4 +41,5 @@ export type ApiDownloadResponse = components['schemas']['DownloadResponse'];
 export type ApiSaveRequest = components['schemas']['SaveRequest'];
 
 /** POST /jobs/{jobId}/save 응답 — 보관함 카드 (job 투영, 테이블 아님) */
-export type ApiLibraryCard = components['schemas']['LibraryCard'];
+// brandId — 서버 8cf2529(dev 배포) LibraryCard. 공개 OpenAPI(3.5.10) 생성 타입에 아직 없어 여기서만 더한다(생성 타입에 들어오면 지운다)
+export type ApiLibraryCard = components['schemas']['LibraryCard'] & { brandId?: number };
