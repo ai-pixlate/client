@@ -117,7 +117,7 @@ test('1920×1080 — 최신 Figma 좌표와 같다(±1px)', async ({ page }) => 
   near(meta.y, 96, 'meta y');
   near(meta.height, 28, 'meta h');
   const first = (await page.locator('[data-testid^="n3-section-card-"]').first().boundingBox())!;
-  near(first.x, 1140, 'first card x');
+  near(first.x, 1156, 'first card x');
   near(first.y, 136, 'first card y');
   nearBox(await box(page, 'n3-proceed'), [1112, 975, 688, 45], 'proceed');
   // 왼쪽 묶음 ↔ 목록 18 · 이미지 ↔ 상세 24 · 목록 ↔ CTA 12

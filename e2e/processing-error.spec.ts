@@ -48,13 +48,13 @@ const currentStep = (page: Page) => page.getByRole('navigation', { name: '작업
 const CASES = [
   {
     step: 'N2',
-    label: '분석중',
+    label: '분석 중',
     heading: '이미지 분석',
     section: 'ANALYSIS STATUS',
-    title: '분석이 중단되었습니다',
+    title: '분석을 완료하지 못했습니다',
     description: '이미지 분석 중 오류가 발생했습니다.',
     visual: 'SCAN  ·  STRUCTURE  ·  CONTEXT',
-    example: '제품 라벨 자동 제외',
+    example: '규제 · 현지 적합성 확인',
   },
   {
     step: 'N4',

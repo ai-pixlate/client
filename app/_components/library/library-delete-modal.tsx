@@ -12,7 +12,7 @@ import { useModalDialog } from '../use-modal-dialog';
 //   Header(Frame 481 318×70): 제목 20 SemiBold −0.4(24) / 설명 14 Regular −0.14 두 줄(17), gap 12, 가운데 정렬
 //   Footer(Frame 482): 취소(Secondary/LG) · 삭제(Danger — 흰 바탕 · #E5484D 테두리 · 글자) 153×45 둘, gap 12
 //
-// 설명 첫 줄은 Figma 「HTML, 이미지, csv가 삭제되며,」에서 HTML 을 뺐다 — HTML 은 이번 출시에서 만들지 않는다(PM 12-01). 실제 삭제 범위는 서버 계약이 정한다.
+// 설명은 PM 12-03 확정 문구다(두 줄로 끊는다). 실제 삭제 범위는 서버 계약이 정한다.
 // 삭제 요청 중에는 두 버튼 · Escape 를 막는다(중복 조작 방지). 일부 실패는 이 창에 남아 실패한 카드만 다시 지울 수 있다(실패 안내는 Figma 에 없는 상태 — 최소 보완).
 
 const SECONDARY_BUTTON =
@@ -62,8 +62,8 @@ export function LibraryDeleteModal({
             {libraryDeleteTitle(count)}
           </h2>
           <div id="library-delete-description" className="text-[14px] leading-[17px] tracking-[-0.14px] break-keep text-[#707070]">
-            <p>이미지, csv가 삭제되며,</p>
-            <p>삭제된 카드는 되돌릴 수 없습니다.</p>
+            <p>결과물(이미지 · content.csv)이 함께 지워지며</p>
+            <p>되살릴 수 없습니다.</p>
           </div>
           {failedCount > 0 && (
             <p role="alert" data-testid="library-delete-error" className="text-[12px] leading-[normal] text-[#e5484d]">

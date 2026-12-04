@@ -16,7 +16,9 @@ import { adaptAplusPlan, checkAplusModuleAgainstSpec } from '../lib/aplus/plan-a
 import {
   aplusBadgeObstacles,
   aplusDirtyKeys,
+  aplusRequiredEmptyFields,
   aplusReviewKey,
+  isAplusRequiredTextField,
   applyAplusLayoutAdjusts,
   applyAplusTextEdits,
   buildAplusReviewModel,
@@ -374,6 +376,19 @@ for (const [id, slot] of [['GS-01', 2], ['GS-01', 3], ['GS-01', 5], ['GS-02', 2]
 check('장식이 없으면 원본 N5 자리(글 왼쪽 위 바깥 −20,−20)', JSON.stringify(placeAplusBadge({ x: 100, y: 100, w: 50, h: 20 }, [], 20)) === JSON.stringify({ x: 80, y: 80 }));
 const before = JSON.stringify(build(mod('GS-01', 2)).elements.filter((e) => e.kind === 'check'));
 check('배지 자리 계산이 장식 위치를 바꾸지 않음', JSON.stringify(build(mod('GS-01', 2)).elements.filter((e) => e.kind === 'check')) === before);
+
+console.log('\n[21b] 필수 칸 공란(F-CH-10 · F-CFM-09) — 규격 required · items.required 만');
+const reqModel = buildAplusReviewModel(plans['GS-01'], spec);
+const m2a = mod('GS-01', 2);
+check('2A headline·항목 제목은 필수 · body 는 선택', isAplusRequiredTextField(spec, m2a, 'headline') && isAplusRequiredTextField(spec, m2a, 'items[0].title') && !isAplusRequiredTextField(spec, m2a, 'body') && !isAplusRequiredTextField(spec, m2a, 'items[0].body'));
+check('규격에 없는 템플릿은 필수로 추측하지 않음', !isAplusRequiredTextField(spec, { ...m2a, template: '9Z' }, 'headline'));
+const blank = new Map([[aplusReviewKey(2, 'headline'), ' '], [aplusReviewKey(1, 'body'), '']]);
+const emptyRows = aplusRequiredEmptyFields(reqModel, spec, blank);
+check('필수 칸만 공란(공백 포함) · 저장하지 않은 수정(draft)으로 구분', emptyRows.length === 1 && emptyRows[0].key === aplusReviewKey(2, 'headline') && emptyRows[0].source === 'draft' && emptyRows[0].moduleNumber === 2);
+check('모듈을 제외하면 빠지고 되돌리면 다시 반영', aplusRequiredEmptyFields(reqModel, spec, blank, new Set([2])).length === 0 && aplusRequiredEmptyFields(reqModel, spec, blank, new Set()).length === 1);
+const savedBlank = { ...reqModel, modules: reqModel.modules.map((m) => ({ ...m, fields: m.fields.map((f) => (f.key === aplusReviewKey(2, 'headline') ? { ...f, text: '' } : f)) })) };
+check('저장된 값이 빈 칸은 saved', aplusRequiredEmptyFields(savedBlank, spec, new Map())[0]?.source === 'saved');
+check('수정이 없으면 공란 없음', aplusRequiredEmptyFields(reqModel, spec, new Map()).length === 0);
 
 console.log('\n[22] 텍스트 슬롯 배치 영역 조정(로컬 · 970×300 안)');
 const m2Model = build(mod('GS-01', 2));

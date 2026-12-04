@@ -27,6 +27,14 @@ export function getBrandDisplayName(brand: ApiBrand): string {
   return brand.nameEn?.trim() ?? '';
 }
 
+/** M0 카드 이름 — Figma 2114:49389 「한글명 · 영문명」(PM 12-03). 한쪽이 없거나 둘이 같으면 하나만 보인다 */
+export function getBrandCardName(brand: ApiBrand): string {
+  const ko = brand.nameKo?.trim() ?? '';
+  const en = brand.nameEn?.trim() ?? '';
+  if (!ko || !en || ko === en) return ko || en;
+  return `${ko} · ${en}`;
+}
+
 /** 검색 — 한글명·영문명 부분 일치(대소문자 무시, 앞뒤 공백 무시). 빈 검색어면 전부 */
 export function filterBrands<T extends ApiBrand>(brands: readonly T[], query: string): T[] {
   const q = query.trim().toLocaleLowerCase();

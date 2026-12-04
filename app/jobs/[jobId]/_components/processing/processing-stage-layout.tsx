@@ -68,7 +68,7 @@ export interface ProcessingStageLayoutProps {
     status?: string;
     description: string;
   };
-  /** Figma 사용자 단계 묶음(N2 3개 · N4 4개). 화면마다 개수는 고정이다 */
+  /** Figma 사용자 단계 묶음(N2 2개 · N4 4개). 화면마다 개수는 고정이다 */
   steps: ProcessingStageGroup[];
   progressPercent: number;
   progressHint: string;
@@ -252,7 +252,7 @@ export function ProcessingStageLayout({
                   </div>
 
                   {/* Figma 「N2 / Step List」(N4 도 같은 컴포넌트) — 사용자 단계 묶음 단위로 그린다. 묶음 개수는 화면마다
-                      고정이라(N2 3 · N4 4) 처리 중에 진행률 블록 위치가 바뀌지 않는다. 「진행 중」은 최대 1개다(keepSingleActive). */}
+                      고정이라(N2 2 · N4 4) 처리 중에 진행률 블록 위치가 바뀌지 않는다. 「진행 중」은 최대 1개다(keepSingleActive). */}
                   <div className="flex flex-col" data-testid="processing-step-list">
                     {steps.map((step) => (
                       <StageGroup key={step.no} no={step.no} labels={step.labels} state={step.state} />

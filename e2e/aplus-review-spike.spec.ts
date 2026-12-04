@@ -136,6 +136,19 @@ test('4. 번역문 오류·원문 오류·번역 근거 표시(개발용 데이�
   // 번역문 쪽: 칩 · 사유 · 검사하지 못했습니다 · 개발용 표시
   await expect(page.getByTestId(`aplus-review-translation-signals-${k}`)).toContainText('금지 표현');
   await expect(page.getByTestId(`aplus-review-translation-signals-${k}`)).toContainText('조건부 규제');
+  // 섹션 방식과 같은 SignalRows — 배지마다 한 줄 · 점 없음 · 회색 입력 칸 밖(위) · 금지=주황 / 조건부=회색
+  const rows = page.locator(`[data-testid="aplus-review-signal-${k}-prohibited_expression"]`);
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0).locator('span').first()).toHaveCSS('color', 'rgb(255, 106, 56)');
+  await expect(rows.nth(0).locator('p')).toHaveCSS('color', 'rgb(255, 106, 56)');
+  await expect(rows.nth(1).locator('span').first()).toHaveCSS('background-color', 'rgb(245, 245, 245)');
+  await expect(rows.nth(1).locator('span').first()).toHaveCSS('color', 'rgb(23, 23, 23)');
+  await expect(rows.nth(1).locator('p')).toHaveCSS('color', 'rgb(112, 112, 112)');
+  await expect(rows.locator('.rounded-full')).toHaveCount(0);
+  await expect(page.getByTestId(`aplus-review-translation-signals-${k}`)).not.toContainText('번역문:');
+  const signalBox = (await page.getByTestId(`aplus-review-translation-signals-${k}`).boundingBox())!;
+  const cardTop = await editor(page, k).evaluate((el) => el.parentElement!.getBoundingClientRect().top);
+  expect(signalBox.y + signalBox.height).toBeLessThanOrEqual(cardTop);
   await expect(page.getByTestId(`aplus-review-verify-failed-${k}`)).toContainText('검사하지 못했습니다');
   await expect(page.getByTestId(`aplus-review-dev-annotation-${k}`)).toContainText('AI 판정·검사 결과 아님');
   // 원문 쪽: 출처 2개 · 카드마다 다른 칩(번역문 칩과 섞이지 않음)
@@ -242,5 +255,54 @@ test('A+ 겹침(PM 12-02) — 같은 모듈 글 위로 옮기면 두 칸에 「�
   await expect(page.getByTestId(`aplus-review-overflow-${moving}`)).toHaveCount(0);
   // 다른 모듈(같은 렌더 좌표를 쓰는 slot 3)의 칸은 이 겹침으로 판정되지 않는다
   await expect(otherModuleOverlaps).toHaveCount(otherBefore);
+  expect(writes).toEqual([]);
+});
+
+test('필수 칸 공란(F-CH-10 · F-CFM-09) — 규격의 필수 글 칸만 경고·차단하고, 채우면 풀린다', async ({ page }) => {
+  const writes = recordWrites(page);
+  await open(page, 'GS-01');
+  const save = page.getByTestId('aplus-review-save');
+  const key = 'aplus-dev:slot2/headline';
+  const optional = page.locator('[data-testid^="aplus-review-editor-aplus-dev:slot3/"]');
+  const warning = page.getByTestId(`aplus-review-required-empty-${key}`);
+  await expect(page.locator('[data-testid^="aplus-review-required-empty-"]')).toHaveCount(0);
+  await expect(save).not.toHaveAttribute('data-blocked', /.+/);
+
+  // 비우면 칸 안 왼쪽 아래 경고([확인]과 같은 줄 · 확인 자리 그대로) + 하단 사유 + 차단
+  const confirm = page.getByTestId(`aplus-review-confirm-${key}`);
+  await editor(page, key).scrollIntoViewIfNeeded();
+  const before = (await confirm.boundingBox())!;
+  await editor(page, key).fill('   ');
+  await expect(warning).toHaveText('필수 칸이 비어 있습니다');
+  await expect(warning).toHaveAttribute('data-source', 'draft');
+  await expect(warning.locator('p')).toHaveCSS('color', 'rgb(255, 106, 56)');
+  const after = (await confirm.boundingBox())!;
+  expect(after.x).toBe(before.x);
+  const warn = (await warning.boundingBox())!;
+  expect(warn.x).toBeLessThan(after.x);
+  expect(Math.max(warn.y, after.y)).toBeLessThan(Math.min(warn.y + warn.height, after.y + after.height));
+  await expect(save).toHaveAttribute('data-blocked', 'required-empty');
+  await expect(page.getByTestId(`aplus-review-block-row-${key}`)).toContainText('모듈 2 -1');
+  await expect(page.getByTestId(`aplus-review-block-row-${key}`)).toContainText('필수 번역문이 비어 있습니다.');
+  await editor(page, key).fill('');
+  await expect(editor(page, key)).toHaveAttribute('placeholder', '번역문을 입력해 주세요.');
+  await page.screenshot({ path: test.info().outputPath('N5-aplus-required-empty.png') });
+
+  // 선택 칸은 비어도 경고하지 않는다(3A label·subheadline·body)
+  for (let i = 0; i < (await optional.count()); i++) {
+    const id = (await optional.nth(i).getAttribute('data-testid'))!;
+    if (id.endsWith('/headline')) continue;
+    if (/items/.test(id)) continue;
+    await optional.nth(i).fill('');
+    await expect(page.getByTestId(id.replace('editor', 'required-empty'))).toHaveCount(0);
+  }
+
+  // 채우면 풀린다
+  await editor(page, key).fill('Filled headline');
+  await expect(warning).toHaveCount(0);
+  await expect(page.getByTestId('aplus-review-block-notice')).toHaveCount(0);
+  await expect(save).not.toHaveAttribute('data-blocked', /.+/);
+
+  await expect(save).toBeDisabled();
   expect(writes).toEqual([]);
 });

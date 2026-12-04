@@ -13,7 +13,7 @@
  */
 
 import type { AplusModuleValue, AplusPlanValue, AplusTextValue } from './plan-adapter.ts';
-import type { AplusSpec } from './spec.ts';
+import { type AplusSpec, aplusRequirements, getAplusTemplate } from './spec.ts';
 import type { AplusBox, AplusImageResolver, AplusRenderModel, AplusTextElement } from './layout.ts';
 import type { AplusCheckState, AplusPublicId, AplusPublicSignal } from './public-response.ts';
 import {
@@ -198,6 +198,48 @@ export function applyAplusTextEdits(
     body: pick('body', m.body),
     items: m.items.map((it, i) => ({ ...it, title: pick(`items[${i}].title`, it.title), body: pick(`items[${i}].body`, it.body) })),
   };
+}
+
+/**
+ * 필수 글 칸인가(F-CH-10) — 규격(spec.json) 필수 칸 규칙 그대로다. 구성 자리 번호·템플릿 이름으로 정하지 않는다.
+ * 모듈 칸 = required · 항목 칸 = items.required(배치 변형·모드 반영). 이미지·색 칸은 글 칸이 아니라 여기서 보지 않는다.
+ * 규격에 없는 템플릿이면 필수라고 추측하지 않는다(false).
+ */
+export function isAplusRequiredTextField(spec: AplusSpec, m: AplusModuleValue, fieldPath: string): boolean {
+  const template = getAplusTemplate(spec, m.template);
+  if (!template) return false;
+  const req = aplusRequirements(template, m.layout, m.mode);
+  const item = /^items\[\d+\]\.(\w+)$/.exec(fieldPath);
+  return item ? !!req.items?.required.includes(item[1]) : req.required.includes(fieldPath);
+}
+
+export interface AplusRequiredEmpty {
+  key: AplusReviewKey;
+  slot: number;
+  moduleNumber: number;
+  /** 모듈 안 칸 번호(오른쪽 번호 배지와 같은 값) */
+  number: number;
+  /** saved = 저장된 번역문이 비어 있음 · draft = 저장하지 않은 수정으로 비운 칸 */
+  source: 'saved' | 'draft';
+}
+
+/**
+ * 비어 있는 필수 칸(F-CH-10 · F-CFM-09) — 지금 칸에 보이는 글(로컬 수정 반영) 기준이다. 공백만 있어도 빈 칸이다.
+ * excludedSlots 의 모듈은 차단 대상에서 빠지고, 되돌리면 다시 들어온다.
+ */
+export function aplusRequiredEmptyFields(
+  model: AplusReviewModel,
+  spec: AplusSpec,
+  edits: ReadonlyMap<string, string>,
+  excludedSlots: ReadonlySet<number> = new Set(),
+): AplusRequiredEmpty[] {
+  return model.modules
+    .filter((m) => !excludedSlots.has(m.slot))
+    .flatMap((m) =>
+      m.fields
+        .filter((f) => (edits.get(f.key) ?? f.text).trim() === '' && isAplusRequiredTextField(spec, m.module, f.fieldPath))
+        .map((f) => ({ key: f.key, slot: m.slot, moduleNumber: m.moduleNumber, number: f.number, source: f.text.trim() === '' ? ('saved' as const) : ('draft' as const) })),
+    );
 }
 
 /** 로컬 수정이 있는 칸(원래 번역문과 다른 것만) */

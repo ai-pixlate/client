@@ -46,8 +46,8 @@ type OutputKey = (typeof OUTPUTS)[number]['key'];
 /** 표시 순서(Figma) — 요청 구성요소도 이 순서로 보낸다 */
 const OUTPUT_ORDER: OutputKey[] = OUTPUTS.map((o) => o.key);
 
-/** Figma 1056:9744 화면의 초기 체크 모습(images/·HTML). 서버 export 기본값이 아니다 — 받을 수 없는 산출물은 체크로 보이지 않는다 */
-const FIGMA_INITIAL_OUTPUTS: OutputKey[] = ['images', 'html'];
+/** 처음 선택 images/ · content.csv(PM 12-03 · Figma 2114:49551). 서버 export 기본값이 아니다 — 받을 수 없는 산출물은 체크로 보이지 않는다 */
+const INITIAL_OUTPUTS: OutputKey[] = ['images', 'csv'];
 
 const DISABLED_CLASS = 'disabled:cursor-not-allowed disabled:opacity-40';
 
@@ -65,7 +65,7 @@ export function LibraryDownloadModal({
   /** returnFocusRef가 사라졌거나 비활성일 때의 대체 위치(화면 제목, tabIndex -1). */
   fallbackFocusRef: RefObject<HTMLElement | null>;
 }) {
-  const [checked, setChecked] = useState<Set<OutputKey>>(() => new Set(FIGMA_INITIAL_OUTPUTS));
+  const [checked, setChecked] = useState<Set<OutputKey>>(() => new Set(INITIAL_OUTPUTS));
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const jobId = target.kind === 'single' ? target.jobId : null;
@@ -138,7 +138,7 @@ export function LibraryDownloadModal({
             해당 작업을 다운로드할까요?
           </h2>
           <p id="library-download-description" className="text-[14px] leading-[17px] tracking-[-0.14px] text-[#707070]">
-            선택된 산출물을 다운로드 합니다.
+            선택된 산출물을 다운로드합니다.
           </p>
         </div>
 

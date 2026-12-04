@@ -38,9 +38,9 @@ import { HomeHeroMedia } from './home-hero-media';
 //     BE 회신(2026-11-30): H0 최근 작업(진행 중 포함)은 /library 가 아니라 신규 작업 목록 API 가 필요하다 — 계약 전이라 지금은 /library 를 그대로 쓴다.
 //   이동: 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=, 2026-11-30 확정). M1 목록은 GET /library?brandId= 로 받는다.
 //     최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
-//     [모든 브랜드 보기] → M0 · [새 브랜드 등록] → M2 신규 등록(셀러 1:N — F-ACC-02).
+//     [모든 브랜드 보기] → M0 · [새 브랜드 추가] → M2 신규 등록(셀러 1:N — F-ACC-02).
 //     최근 작업 목록은 표시 전용이다(F-ACC-09) — Figma 에 없는 [전체 보관함 보기]는 두지 않는다.
-//   푸터: 이용약관·개인정보처리방침은 문서 링크(새 탭, lib/legal-links.ts), AI·데이터 이용 안내·고객지원은 주소가 없어 글자로만 둔다.
+//   푸터: 이용약관·개인정보 처리방침은 문서 링크(새 탭, lib/legal-links.ts), AI 데이터 이용 안내·고객지원은 주소가 없어 글자로만 둔다.
 // ─────────────────────────────────────────────────────────────────
 
 /**
@@ -225,7 +225,7 @@ function SectionHeading({ id, overline, title }: { id: string; overline: string;
 
 /* 브랜드 1개 이상 — 「브랜드를 선택하세요.」(1772:16034) ------------------------------------------- *
  *   헤더 px 20: 제목 ↔ [모든 브랜드 보기 >](Tertiary/XS — pl 10 · pr 8 · py 5, 12 Regular, Chevron Right 12, gap 4) → M0
- *   목록 gap 16 아래, 높이 242(넘치는 위아래는 잘린다 — 카드 264 가 가운데 정렬), pr 16, 카드 400 gap 24 + 새 브랜드 등록 404×242
+ *   목록 gap 16 아래, 높이 242(넘치는 위아래는 잘린다 — 카드 264 가 가운데 정렬), pr 16, 카드 400 gap 24 + 새 브랜드 추가 404×242
  *   오른쪽 [다음] Icon Button Circle/MD Hover(40, #F5F5F5, Chevron Right 16) — 목록이 넘칠 때만 보이고 끝에 닿으면 비활성
  * --------------------------------------------------------------------------------------------- */
 function HomeBrandList({ brands }: { brands: M0Brand[] }) {
@@ -301,7 +301,7 @@ function HomeBrandList({ brands }: { brands: M0Brand[] }) {
 }
 
 /* 브랜드 0개 — 「첫 브랜드를 등록해 주세요.」(1792:19305) ---------------------------------------- *
- *   제목 pl 20 → gap 16 → [새 브랜드 등록 404×242] ↔ 안내(x455 · w550, 24 SemiBold −0.48 / gap 12 / 14 Regular #707070), 세로 가운데
+ *   제목 pl 20 → gap 16 → [새 브랜드 추가 404×242] ↔ 안내(x455 · w550, 24 SemiBold −0.48 / gap 12 / 14 Regular #707070), 세로 가운데
  * --------------------------------------------------------------------------------------------- */
 function HomeFirstBrand() {
   return (
@@ -344,7 +344,7 @@ function ChevronLink({ href, testId, label }: { href: string; testId: string; la
 
 /**
  * 「Home / 브랜드 등록 + → M2」(1786:16145) — 404×242, border #EAEAEA, radius 8, 세로 gap 12 가운데
- *   Icon Button Circle/LG Secondary 48(Plus 20) / 「새 브랜드 등록」 18 Medium −0.54 / 안내 14 Regular #707070
+ *   Icon Button Circle/LG Secondary 48(Plus 20) / 「새 브랜드 추가」 18 Medium −0.54 / 안내 14 Regular #707070
  * 셀러 1:N(F-ACC-02) — 브랜드가 있어도 M2 신규 등록으로 간다. from=home 은 등록 화면 [취소]가 H0 로 돌아오게 한다.
  */
 function NewBrandCard() {
@@ -365,7 +365,7 @@ function NewBrandCard() {
           </span>
         </span>
       </span>
-      <span className="text-[18px] leading-[normal] font-medium tracking-[-0.54px] whitespace-nowrap text-[#171717]">새 브랜드 등록</span>
+      <span className="text-[18px] leading-[normal] font-medium tracking-[-0.54px] whitespace-nowrap text-[#171717]">새 브랜드 추가</span>
       <span className="px-4 text-center text-[14px] leading-[normal] tracking-[-0.14px] text-[#707070]">브랜드 정보를 등록하고 작업을 시작하세요.</span>
     </Link>
   );
@@ -464,12 +464,12 @@ function RecentRow({
 }
 
 /* 푸터(1786:16056) — px 20 · pb 40, 14 Regular #171717: 링크 4개(불투명도 62%, gap 20) ↔ © 2026 pix/ate(52%) ---- *
- * 이용약관·개인정보처리방침은 문서(lib/legal-links.ts — G1 가입 고지와 같은 주소)로 새 탭에서 연다. 글자 크기·색·불투명도·간격은 그대로다.
- * AI·데이터 이용 안내와 고객지원은 아직 주소가 없어 링크로 만들지 않는다(빈 링크 금지). 대비 확보를 위해 글자색은 그대로 두고 불투명도만 Figma 값이다. */
+ * 이용약관·개인정보 처리방침은 문서(lib/legal-links.ts — G1 가입 고지와 같은 주소)로 새 탭에서 연다. 글자 크기·색·불투명도·간격은 그대로다.
+ * AI 데이터 이용 안내와 고객지원은 아직 주소가 없어 링크로 만들지 않는다(빈 링크 금지). 대비 확보를 위해 글자색은 그대로 두고 불투명도만 Figma 값이다. */
 const FOOTER_LINKS: { label: string; href: string | null; testId: string }[] = [
   { label: '이용약관', href: LEGAL_TERMS_URL, testId: 'home-footer-terms' },
-  { label: '개인정보처리방침', href: LEGAL_PRIVACY_URL, testId: 'home-footer-privacy' },
-  { label: 'AI·데이터 이용 안내', href: null, testId: 'home-footer-ai-data' },
+  { label: '개인정보 처리방침', href: LEGAL_PRIVACY_URL, testId: 'home-footer-privacy' },
+  { label: 'AI 데이터 이용 안내', href: null, testId: 'home-footer-ai-data' },
   { label: '고객지원', href: null, testId: 'home-footer-support' },
 ];
 

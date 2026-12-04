@@ -545,3 +545,89 @@ test('N4 E-10 — 01 묶음 stage(inpaint·translate)가 모두 done 이고 veri
   await expect(page.getByText('진행 중', { exact: true })).toHaveCount(1);
   rowSequence(snaps);
 });
+
+// ── 상세 단계 미관측(BE 12/3 확정 · 2f36a0d) — 특정 단계·제품 라벨 판단을 진행 중으로 추정하지 않는다 ──
+// 제품 라벨 · 브랜드 로고 확인 안내 문구는 두지 않는다(PM 12-04 — 최종 시안 · PRD 에 없고 규제 검사로 오해될 수 있음)
+const UNOBSERVED_CAPTION = '번역 처리 중';
+const allPending = ['inpaint', 'translate', 'verify', 'render'].map((key) => n4Stage(key, 'pending'));
+const sectionTask = (status: string, errorCode: string | null = null) => ({ taskId: 9901, taskType: 'section', unitType: 'section', unitId: 501, status, uiStatus: status, retryCount: 0, maxRetry: 2, retryable: false, errorCode, revision: null });
+
+for (const c of [
+  { name: '네 stage 모두 pending', tick: { progress: 0, stages: allPending } },
+  { name: '네 stage 모두 pending · progress 0.6', tick: { progress: 0.6, stages: allPending } },
+  { name: 'stages 빈 배열 · progress 0.9', tick: { progress: 0.9, stages: [] } },
+  { name: '모르는 stage 만 running', tick: { progress: 0.5, stages: [n4Stage('label', 'running')] } },
+  { name: 'section task running', tick: { progress: 0, stages: allPending, items: [sectionTask('running')] } },
+]) {
+  test(`N4 F-1 — ${c.name}: 모든 묶음 대기 · 전체 처리 안내만 보이고 라벨 안내 문구는 없다`, async ({ page }) => {
+    test.setTimeout(60_000);
+    const rec = await recordProcessing(page);
+    await setN4Script(page, [c.tick]);
+    await reachN4(page);
+    await expect(page.getByTestId('processing-log-status')).toHaveText(UNOBSERVED_CAPTION, { timeout: 10_000 });
+    await expect(page.getByText('번역 과정에서 제품 라벨과 브랜드 로고를 확인합니다.')).toHaveCount(0);
+    await page.waitForTimeout(4_000);
+
+    const timeline = formatTimeline(rec);
+    const snaps = processingSnaps(rec, N4_TITLE, 'N5');
+    expect(new Set(snaps.map((d) => d.rows)), timeline).toEqual(new Set(['PPPP']));
+    expect(new Set(snaps.map((d) => d.cap)), timeline).toEqual(new Set([UNOBSERVED_CAPTION]));
+    for (const d of snaps) expect(d.pct!, timeline).toBeLessThanOrEqual(39);
+    expectSmoothProcessing(snaps, timeline);
+    await expect(page.getByText('진행 중', { exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('processing-step')).toHaveCount(4);
+    await expect(page.getByTestId('processing-abort')).toBeEnabled();
+  });
+}
+
+test('N4 F-2 — 미관측 → inpaint running → translate · verify · render → N5 로 이어진다', async ({ page }) => {
+  test.setTimeout(90_000);
+  const rec = await recordProcessing(page);
+  const pending = { progress: 0, stages: allPending };
+  const at = (...statuses: ('pending' | 'running' | 'done')[]) => ({ progress: 0.3, stages: ['inpaint', 'translate', 'verify', 'render'].map((key, i) => n4Stage(key, statuses[i])) });
+  await setN4Script(page, [
+    pending,
+    pending,
+    at('running', 'pending', 'pending', 'pending'),
+    at('done', 'running', 'pending', 'pending'),
+    at('done', 'done', 'running', 'pending'),
+    at('done', 'done', 'done', 'running'),
+    { progress: 1, stages: at('done', 'done', 'done', 'done').stages, advance: true },
+  ]);
+  await reachN4(page);
+  await expect(page.locator('[data-testid="n5-panel"]')).toBeVisible({ timeout: 40_000 });
+
+  const timeline = formatTimeline(rec);
+  const snaps = processingSnaps(rec, N4_TITLE, 'N5');
+  expect(rowSequence(snaps), timeline).toEqual(['PPPP', 'APPP', 'DAPP', 'DDAP']);
+  expect(snaps.map((d) => d.cap).filter((v, i, arr) => v !== arr[i - 1]), timeline).toEqual([UNOBSERVED_CAPTION, INPAINT_CAPTION, TRANSLATE_CAPTION, '규제 기준 확인 중', RENDER_CAPTION]);
+  expectSmoothProcessing(snaps, timeline);
+  expectCompletionPresentation(rec, N4_TITLE, 'N5', timeline);
+});
+
+test('N4 F-3 — inpaint 는 pending 인데 translate 만 끝나고 verify 가 running 이면 배경 복원 중이라고 하지 않는다', async ({ page }) => {
+  test.setTimeout(60_000);
+  const rec = await recordProcessing(page);
+  await setN4Script(page, [{ progress: 0.5, stages: [n4Stage('inpaint', 'pending'), n4Stage('translate', 'done'), n4Stage('verify', 'running'), n4Stage('render', 'pending')] }]);
+  await reachN4(page);
+  await expect(page.getByTestId('processing-log-status')).toHaveText(UNOBSERVED_CAPTION, { timeout: 10_000 });
+  // 앞 묶음이 일부 끝난 상태라 기존 정책(가장 앞 미완료 묶음)은 그대로다
+  expect(rowSequence(processingSnaps(rec, N4_TITLE, 'N5'))).toEqual(['APPP']);
+});
+
+test('N4 F-4 — 시작 기록이 없는 앞 묶음은 대기이고 서버가 running 이라고 한 묶음만 진행 중이다', async ({ page }) => {
+  test.setTimeout(60_000);
+  const rec = await recordProcessing(page);
+  await setN4Script(page, [{ progress: 0.5, stages: [n4Stage('inpaint', 'pending'), n4Stage('translate', 'pending'), n4Stage('verify', 'running'), n4Stage('render', 'pending')] }]);
+  await reachN4(page);
+  await expect(page.getByTestId('processing-log-status')).toHaveText('규제 기준 확인 중', { timeout: 10_000 });
+  expect(rowSequence(processingSnaps(rec, N4_TITLE, 'N5'))).toEqual(['PAPP']);
+});
+
+test('N4 F-5 — 미관측 중 전체 실패는 기존 오류 화면이다', async ({ page }) => {
+  test.setTimeout(60_000);
+  await setN4Script(page, [{ progress: 0, stages: allPending }, { progress: 0, stages: allPending, items: [sectionTask('failed', 'LABEL_FAILED')], failedCount: 1, fail: true }]);
+  await reachN4(page);
+  await expect(page.getByTestId('processing-error')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('processing-error-description')).toHaveText('번역 처리 중 오류가 발생했습니다.');
+});

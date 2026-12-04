@@ -114,7 +114,7 @@ for (const { width, height, cols } of VIEWPORTS) {
 
       if (width === 1920) {
         // Figma 525:3023 — 2026-11-30 디자인 결정(헤더 아래 24 여백 제거): 행·패널 y72, 업로더 y123 h897(이전 y96 · y147 h873)
-        nearBox(row, [140, 72, 810, 39], 'row');
+        nearBox(row, [140, 72, 1184, 39], 'row');
         nearBox(dropzone, [140, 123, 1184, 897], 'uploader');
         nearBox(panel, [1344, 72, 516, 795], 'panel');
         nearBox(consent, [1344, 907, 516, 28], 'consent');
@@ -125,23 +125,24 @@ for (const { width, height, cols } of VIEWPORTS) {
       near(right(dropzone) + 20, panel.x, 'uploader ↔ panel gap');
       near(panel.width, 516, 'panel w');
       near(width - right(panel), 60, 'right margin');
-      // 국가·언어 행은 좌측 열 안 — 최대 810, 좁으면 열 폭
+      // 국가·언어·판매 사이트 행은 업로더와 같은 폭(12/3 최종 시안)
       expect(right(row)).toBeLessThanOrEqual(right(dropzone) + 0.5);
-      near(row.width, Math.min(810, dropzone.width), 'row w');
+      near(row.width, dropzone.width, 'row w');
       const fields = await page.getByTestId('n1-target-row').evaluate((el) =>
         [...el.querySelectorAll(':scope > div')].map((group) => {
-          const label = group.querySelector('p')!.getBoundingClientRect();
+          const label = group.querySelector('p, label')!.getBoundingClientRect();
           const select = group.querySelector('select')!.getBoundingClientRect();
           return { labelRight: label.right, selectLeft: select.left, selectWidth: select.width, selectRight: select.right };
         }),
       );
-      expect(fields).toHaveLength(2);
+      expect(fields).toHaveLength(3);
       for (const f of fields) {
         expect(f.labelRight).toBeLessThan(f.selectLeft);
-        expect(f.selectWidth).toBeGreaterThanOrEqual(180);
+        expect(f.selectWidth).toBeGreaterThanOrEqual(90);
       }
       expect(fields[0].selectRight).toBeLessThan(fields[1].selectLeft);
-      expect(fields[1].selectRight).toBeLessThan(panel.x);
+      expect(fields[1].selectRight).toBeLessThan(fields[2].labelRight);
+      expect(fields[2].selectRight).toBeLessThan(panel.x);
 
       // 동의·[다음]은 패널 아래, 화면 안에서 누를 수 있다
       expect(consent.y).toBeGreaterThanOrEqual(bottom(panel));

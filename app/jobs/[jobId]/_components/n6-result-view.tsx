@@ -292,7 +292,7 @@ function RenderProgressOverlay({ percent }: { percent: number | null }) {
               style={percent == null ? undefined : { width: `${percent}%` }}
             />
           </div>
-          <p className="text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#999]">창을 닫아도 렌더는 계속 됩니다</p>
+          <p className="text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#999]">창을 닫아도 렌더는 계속됩니다</p>
         </div>
       </section>
     </div>
@@ -882,7 +882,7 @@ function PendingExportPanel({ selected, onToggle }: { selected: Set<string>; onT
             type="button"
             disabled
             data-testid="n6-pending-save"
-            className="flex h-[45px] w-full cursor-not-allowed items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white px-8 text-[14px] font-medium tracking-[-0.42px] text-[#999]"
+            className="flex h-[45px] w-full cursor-not-allowed items-center justify-center rounded-[6px] bg-[#f5f5f5] px-8 text-[14px] font-medium tracking-[-0.42px] text-[#999]"
           >
             저장하고 보관함으로 가기
           </button>

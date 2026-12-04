@@ -4,8 +4,8 @@
   "fields": {
     "aplus-dev:slot6/items[0].body": {
       "translationSignals": [
-        { "label": "금지 표현", "reason": "[개발용 예시] 번역문 'pea-sized' — 금지 표현 표시 예시입니다" },
-        { "label": "조건부 규제", "reason": "[개발용 예시] 조건부 규제 표시 예시입니다" }
+        { "label": "금지 표현", "regulationVerdict": "regulated", "reason": "[개발용 예시] 번역문 'pea-sized' — 금지 표현입니다" },
+        { "label": "조건부 규제", "regulationVerdict": "conditional", "reason": "[개발용 예시] 번역문 'amount' — 개발용 조건일 때만 쓸 수 있습니다" }
       ],
       "verifyFailed": true,
       "sources": {

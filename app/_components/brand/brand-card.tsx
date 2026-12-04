@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { useState } from 'react';
 
-import { PlusGlyph16, UNSELECTED_BORDER_CLASS } from '@/app/_components/library/library-controls';
-import { getBrandDisplayName, getBrandWordmark, pickBrandLogoUrl, type M0Brand } from '@/lib/brand/m0-view';
+import { UNSELECTED_BORDER_CLASS } from '@/app/_components/library/library-controls';
+import { getBrandCardName, getBrandDisplayName, getBrandWordmark, pickBrandLogoUrl, type M0Brand } from '@/lib/brand/m0-view';
 import { useBrandLogosQuery } from '@/lib/queries/pixlate';
 
 // ─────────────────────────────────────────────────────────────────
@@ -38,6 +38,8 @@ export function BrandCard({
   href?: string;
 }) {
   const name = getBrandDisplayName(brand);
+  // 카드에 보이는 이름 — M0 는 「한글명 · 영문명」(Figma 2114:49389), H0 는 한글명만(Figma 2121:73964)
+  const cardName = showEdit ? getBrandCardName(brand) : name;
   const logosQuery = useBrandLogosQuery(brand.id);
   const logoUrl = pickBrandLogoUrl(logosQuery.data);
   const wrapped = href != null && !showEdit;
@@ -57,18 +59,18 @@ export function BrandCard({
           {stretched ? (
             <Link
               href={href}
-              title={name}
+              title={cardName}
               aria-label={`${name} 보관함으로 이동`}
               data-testid={`brand-card-link-${brand.id}`}
               className="min-w-0 outline-none after:absolute after:inset-0 after:rounded-[8px] focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-[#ff6a38]"
             >
               <p data-testid={`brand-card-name-${brand.id}`} className="min-w-0 truncate text-[16px] tracking-[-0.48px]">
-                {name}
+                {cardName}
               </p>
             </Link>
           ) : (
-            <p title={name} data-testid={`brand-card-name-${brand.id}`} className="min-w-0 truncate text-[16px] tracking-[-0.48px]">
-              {name}
+            <p title={cardName} data-testid={`brand-card-name-${brand.id}`} className="min-w-0 truncate text-[16px] tracking-[-0.48px]">
+              {cardName}
             </p>
           )}
         </div>
@@ -144,37 +146,37 @@ function BrandImage({
 }
 
 /**
- * 브랜드 추가 카드 — Figma M0 FileUploader(1821:45235).
- *   white, border #EAEAEA, radius 8, px 24 · py 32, 높이 264, 내용 가운데 · 세로 gap 20
- *   Icon Button Circle/MD 40(Plus 16) / 제목 16 Medium −0.48 · 보조 12 Regular −0.12 #707070(gap 8) / Button Primary MD 107×37
+ * 새 브랜드 추가 카드 — Figma 2114:49387(H0 「Home / 브랜드 등록 + → M2」와 같은 component 를 grid 칸에 채운다).
+ *   white, border #EAEAEA, radius 8, 내용 가운데 · 세로 gap 12
+ *   Icon Button Circle/LG 48(Plus 20) / 「새 브랜드 추가」 18 Medium −0.54 / 안내 14 Regular −0.14 #707070. 별도 버튼 없이 카드 전체가 링크다
  *
  * 셀러 1:N(요구사항 v3.6.4 F-ACC-02) — 브랜드가 있어도 M2 신규 등록으로 간다. 서버 POST /brands 는 개수 제한이 없다.
  * from=brands 는 등록 화면 [취소]가 M0 로 돌아오게 한다.
  */
 export function BrandAddCard() {
   return (
-    <div
-      data-testid="brand-add-card"
-      className="flex h-[264px] w-full min-w-0 flex-col items-center justify-center rounded-[8px] border border-[#eaeaea] bg-white px-6 py-8"
-    >
-      <div className="flex w-full flex-col items-center justify-center gap-5">
-        <div className="flex size-10 items-center justify-center rounded-full border border-[#eaeaea] bg-white">
-          <PlusGlyph16 />
-        </div>
-        <div className="flex flex-col items-center gap-2 text-center leading-[normal]">
-          <p className="text-[16px] font-medium tracking-[-0.48px] text-[#171717]">브랜드 추가하기</p>
-          <p data-testid="brand-add-card-help" className="text-[12px] tracking-[-0.12px] text-[#707070]">
-            추가하러 가기
-          </p>
-        </div>
-        <Link
-          href="/brand?mode=create&from=brands"
-          data-testid="brand-add-card-link"
-          className="flex h-[37px] w-[107px] items-center justify-center rounded-[6px] bg-[#171717] px-5 py-2.5 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
-        >
-          <span className="px-2 text-[14px] leading-[17px] font-medium tracking-[-0.42px] whitespace-nowrap text-white">브랜드 추가</span>
-        </Link>
-      </div>
+    <div data-testid="brand-add-card" className="h-[264px] w-full min-w-0">
+      <Link
+        href="/brand?mode=create&from=brands"
+        data-testid="brand-add-card-link"
+        className="flex size-full flex-col items-center justify-center gap-3 overflow-hidden rounded-[8px] border border-[#eaeaea] bg-white hover:bg-[#fafafa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
+      >
+        <span className="flex size-12 items-center justify-center rounded-full border border-[#eaeaea] bg-white">
+          {/* Card/Action/Plus 20 — inset 20%, bleed −6.25% */}
+          <span aria-hidden="true" className="relative block size-5 overflow-hidden">
+            <span className="absolute inset-[20%]">
+              <span className="absolute inset-[-6.25%]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img alt="" src="/home/icons/plus-20.svg" className="block size-full max-w-none" />
+              </span>
+            </span>
+          </span>
+        </span>
+        <span className="text-[18px] leading-[normal] font-medium tracking-[-0.54px] whitespace-nowrap text-[#171717]">새 브랜드 추가</span>
+        <span data-testid="brand-add-card-help" className="px-4 text-center break-keep text-[14px] leading-[normal] tracking-[-0.14px] text-[#707070]">
+          브랜드 정보를 등록하고 작업을 시작하세요.
+        </span>
+      </Link>
     </div>
   );
 }

@@ -317,7 +317,7 @@ export function N3View({ jobId }: { jobId: string }) {
                   className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-[4px] bg-[#f5f5f5] px-7 py-6"
                 >
                   {/* Figma 1759:11535 — 패널 안 x28 · y24, 높이 28, 아래 12 뒤 첫 카드(y64) */}
-                  {jobMeta && <JobMetaTags meta={jobMeta} testId="n3-job-meta" className="h-7 shrink-0" />}
+                  {jobMeta && <JobMetaTags meta={jobMeta} testId="n3-job-meta" className="h-7 shrink-0 justify-center" />}
                   {sections.map((section) => (
                     <SectionListCard
                       key={section.id}

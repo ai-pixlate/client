@@ -11,7 +11,7 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 // Node 쪽 배열에 쌓기 때문에 page.goto 로 다시 들어가도(같은 context 두 번 실행) 이어서 기록된다.
 // ─────────────────────────────────────────────────────────────────
 
-/** 사용자 단계 묶음 상태를 한 글자씩 — A 진행 중 · D 완료 · P 대기 (N2 3묶음 예: 'DAP' · N4 4묶음 예: 'DDAP') */
+/** 사용자 단계 묶음 상태를 한 글자씩 — A 진행 중 · D 완료 · P 대기 (N2 2묶음 예: 'DA' · N4 4묶음 예: 'DDAP') */
 export type RowCode = string;
 
 export interface DomSnap {

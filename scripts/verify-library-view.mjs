@@ -145,11 +145,11 @@ console.log('\n[5] 선택 — 개별 / 복수 / 전체선택·해제');
   check('결과 = 전체면 결과 밖 0', countHiddenSelected(new Set([1, 2]), all, all) === 0);
 
   // 선택 개수 문구
-  check('선택 없음 -> 숨김(null)', getSelectionSummary(0, 0) === null);
+  check('선택 없음 -> "선택된 카드: 0개"', getSelectionSummary(0, 0).visible === '선택된 카드: 0개' && getSelectionSummary(0, 0).hidden === null);
   const onlyVisible = getSelectionSummary(3, 0);
-  check('현재 결과만 -> "3개 선택"', onlyVisible?.visible === '3개 선택' && onlyVisible.hidden === null);
+  check('현재 결과만 -> "선택된 카드: 3개"', onlyVisible?.visible === '선택된 카드: 3개' && onlyVisible.hidden === null);
   const both = getSelectionSummary(2, 12);
-  check('둘 다 -> "2개 선택" + "다른 조건에서 12개 선택됨"', both?.visible === '2개 선택' && both.hidden === '다른 조건에서 12개 선택됨');
+  check('둘 다 -> "선택된 카드: 2개" + "다른 조건에서 12개 선택됨"', both?.visible === '선택된 카드: 2개' && both.hidden === '다른 조건에서 12개 선택됨');
   const onlyHidden = getSelectionSummary(0, 14);
   check('결과 밖만 -> "다른 조건에서 14개 선택됨"', onlyHidden?.visible === null && onlyHidden.hidden === '다른 조건에서 14개 선택됨');
 
@@ -185,10 +185,10 @@ console.log('\n[7] getSpecTypeLabel — N1 규격 명칭');
   check('계약 밖 값 -> null', getSpecTypeLabel('unknown') === null);
 }
 
-console.log('\n[8] 페이지네이션 — 결과 카드 7장/페이지, 1페이지 이하는 숨김(LibraryView: totalPages > 1)');
+console.log('\n[8] 페이지네이션 — 결과 카드 19장/페이지(PM 12-03), 1페이지 이하는 숨김(LibraryView: totalPages > 1)');
 {
-  check('페이지 크기 7', LIBRARY_PAGE_SIZE === 7);
-  const table = [[0, 0], [4, 1], [7, 1], [8, 2], [14, 2], [15, 3], [17, 3]];
+  check('페이지 크기 19', LIBRARY_PAGE_SIZE === 19);
+  const table = [[0, 0], [1, 1], [18, 1], [19, 1], [20, 2], [38, 2], [39, 3]];
   for (const [count, pages] of table) {
     check(`${count}건 -> ${pages}페이지, pagination ${pages > 1 ? '표시' : '숨김'}`, getTotalPages(count) === pages);
   }
@@ -196,9 +196,9 @@ console.log('\n[8] 페이지네이션 — 결과 카드 7장/페이지, 1페이�
   check('0페이지 -> 1', clampPage(3, 0) === 1);
   check('범위 안은 그대로', clampPage(2, 3) === 2);
   check('0 이하 -> 1', clampPage(0, 3) === 1);
-  const list = Array.from({ length: 17 }, (_, i) => i);
-  check('1페이지 = 0~6', getPageItems(list, 1).join(',') === '0,1,2,3,4,5,6');
-  check('3페이지 = 14~16', getPageItems(list, 3).join(',') === '14,15,16');
+  const list = Array.from({ length: 39 }, (_, i) => i);
+  check('1페이지 = 0~18', getPageItems(list, 1).length === 19 && getPageItems(list, 1)[18] === 18);
+  check('3페이지 = 38', getPageItems(list, 3).join(',') === '38');
   const items = (c, t) => getPaginationItems(c, t).join(' ');
   check('3페이지 -> 1 2 3', items(1, 3) === '1 2 3');
   check('5페이지 -> 전부', items(4, 5) === '1 2 3 4 5');

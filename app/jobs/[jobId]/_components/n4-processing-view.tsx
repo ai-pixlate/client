@@ -16,7 +16,7 @@ import { hasProcessingFailure, useDisplayedProgress } from './processing/use-dis
 // 남는다: copy와 N4 backend stage → 사용자 단계 묶음 해석.
 //
 // 사용자 단계 묶음(Figma 4개) ↔ 서버 stage(OpenAPI JobTaskStatus.stages "N4 inpaint→translate→verify→render"):
-// - 01 배경복원 · 번역 · 용어 맞춤 ← inpaint + translate
+// - 01 배경 복원 · 번역 · 용어 맞춤 ← inpaint + translate
 // - 02 규제 기준 확인           ← verify
 // - 03 글자 수, 줄바꿈 조정      ← render
 // - 04 이미지 합성              ← render (render 하나를 03·04 가 함께 설명한다 — 서버에 둘을 가르는 substage 가 없다)
@@ -35,15 +35,15 @@ import { hasProcessingFailure, useDisplayedProgress } from './processing/use-dis
 // 상한만 열고 현재 값에서 tick 마다 조금씩 오른다(lib/processing/displayed-progress.ts). 2초 polling 사이에 지나간 단계는
 // 관측하지 못할 수 있다 — 그 단계를 화면에 재생하지 않는다.
 //
-// stages가 완전히 비어 있거나 전혀 다른 key만 오는 경우(다른 mock/실제 배포 전환기)를 대비한
-// progress 기반 coarse fallback 은 남긴다(4단계까지만, render 내부는 나누지 않는다).
+// 상세 단계를 관측하지 못한 동안(네 stage 모두 pending · stages 빈 배열 · 모르는 key 만)에는 모든 묶음이 대기이고 LOG 는 전체
+// 처리 안내만 말한다(BE 12/3 확정). progress·items·taskId·errorCode 로 특정 단계나 제품 라벨 판단을 추정하지 않는다.
 // ─────────────────────────────────────────────────────────────────
 
 const N4_AUTO_ADVANCE_NOTICE = '완료되면 검수 화면으로 자동 이동합니다.';
 
 // Figma 1821:48015 「N2 / Step List」(N4) — 묶음 4개, 라벨은 Figma 그대로다.
 const STAGE_GROUP_META: Omit<ProcessingStageGroup, 'state'>[] = [
-  { no: '01', labels: ['배경복원', '번역 · 용어 맞춤'] },
+  { no: '01', labels: ['배경 복원', '번역 · 용어 맞춤'] },
   { no: '02', labels: ['규제 기준 확인'] },
   { no: '03', labels: ['글자 수, 줄바꿈 조정'] },
   { no: '04', labels: ['이미지 합성'] },
@@ -71,6 +71,8 @@ const GROUP_BY_N4_STAGE: Record<N4ObservedStage, GroupIndex> = { inpaint: 0, tra
  * 01 은 inpaint·translate 를 함께 담아 39 까지, render(03·04)는 나누지 않는 한 구간이고 N4 처리 중 최대 99 다.
  */
 const DISPLAY_CEILING_BY_GROUP: Record<GroupIndex, number> = { 0: 39, 1: 59, 2: 99 };
+/** 상세 단계 미관측 — 기존 첫 구간 상한을 그대로 쓴다(단계 시작을 뜻하지 않는다) */
+const DISPLAY_CEILING_UNOBSERVED = DISPLAY_CEILING_BY_GROUP[0];
 
 /**
  * TRANSLATION LOG 현재 상태(설명 줄 앞)와 세부 설명 — 진행 중 묶음의 지금 단계를 말한다(01 묶음은 그 안에서 아직 끝나지
@@ -83,6 +85,9 @@ const LOG_STATUS_BY_N4_STAGE: Record<N4ObservedStage, { status: string; descript
   render: { status: '번역 결과 이미지 적용 중', description: '번역문을 디자인에 맞게 조정하고 이미지에 반영합니다.' },
 };
 
+/** 진행 중이라고 말할 상세 단계를 서버가 알려 주지 않은 동안의 LOG */
+const LOG_STATUS_UNOBSERVED = { status: '번역 처리 중', description: '번역 작업을 처리하고 있습니다.' };
+
 /**
  * 실제 완료(currentStep=N5) 응답 뒤 완료 표시 동안의 문구 — Figma 에 별도 완료 상태가 없어 기존 슬롯(LOG·progress 안내) 안에서만 최소한으로 바꾼다. 완료 표시 동안 "진행중"·"…하고 있습니다"·
  * "완료되면 이동합니다"가 남아 100%·모든 묶음 완료와 서로 다른 말을 하지 않게 한다.
@@ -94,19 +99,7 @@ const N4_COMPLETION_COPY = {
 };
 type GroupStates = readonly [ProcessingStepState, ProcessingStepState, ProcessingStepState, ProcessingStepState];
 const ALL_DONE: GroupStates = ['done', 'done', 'done', 'done'];
-
-/**
- * API 계약값이 아니다 — 실제 inpaint/translate/verify/render stage가 하나도 없을 때만 쓰는
- * progress 기반 coarse fallback. coarse 단계가 4개이므로 0~1 구간을 4등분한다. render 내부(04/05)는
- * 나누지 않는다. 실제 BE stage가 하나라도 있으면 resolveN4ObservedStage가 이 함수를 호출하지 않는다.
- */
-function resolveN4ProgressFallback(progress: number | undefined): N4ObservedStage {
-  const p = progress ?? 0;
-  if (p >= 0.75) return 'render';
-  if (p >= 0.5) return 'verify';
-  if (p >= 0.25) return 'translate';
-  return 'inpaint';
-}
+const ALL_PENDING: GroupStates = ['pending', 'pending', 'pending', 'pending'];
 
 /**
  * 이번 poll 의 stages 에서 지금 처리 중인 N4 단계를 고른다. 섹션마다 단계가 달라 여러 stage 가
@@ -114,12 +107,11 @@ function resolveN4ProgressFallback(progress: number | undefined): N4ObservedStag
  * 1. running 이 있으면 그중 가장 앞 단계 — render=done 을 running 보다 우선하지 않는다.
  * 2. failed 가 있으면 그중 가장 앞 단계(멈춘 곳).
  * 3. 그 외에는 마지막 done 다음 단계(render 가 done 이어도 render 에 머문다 — 완료는 N5 전환뿐).
- * 4. 실제 stage 는 있지만 모두 pending 이면 보수적으로 inpaint.
+ * 4. 모두 pending 이거나 아는 stage 가 없으면 null — 특정 단계를 진행 중이라고 하지 않는다.
  */
-function resolveN4ObservedStage(stages: ApiJobTaskStatus['stages'], progress: number | undefined): N4ObservedStage {
+function resolveN4ObservedStage(stages: ApiJobTaskStatus['stages']): N4ObservedStage | null {
   const statusOf = (key: N4ObservedStage) => stages?.find((s) => s.key?.toLowerCase() === key)?.status;
   const observed = N4_OBSERVED_STAGE_ORDER.filter((key) => statusOf(key) !== undefined);
-  if (observed.length === 0) return resolveN4ProgressFallback(progress);
 
   const running = observed.find((key) => statusOf(key) === 'running');
   if (running) return running;
@@ -127,7 +119,7 @@ function resolveN4ObservedStage(stages: ApiJobTaskStatus['stages'], progress: nu
   if (failed) return failed;
   const lastDone = [...observed].reverse().find((key) => statusOf(key) === 'done');
   if (lastDone) return N4_OBSERVED_STAGE_ORDER[Math.min(N4_OBSERVED_STAGE_ORDER.indexOf(lastDone) + 1, N4_OBSERVED_STAGE_ORDER.length - 1)];
-  return 'inpaint';
+  return null;
 }
 
 /** 진행 중 묶음 하나 → 4개 묶음 상태. 앞 묶음은 완료, 뒤 묶음은 대기다(03 진행 중이면 04 는 대기). */
@@ -141,27 +133,33 @@ function groupStatesFor(active: GroupIndex): GroupStates {
  * - N4 key 가 둘 이상이고 running 이 있는 응답(섹션 병렬): 서버가 명시적으로 모두 done 이라고 한 묶음을 앞에서부터 건너뛰고,
  *   처음 만나는 미완료 묶음 하나만 진행 중이다. 응답에 없는 stage 는 완료로 보지 않는다. 뒤 묶음의 running 은 대기로 둔다.
  * - key 가 하나뿐인 호환(sparse) 응답·running 이 없는 응답은 resolveN4ObservedStage 순서 규칙 그대로 한 묶음을 고른다.
- * activeGroup 은 dot·caption·표시 % 상한이 함께 쓰는 하나의 값이다.
+ * - 시작 기록(running·done·failed)이 없는 묶음은 진행 중으로 고르지 않고, 진행 중 묶음 안에 서버가 running·failed 라고 한
+ *   stage 가 없으면 caption 은 전체 처리 안내다(captionStage=null).
+ * - 관측된 단계가 없으면 activeGroup=null · 모든 묶음 대기다.
+ * activeGroup 은 dot·표시 % 상한이 함께 쓰는 하나의 값이다.
  */
 function resolveN4Presentation(
   stages: ApiJobTaskStatus['stages'],
-  progress: number | undefined,
-): { rows: GroupStates; activeGroup: GroupIndex; captionStage: N4ObservedStage } {
+): { rows: GroupStates; activeGroup: GroupIndex | null; captionStage: N4ObservedStage | null } {
   const statusOf = (key: N4ObservedStage) => stages?.find((s) => s.key?.toLowerCase() === key)?.status;
   const observed = N4_OBSERVED_STAGE_ORDER.filter((key) => statusOf(key) !== undefined);
   const hasRunning = observed.some((key) => statusOf(key) === 'running');
 
   if (observed.length >= 2 && hasRunning) {
     const isGroupDone = (group: GroupIndex) => GROUP_STAGES[group].every((key) => statusOf(key) === 'done');
-    const activeGroup = ([0, 1, 2] as const).find((group) => !isGroupDone(group)) ?? 2;
-    // caption 은 진행 중 묶음 안에서 서버가 running 이라고 한 stage, 없으면 아직 끝나지 않은 앞 stage 를 설명한다
+    const isGroupStarted = (group: GroupIndex) => GROUP_STAGES[group].some((key) => ['running', 'done', 'failed'].includes(statusOf(key) ?? ''));
+    const activeGroup = ([0, 1, 2] as const).find((group) => !isGroupDone(group) && isGroupStarted(group)) ?? 2;
+    // caption 은 진행 중 묶음 안에서 서버가 running(없으면 failed)이라고 한 stage 만 설명한다
     const groupKeys = GROUP_STAGES[activeGroup];
     const captionStage =
-      groupKeys.find((key) => statusOf(key) === 'running') ?? groupKeys.find((key) => statusOf(key) !== 'done') ?? groupKeys[0];
-    return { rows: groupStatesFor(activeGroup), activeGroup, captionStage };
+      groupKeys.find((key) => statusOf(key) === 'running') ?? groupKeys.find((key) => statusOf(key) === 'failed') ?? null;
+    // 건너뛴 앞 묶음은 서버가 모두 done 이라고 한 것만 완료다
+    const rows = groupStatesFor(activeGroup).map((state, i) => (state === 'done' && !isGroupDone(i as GroupIndex) ? 'pending' : state));
+    return { rows: rows as unknown as GroupStates, activeGroup, captionStage };
   }
 
-  const stage = resolveN4ObservedStage(stages, progress);
+  const stage = resolveN4ObservedStage(stages);
+  if (!stage) return { rows: ALL_PENDING, activeGroup: null, captionStage: null };
   const activeGroup = GROUP_BY_N4_STAGE[stage];
   return { rows: groupStatesFor(activeGroup), activeGroup, captionStage: stage };
 }
@@ -244,12 +242,13 @@ export function N4ProcessingView({
    */
   isCompleted?: boolean;
 }) {
-  // 묶음·caption·표시 % 상한은 이번 poll 에서 진행 중으로 그린 묶음 하나로만 정한다. status.progress 는
-  // stages 가 비어 있을 때의 coarse fallback 에만 쓴다 — 숫자는 hook 이 그 상한 안에서 따로 올린다.
-  const { rows, activeGroup, captionStage } = resolveN4Presentation(status.stages, status.progress);
+  // 묶음·caption·표시 % 상한은 이번 poll 의 stages 로만 정한다. status.progress 로 단계를 추정하지 않는다 —
+  // 숫자는 hook 이 상한 안에서 따로 올린다.
+  const { rows, activeGroup, captionStage } = resolveN4Presentation(status.stages);
+  const logStatus = captionStage ? LOG_STATUS_BY_N4_STAGE[captionStage] : LOG_STATUS_UNOBSERVED;
   const displayedProgress = useDisplayedProgress({
     persistKey: n4DisplayedProgressKey(jobId),
-    ceiling: DISPLAY_CEILING_BY_GROUP[activeGroup],
+    ceiling: activeGroup === null ? DISPLAY_CEILING_UNOBSERVED : DISPLAY_CEILING_BY_GROUP[activeGroup],
     isFrozen: !isCompleted && hasProcessingFailure(status),
     isCompleted,
   });
@@ -272,8 +271,8 @@ export function N4ProcessingView({
       log={{
         sectionLabel: 'TRANSLATION LOG',
         heading: isCompleted ? N4_COMPLETION_COPY.logHeading : '지금 처리하는 일',
-        status: isCompleted ? undefined : LOG_STATUS_BY_N4_STAGE[captionStage].status,
-        description: isCompleted ? N4_COMPLETION_COPY.logDescription : LOG_STATUS_BY_N4_STAGE[captionStage].description,
+        status: isCompleted ? undefined : logStatus.status,
+        description: isCompleted ? N4_COMPLETION_COPY.logDescription : logStatus.description,
       }}
       steps={steps}
       progressPercent={displayedProgress}

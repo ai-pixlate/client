@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { AplusModule } from '@/app/_components/aplus/aplus-module';
 import { BlockNumberBadge, CellFailureMessage } from '@/app/jobs/[jobId]/_components/n5/n5-panel';
-import { StatusTag, VerdictBadge } from '@/app/jobs/[jobId]/_components/n5/n5-section-status';
+import { SignalRows, StatusTag } from '@/app/jobs/[jobId]/_components/n5/n5-section-status';
 import { BlockFontScaleToolbar, ViewModeToggle, ZoomControls } from '@/app/jobs/[jobId]/_components/n5/n5-toolbar';
 import { JobHeader } from '@/app/jobs/_components/job-header';
 import { S0Rail } from '@/app/jobs/_components/s0-rail';
@@ -19,6 +19,7 @@ import {
   type AplusReviewModel,
   type AplusReviewModule,
   aplusBadgeObstacles,
+  aplusRequiredEmptyFields,
   applyAplusLayoutAdjusts,
   applyAplusTextEdits,
   buildAplusReviewModel,
@@ -29,13 +30,14 @@ import {
   startAplusLayoutAdjust,
   stepAplusSlotFont,
 } from '@/lib/aplus/review';
-import { type AplusDevAnnotations, type AplusDevFieldAnnotation, type AplusDevSourceDetail, aplusEvidenceHref, parseAplusDevAnnotations } from '@/lib/aplus/review-annotations';
+import { type AplusDevAnnotations, type AplusDevFieldAnnotation, type AplusDevSignal, type AplusDevSourceDetail, aplusEvidenceHref, parseAplusDevAnnotations } from '@/lib/aplus/review-annotations';
 import { APLUS_API_MOCKS, APLUS_DEV_FIXTURES, APLUS_FE_DEV_FIXTURES, APLUS_FE_DEV_REVIEW_ANNOTATIONS, APLUS_SPEC, APLUS_SPEC_SOURCE } from '@/lib/aplus/spec-source';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
 import { type AplusCompatibility, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
 import { aplusReviewKeyOf, buildAplusPublicReviewModel, parseAplusApiMock } from '@/lib/aplus/public-review';
 import { getSignalLabel } from '@/lib/api/labels';
-import type { ApiSignalCode } from '@/lib/api/n5-schema';
+import type { ApiReviewSignal, ApiSignalCode } from '@/lib/api/n5-schema';
+import { type SignalBadge, toSignalBadges } from '@/lib/n5/adapter';
 import type { ResizeHandle } from '@/lib/n5/layout-edit';
 import type { N5ViewMode } from '@/lib/n5/viewport';
 
@@ -47,8 +49,9 @@ import type { N5ViewMode } from '@/lib/n5/viewport';
 // 손잡이 · 글자크기 툴바 · 클릭 영역)를 얹는다. 이 레이어는 렌더 결과(data-aplus-render-root)에 들어가지 않는다.
 //
 // 재사용(원본 규격 N5): JobHeader(「번역 결과 검수」) · S0Rail · ViewModeToggle · ZoomControls · BlockNumberBadge · CellFailureMessage ·
-//   BlockFontScaleToolbar · StatusTag · VerdictBadge · 선택 테두리 여백 12 · 손잡이 8개 규칙 · lib/n5/layout-edit 의 이동·크기·[+][−] 계산.
+//   BlockFontScaleToolbar · StatusTag · SignalRows(규제 배지 — 섹션 방식과 같은 컴포넌트) · 선택 테두리 여백 12 · 손잡이 8개 규칙 · lib/n5/layout-edit 의 이동·크기·[+][−] 계산.
 // 배치 영역 조정(PL-26 예외 · F-CFM-15): 텍스트 슬롯 하나 = 글 박스 하나. [+][−]·손잡이·끌기만 — 회전·추가·삭제·자유 재배치 없음.
+// 필수 칸 공란 차단(F-CH-10 · F-CFM-09)은 규격 필수 칸과 칸의 글로만 판단한다. 모듈 제외는 계약이 없어 두지 않는다(계산 함수는 제외 자리를 받을 수 있다).
 // 로컬 상태 전용: 저장·규제 재검사 API 를 부르지 않고, 저장 성공·검사 완료를 표시하지 않는다. [확인] · [저장하러 가기] 비활성.
 // 실행 취소·다시 실행은 PM 보류 결정대로 노출하지 않는다.
 // 슬롯 식별자는 개발 화면 전용(aplus-dev:slot{n}/{fieldPath}) — 운영 식별자가 아니다.
@@ -89,7 +92,7 @@ function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources'][numb
     sourceText: linked.sourceKo,
     firstTranslation: linked.trans1,
     evidence: ev ? { reason: ev.reason, basisArticle: ev.basisArticle, evidenceUrl: ev.evidenceUrl } : null,
-    sourceSignals: linked.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason })),
+    sourceSignals: linked.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason, regulationVerdict: null })),
   };
 }
 
@@ -434,6 +437,7 @@ function FieldRow({
   devNotice,
   adjusted,
   textOverlap,
+  requiredEmpty,
   selected,
   renderIsCurrent,
   onSelect,
@@ -449,6 +453,8 @@ function FieldRow({
   adjusted: boolean;
   /** 같은 모듈의 다른 글과 겹침(lib/aplus/overlap.ts — 잰 글 상자 기준). 저장을 막지 않는다 */
   textOverlap: boolean;
+  /** 필수 칸이 비어 있음(F-CH-10) — 저장된 값이 빈 것과 저장하지 않은 수정으로 비운 것을 구분한다 */
+  requiredEmpty: 'saved' | 'draft' | null;
   selected: boolean;
   /** 공개 응답 — 모듈 render.isCurrent(서버 값 그대로) */
   renderIsCurrent?: boolean | null;
@@ -461,10 +467,10 @@ function FieldRow({
   // 공개 응답: 넘침은 서버 render.result.overflow[textSlotId] · 개발 fixture: FE 측정 진단
   const overflow = server ? server.overflow === true : diags.some((d) => d.code === 'text_overflow' || d.code === 'module_boundary');
   // 공개 응답: 칸 signals 는 check.state=settled 일 때만 최신 검사 결과로 보인다
-  const signals = server ? (server.signalsCurrent ? server.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason })) : []) : (annotation?.translationSignals ?? []);
+  const signals = server ? (server.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[]) : []) : (annotation?.translationSignals ?? []).map(toDevBadge);
   return (
-    <li ref={registerRow} data-testid={`aplus-review-field-${field.key}`} data-selected={selected || undefined} className="relative flex scroll-mt-12 scroll-mb-[72px] flex-col gap-2">
-      <div className="flex items-center justify-between">
+    <li ref={registerRow} data-testid={`aplus-review-field-${field.key}`} data-selected={selected || undefined} className="relative flex scroll-mt-12 scroll-mb-[72px] flex-col gap-1">
+      <div className="mb-1 flex items-center justify-between">
         <BlockNumberBadge index={field.number} isSelected={selected} />
         {(dirty || adjusted) && (
           <span role="status" data-testid={`aplus-review-unsaved-${field.key}`} className="text-[12px] leading-[normal] tracking-[-0.24px] text-[#ff6a38]">
@@ -472,33 +478,31 @@ function FieldRow({
           </span>
         )}
       </div>
+      {/* 번역문 쪽 규제 신호 — 섹션 방식과 같은 SignalRows. 번호 아래 · 회색 입력 칸 바로 위, 배지마다 한 줄 */}
+      {signals.length > 0 && (
+        <div data-testid={`aplus-review-translation-signals-${field.key}`} className="mt-2 mb-1">
+          <SignalRows badges={signals} testIdPrefix={`aplus-review-signal-${field.key}`} />
+        </div>
+      )}
       <div onClick={onSelect} className={`rounded-[6px] bg-[#f5f5f5] p-5 ${selected ? 'outline outline-1 outline-[#ff6a38]' : ''}`}>
-        {/* 번역문 쪽 판정(Figma 1860:42908) — 칸 위 칩과 사유 */}
-        {signals.length > 0 && (
-          <div data-testid={`aplus-review-translation-signals-${field.key}`} className="mb-3 flex flex-col gap-2">
-            <div className="flex flex-wrap gap-1">
-              {signals.map((s) => (
-                <VerdictBadge key={s.label} label={s.label} />
-              ))}
-            </div>
-            {signals.filter((s) => s.reason).map((s) => (
-              <p key={s.label} className="text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#707070]">
-                {s.reason}
-              </p>
-            ))}
-          </div>
-        )}
         <textarea
           data-testid={`aplus-review-editor-${field.key}`}
           aria-label={`${field.number}번 칸 번역문`}
           value={value}
+          placeholder="번역문을 입력해 주세요."
+          aria-invalid={requiredEmpty ? true : undefined}
           onChange={(e) => onChange(e.target.value)}
           onFocus={onSelect}
           rows={3}
-          className="block w-full resize-none bg-transparent text-[16px] leading-[normal] tracking-[-0.03em] text-[#171717] outline-none [field-sizing:content]"
+          className="block w-full resize-none bg-transparent text-[16px] leading-[normal] tracking-[-0.03em] text-[#171717] outline-none placeholder:text-[#999] [field-sizing:content]"
         />
         <div className="mt-[60px] flex items-end justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
+            {requiredEmpty && (
+              <span data-testid={`aplus-review-required-empty-${field.key}`} data-source={requiredEmpty}>
+                <CellFailureMessage kind="requiredEmpty" />
+              </span>
+            )}
             {annotation?.verifyFailed && (
               <span data-testid={`aplus-review-verify-failed-${field.key}`}>
                 <CellFailureMessage kind="verify" />
@@ -579,6 +583,11 @@ function FieldRow({
       )}
     </li>
   );
+}
+
+/** 개발용 규제 표시 데이터 → 섹션 방식과 같은 배지 데이터 */
+function toDevBadge(s: AplusDevSignal): SignalBadge {
+  return { code: 'prohibited_expression', label: s.label, reason: s.reason, basisArticle: null, evidenceUrl: null, taskId: null, retryable: null, regulationVerdict: s.regulationVerdict };
 }
 
 type ReviewSource =
@@ -677,6 +686,10 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
       ),
     [renders, measuredBySlot],
   );
+
+  const requiredEmpty = useMemo(() => aplusRequiredEmptyFields(review, APLUS_SPEC, edits), [review, edits]);
+  const requiredEmptyByKey = new Map(requiredEmpty.map((r) => [r.key, r.source]));
+  const isSaveBlocked = requiredEmpty.length > 0;
 
   const onMeasured = useCallback((slot: number, m: Record<string, AplusBox | null>) => setMeasuredBySlot((prev) => ({ ...prev, [slot]: m })), []);
   const onAdjust = useCallback((key: AplusReviewKey, next: AplusLayoutAdjust) => setAdjusts((prev) => new Map(prev).set(key, next)), []);
@@ -859,6 +872,7 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
                               devNotice={annotations?.notice ?? null}
                               adjusted={adjusts.has(f.key)}
                               textOverlap={textOverlaps.has(f.key)}
+                              requiredEmpty={requiredEmptyByKey.get(f.key) ?? null}
                               selected={selectedKey === f.key}
                               renderIsCurrent={r.review.server?.renderIsCurrent}
                               onSelect={() => selectField(f.key, 'right')}
@@ -876,11 +890,34 @@ export function AplusReviewScreen({ initialFixture }: { initialFixture: string }
               <div aria-hidden="true" className="pointer-events-none absolute right-0 bottom-0 left-0 h-[72px] bg-gradient-to-b from-white/0 to-white" />
             </div>
             <div className="flex shrink-0 flex-col gap-1">
+              {/* 저장 차단 안내 — 원본 규격 N5 와 같은 행(위치 · 상태 · 안내). 시안 「공란」 */}
+              {requiredEmpty.length > 0 && (
+                <div data-testid="aplus-review-block-notice" role="status" className="mb-2 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
+                  {requiredEmpty.map((r) => (
+                    <div key={r.key} data-testid={`aplus-review-block-row-${r.key}`} className="flex items-center gap-4 text-[12px]">
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span className="w-[44px] shrink-0 font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]">
+                          모듈 {r.moduleNumber} -{r.number}
+                        </span>
+                        <span className="w-[120px] shrink-0 tracking-[-0.24px] text-[#ff6a38]">공란</span>
+                      </div>
+                      <span className="min-w-0 font-light tracking-[-0.48px] break-keep text-[#171717]">
+                        필수 번역문이 비어 있습니다.
+                        <br />
+                        입력하거나 모듈을 제외해 주세요
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {/* 저장 API 가 연결되지 않아 늘 비활성이다. 확정 차단(공란)은 원본 규격 N5 의 회색 비활성 모양으로 구분한다 */}
               <button
                 type="button"
                 disabled
                 data-testid="aplus-review-save"
-                className="h-[45px] w-full rounded-[6px] bg-[#171717] text-[14px] font-medium tracking-[-0.03em] text-white disabled:opacity-40"
+                data-blocked={isSaveBlocked ? 'required-empty' : undefined}
+                title={isSaveBlocked ? '비어 있는 필수 칸을 채우거나 모듈을 제외하면 저장할 수 있습니다.' : '개발 화면 — 저장 API 미연결'}
+                className={`h-[45px] w-full rounded-[6px] text-[14px] font-medium tracking-[-0.03em] ${isSaveBlocked ? 'bg-[#f5f5f5] text-[#999]' : 'bg-[#171717] text-white opacity-40'}`}
               >
                 저장하러 가기
               </button>

@@ -25,7 +25,7 @@ export type StepNavStep = 'N1' | 'N2' | 'N3' | 'N4' | 'N5' | 'N6';
 
 const STEPS: { id: StepNavStep; label: string }[] = [
   { id: 'N1', label: '정보 입력' },
-  { id: 'N2', label: '분석중' },
+  { id: 'N2', label: '분석 중' },
   { id: 'N3', label: '섹션 확인' },
   { id: 'N4', label: '번역 중' },
   { id: 'N5', label: '검수' },

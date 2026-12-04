@@ -53,7 +53,7 @@ export function M2LogoPanel({
       </div>
 
       <div className="flex min-h-0 flex-col gap-0.5">
-        <p className="shrink-0 text-[12px] leading-[normal] font-light tracking-[-0.48px] text-[#707070]">SVG, PNG, JPG 파일을 등록할 수 있습니다.</p>
+        <p className="shrink-0 text-[12px] leading-[normal] font-light tracking-[-0.48px] text-[#707070]">SVG · PNG · JPG 파일을 등록할 수 있습니다.</p>
         <div className="flex min-h-0 flex-col gap-2">
           {/* 로고가 많아지면 이 목록만 스크롤한다 */}
           <div className="min-h-0 flex-initial overflow-x-hidden overflow-y-auto">
@@ -171,7 +171,7 @@ function LogoUploader({
             {state === 'dragover' ? '여기에 놓기' : state === 'invalid' ? '업로드할 수 없는 파일입니다.' : '로고 파일 추가'}
           </p>
           <p className={`text-[12px] tracking-[-0.12px] ${state === 'invalid' ? 'text-[#171717]' : 'text-[#707070]'}`}>
-            {state === 'dragover' ? '파일을 놓아주세요' : state === 'invalid' ? 'SVG, PNG, JPG 파일만 등록할 수 있습니다.' : 'SVG, PNG, JPG'}
+            {state === 'dragover' ? '파일을 놓아주세요' : state === 'invalid' ? 'SVG · PNG · JPG 파일만 등록할 수 있습니다.' : 'SVG · PNG · JPG'}
           </p>
         </div>
       </div>
