@@ -1289,7 +1289,7 @@ function mockSalesSiteList(mode: string): { code: string; name: string }[] {
   return mode === 'list-empty' ? [] : mode === 'list-other' ? [{ code: 'mock-site', name: 'Mock 사이트' }] : MOCK_SALES_SITES;
 }
 
-// N1 OTC 종류(BE 12-03 확정 · 실서버 미배포) — 검증용 sessionStorage 스위치가 있을 때만 서버가 지원하는 것처럼 답한다.
+// N1 OTC 종류(BE 78fc3d8) — 검증용 sessionStorage 스위치가 있을 때만 서버가 지원하는 것처럼 답한다.
 // 키 · 값은 app/jobs/new/_lib/otc-monograph-release.ts 와 같다(enabled · reject · disabled). 스위치가 없으면 필드를 무시하고 응답에도 없다.
 const MOCK_OTC_MONOGRAPH_FLAG_KEY = 'pixlate:test:n1-otc-monograph';
 function mockOtcMonographMode(): string | null {

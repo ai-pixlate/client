@@ -1,4 +1,4 @@
-// N1 OTC 종류(otcMonograph — BE 12-03 확정 · 서버 미배포) 순수 검증.
+// N1 OTC 종류(otcMonograph — BE 78fc3d8 계약 · dev 배포 2026-12-04) 순수 검증.
 import { N1_OTC_MONOGRAPH_SERVER_RELEASED, OTC_MONOGRAPH_OPTIONS, buildOtcMonographPatchFields, isOtcMonographFieldError, readJobOtcMonograph, requiresOtcType, restoreOtcMonograph } from '../app/jobs/new/_lib/otc-monograph.ts';
 
 let pass = 0;
@@ -9,7 +9,7 @@ function check(name, ok) {
   console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}`);
 }
 
-check('서버 배포 확인 전에는 운영 연결이 꺼져 있다', N1_OTC_MONOGRAPH_SERVER_RELEASED === false);
+check('서버 지원 상수 true', N1_OTC_MONOGRAPH_SERVER_RELEASED === true);
 check('미국 4종', OTC_MONOGRAPH_OPTIONS.map((o) => o.value).join() === 'M020,M006,M032,M016');
 check('미국 OTC·복합만 고른다', requiresOtcType('US', 'otc') && requiresOtcType('US', 'combination'));
 check('미국 외 · 화장품 · 잘 모름 · 미선택은 고르지 않는다', ![['JP', 'otc'], ['KR', 'combination'], ['', 'otc'], ['US', 'cosmetic'], ['US', 'unknown'], ['US', '']].some(([c, r]) => requiresOtcType(c, r)));

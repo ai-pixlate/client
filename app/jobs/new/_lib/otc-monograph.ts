@@ -9,10 +9,11 @@ import { hasBodyFieldError, parseApiFieldErrors } from '../../../../lib/api/fiel
 //   PATCH — 생략 = 유지(국가 · 분류 변경에 따른 서버 초기화 예외) · null = 비움 · 값 = 저장. 국가와 함께 보내면 새 국가 기준으로 검증한다.
 //   오류 — 400 VALIDATION_ERROR details.fields[].loc = ['body','otcMonograph'](PATCH 전체 미반영)
 // - 미선택(null)을 M020 으로 채우지 않는다.
-// - ⚠ 서버 develop(07fcfb8) OpenAPI 에는 이 필드가 아직 없다. 배포 · 명세를 확인하면 N1_OTC_MONOGRAPH_SERVER_RELEASED 를 true 로 바꾼다.
+// - 계약 BE 78fc3d8(openapi.yaml JobCreate · JobPatch · Job) · dev 배포 2026-12-04(DB 0024). 생성 타입에는 아직 없다.
+//   모든 환경이 같은 상수를 쓰므로 응답에 otcMonograph 가 없는(미배포) 서버에는 켜져 있어도 보내지 않는다(readJobOtcMonograph = unsupported).
 // ─────────────────────────────────────────────────────────────────
 
-export const N1_OTC_MONOGRAPH_SERVER_RELEASED = false;
+export const N1_OTC_MONOGRAPH_SERVER_RELEASED = true;
 
 export const OTC_MONOGRAPH_COUNTRY = 'US';
 

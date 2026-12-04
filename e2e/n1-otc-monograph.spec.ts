@@ -6,8 +6,8 @@ import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
 import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
-// N1 OTC 종류 저장 · 복원(BE 12-03 확정 otcMonograph · 실서버 미배포) — Chromium · Mock.
-// 실제 API 모드는 N1_OTC_MONOGRAPH_SERVER_RELEASED(false)라 보내지 않는다(그 상태는 n1-prd-alignment.spec.ts 가 본다). 여기서는
+// N1 OTC 종류 저장 · 복원(otcMonograph · BE 78fc3d8) — Chromium · Mock.
+// 응답에 필드가 없는 서버에는 보내지 않는 것은 n1-prd-alignment.spec.ts 가 본다. 여기서는
 // Mock 검증 스위치(sessionStorage pixlate:test:n1-otc-monograph)로 계약 흐름만 본다.
 // ─────────────────────────────────────────────────────────────────
 
