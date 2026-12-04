@@ -24,6 +24,7 @@ import { resolveNewJobEntry } from '@/lib/brand/m2-adapter';
 import { getBrandDisplayName, toM0Brands } from '@/lib/brand/m0-view';
 import { BRAND_SELECT_PATH, parseArchiveBrandId } from '@/lib/routes';
 import { useSearchParams } from 'next/navigation';
+import { ApiRequestError } from '@/lib/api/pixlate';
 import { useBrandsQuery, useLibraryDeleteMutation, useLibraryQuery, useMasterCountriesQuery } from '@/lib/queries/pixlate';
 
 import { AppHeader } from '../app-header/app-header';
@@ -41,7 +42,7 @@ import { LibraryPagination } from './library-pagination';
 // M1 보관함 (Figma 719:7428, 기준 frame 1920×1080 — 2026-11 최신본)
 //
 //   공통 헤더(1806:32280)    0/0/1920/72 — AppHeader work 변형. 화면명은 「현재 브랜드 이름 / 보관함」(/archive?brandId=, 최신 Figma
-//                           2026-12-01 — 다운로드 창 2064:59958 에서도 같다)이고, 브랜드 맥락이 없으면(/archive) 「보관함」이다. 브랜드 보관함은 GET /library 에 브랜드 조건이 없어 목록 대신 「조회 준비 중」.
+//                           2026-12-01 — 다운로드 창 2064:59958 에서도 같다)이고, 브랜드 맥락이 없으면(/archive) 「보관함」이다. 브랜드 보관함 목록은 GET /library?brandId= 로 받는다.
 //   필터1 (1069:11738)       x120 y96, 높이 39, 좌(검색 404·국가 124·정렬 124, gap 16) ↔ 우(gap 12)
 //   카드 grid (1843:30258)   x120 y147, 4열, column gap 27, row gap 40(행 y 0·304·608), 카드 400×264
 //   이전 Figma 의 큰 제목·설명(753:6374)과 좌측 back 버튼은 최신본에 없어 그리지 않는다. 화면 제목(h1)은 보조기기·모달 포커스 복귀용으로만 남긴다.
@@ -88,12 +89,22 @@ export default function LibraryView() {
     [contextBrandId, brandsQuery.data],
   );
   // 보관함 범위 — 'all'(브랜드 맥락 없음 · 전체 보관함) / 'brand'(그 브랜드의 보관함) / 'brand-missing'(내 브랜드 목록에 없는 id)
-  // GET /library(OpenAPI v3.5.10)는 파라미터가 없고 LibraryCard 에 brandId 도 없다 — 브랜드별로 거를 수 없다.
-  // 그래서 브랜드 보관함에서는 전체 브랜드의 카드를 그 브랜드 결과물처럼 보이지 않도록 목록을 부르지도 그리지도 않고 「조회 준비 중」을 보인다.
-  // brandName 문자열로 거르지 않는다(이름은 바뀌거나 겹칠 수 있고 null 일 수 있다). 브랜드별 조회 계약이 오면 이 분기를 바꾼다.
+  // 브랜드 보관함은 GET /library?brandId=(서버 8cf2529)로 받는다 — 전체와 query key 가 달라 서로의 캐시가 섞이지 않는다.
+  // brandName 문자열이나 FE 필터로 거르지 않는다. 다른 브랜드 카드가 섞인 응답(조건을 모르는 이전 서버)은 실패로 다룬다(assertLibraryBrandScope).
+  const libraryQuery = useLibraryQuery(contextBrandId == null || contextBrand != null, contextBrandId);
+  // 브랜드 목록 캐시에는 있어도 서버가 404(brand_not_found)면 찾을 수 없는 브랜드다
+  const brandNotFound = libraryQuery.error instanceof ApiRequestError && libraryQuery.error.status === 404;
   const scope: 'all' | 'brand' | 'brand-missing' | 'checking' =
-    contextBrandId == null ? 'all' : brandsQuery.isSuccess ? (contextBrand ? 'brand' : 'brand-missing') : 'checking';
-  const libraryQuery = useLibraryQuery(scope === 'all');
+    contextBrandId == null
+      ? 'all'
+      : contextBrand
+        ? brandNotFound
+          ? 'brand-missing'
+          : 'brand'
+        : // 방금 등록한 브랜드는 목록을 다시 받는 동안 아직 없을 수 있다 — 받는 중에는 없는 브랜드로 단정하지 않는다
+          brandsQuery.isSuccess && !brandsQuery.isFetching
+          ? 'brand-missing'
+          : 'checking';
   const newJobEntry = brandsQuery.isError
     ? 'error'
     : brandsQuery.data
@@ -108,9 +119,11 @@ export default function LibraryView() {
   const [country, setCountry] = useState('');
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
 
-  // 카드는 전체 보관함 범위에서만 만든다 — 조회를 꺼도(enabled false) 캐시에 남은 이전 전체 목록이 브랜드 보관함의 선택 · 전체선택 · 다운로드 ·
-  // 삭제 대상으로 섞이지 않게(브랜드별 조회 계약 전에는 브랜드 보관함 카드가 0장이다)
-  const cards = useMemo(() => (scope === 'all' ? toLibraryCardViewModels(libraryQuery.data ?? []) : []), [scope, libraryQuery.data]);
+  // 없는 브랜드 · 확인 중에는 카드를 만들지 않는다. 다시 받기에 실패하면 이전 목록을 선택 · 다운로드 · 삭제 대상으로 남기지 않는다(화면도 오류다)
+  const cards = useMemo(
+    () => ((scope === 'all' || scope === 'brand') && !libraryQuery.isError ? toLibraryCardViewModels(libraryQuery.data ?? []) : []),
+    [scope, libraryQuery.data, libraryQuery.isError],
+  );
   const visibleCards = useMemo(
     () => sortLibraryCardsByNewest(filterLibraryCards(cards, { query, country })),
     [cards, query, country],
@@ -169,6 +182,11 @@ export default function LibraryView() {
   const [brandAtRender, setBrandAtRender] = useState(contextBrandId);
   if (brandAtRender !== contextBrandId) {
     setBrandAtRender(contextBrandId);
+    // 다른 보관함의 검색 · 필터 · 페이지 · 선택을 이어받지 않는다(국가 선택지도 목록마다 다르다)
+    setQuery('');
+    setCountry('');
+    setPage(1);
+    setSelected(new Set());
     setDownloadOpen(false);
     setDeleteOpen(false);
     setDeleteFailedCount(0);
@@ -336,9 +354,8 @@ export default function LibraryView() {
             </div>
           </div>
 
-          {scope !== 'all' ? (
-            // 브랜드 보관함 — 추가 생성 카드(그 브랜드 N1)는 그대로 첫 칸에 두고, 결과물 자리는 조회 불가 안내로 둔다(Figma 미정 fallback ·
-            // 검색 결과 0건과 같은 문구 스타일). 전체 목록을 대신 보여 주지 않는다.
+          {scope === 'brand-missing' || (scope === 'checking' && !brandsQuery.isError) ? (
+            // 브랜드 확인 중 · 없는 브랜드(Figma 미정 fallback · 검색 결과 0건과 같은 문구 스타일). 전체 목록을 대신 보여 주지 않는다.
             <div data-testid="library-grid" data-scope={scope} className="mt-3 grid grid-cols-4 gap-x-[27px] gap-y-10">
               {/* 없는 브랜드면 새 작업을 어느 브랜드로 시작할지 모른다 — 추가 생성 카드를 두지 않는다 */}
               {scope !== 'brand-missing' && <LibraryAddCard entry={scope === 'checking' ? 'loading' : newJobEntry} />}
@@ -354,19 +371,19 @@ export default function LibraryView() {
                       브랜드 관리에서 브랜드를 선택해 주세요.
                     </Link>
                   </>
-                ) : scope === 'brand' ? (
-                  <>
-                    <p className="text-[16px] font-medium tracking-[-0.48px] text-[#171717]">이 브랜드의 결과물 목록은 준비 중입니다.</p>
-                    <p className="text-[12px] tracking-[-0.12px] text-[#707070]">브랜드별 보관함 조회가 연결되면 이곳에 표시됩니다.</p>
-                  </>
                 ) : null}
               </div>
             </div>
-          ) : libraryQuery.isError ? (
+          ) : scope === 'checking' || libraryQuery.isError ? (
             // Figma 미정 fallback — 오류 상태 디자인이 없고 공용 error 컴포넌트도 없다. 실패를 빈
             // 보관함처럼 보이지 않게, 다른 화면(N3·N5·N6)과 같은 text-red-500 한 줄 문구만 둔다.
             <p role="alert" className="mt-3 text-[12px] text-red-500">
               보관함을 불러오지 못했습니다.
+            </p>
+          ) : scope === 'brand' && libraryQuery.isPending ? (
+            // 조회 중 — 저장 작업이 없는 브랜드(추가 생성 카드만)와 구분한다(Figma 미정 fallback)
+            <p role="status" data-testid="library-loading" className="mt-3 text-[12px] text-[#707070]">
+              보관함을 불러오는 중입니다.
             </p>
           ) : (
             libraryQuery.isSuccess &&
@@ -383,7 +400,7 @@ export default function LibraryView() {
                 <p className="text-[12px] tracking-[-0.12px] text-[#707070]">검색어나 필터 조건을 변경해 보세요.</p>
               </div>
             ) : (
-              <div data-testid="library-grid" className="mt-3 grid grid-cols-4 gap-x-[27px] gap-y-10">
+              <div data-testid="library-grid" data-scope={scope} className="mt-3 grid grid-cols-4 gap-x-[27px] gap-y-10">
                 {/* 최신 Figma(1833:54561)는 추가 생성 카드가 매 페이지 첫 칸이다 */}
                 <LibraryAddCard entry={newJobEntry} />
                 {pageCards.map((card) => (
@@ -402,7 +419,7 @@ export default function LibraryView() {
         </div>
 
         {/* Figma: frame 하단에서 60px 위, 가로 중앙(1920에서 x838 y992). */}
-        {libraryQuery.isSuccess && totalPages > 1 && (
+        {(scope === 'all' || scope === 'brand') && libraryQuery.isSuccess && totalPages > 1 && (
           <div className="mt-auto flex justify-center pt-10">
             <LibraryPagination currentPage={currentPage} totalPages={totalPages} onPageChange={setPage} />
           </div>

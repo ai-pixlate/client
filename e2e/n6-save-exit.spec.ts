@@ -6,7 +6,7 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 // ─────────────────────────────────────────────────────────────────
 // N6 [저장하고 보관함으로 가기] · 나가기 — 팀 QA 결정.
 // - 저장은 서버 저장 성공(POST /jobs/{jobId}/save 200) 뒤에만 그 작업 브랜드의 보관함(M1 /archive?brandId=)으로 이동한다. 실패하면 N6 에 남아 오류를 보이고 다시 시도할 수 있다.
-//   GET /library 에 브랜드 조건이 없어 브랜드 보관함은 카드 목록 대신 「조회 준비 중」을 보인다 — 저장한 카드는 전체 보관함(/archive)에서 확인한다.
+//   저장한 카드는 전체 보관함(/archive)에서 확인한다.
 // - 상단 로고 나가기의 목적지는 H0(/home)다(이동 정책 F-ACC-09). 저장한 작업은 H0 최근 작업에 보인다.
 // - 디자인에 없는 초록 「보관함에 저장됨」 상태 글자를 두지 않는다.
 // - 나가기(12월 — ✕ 없음 · 상단 메뉴 로고로 본다) — 저장 여부의 정본은 서버 job.isSaved 다. isSaved=true(저장 성공 직후 cache 포함)면
@@ -28,8 +28,7 @@ const deletes = (rs: Req[]) => rs.filter((r) => r.method === 'DELETE');
 /** 저장 뒤 목적지 — 그 작업 브랜드(Mock 작업 brandId 101)의 M1 */
 const BRAND_ARCHIVE_URL = /\/archive\?brandId=101$/;
 const HOME_URL = /\/home$/;
-/** 저장한 작업이 GET /library 에 들어왔는지 — 브랜드 보관함은 브랜드별 조회 계약 전이라 목록을 그리지 않으므로 같은 GET /library 를 쓰는
- *  H0 최근 작업에서 본다. Mock 서버 상태는 문서를 새로 불러오면 처음으로 돌아가 로고(soft navigation)로 간다 */
+/** 저장한 작업이 GET /library 에 들어왔는지 — 전체 GET /library 를 쓰는 H0 최근 작업에서 본다(전체 · 브랜드별 무효화가 함께 되는지). Mock 서버 상태는 문서를 새로 불러오면 처음으로 돌아가 로고(soft navigation)로 간다 */
 async function expectSavedJobInLibrary(page: Page) {
   await page.getByTestId('app-header-home').click();
   await expect(page).toHaveURL(HOME_URL);
@@ -44,7 +43,7 @@ test('저장 성공 → 보관함으로 이동하고 저장한 카드가 보인�
   await page.getByTestId('n6-save-button').click();
   await expect(page).toHaveURL(BRAND_ARCHIVE_URL, { timeout: 10_000 });
   await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
-  await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
+  await expect(page.getByTestId(`library-card-${MOCK_JOB_ID}`)).toBeVisible();
   expect(saves(requests)).toHaveLength(1);
   await expect(page.getByTestId('n6-save-done')).toHaveCount(0);
   await expect(page.getByText('보관함에 저장됨')).toHaveCount(0);

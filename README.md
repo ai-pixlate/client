@@ -112,7 +112,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:n6-interim-preview` | N6 최종 렌더 진행·실패 중 `/preview` 미리보기 변환(포함 섹션만·근거 없는 이미지 미사용·이전 미리보기 표시·null 빈 상태) 자동 검증 (브라우저 불필요) |
 | `npm run verify:processing-abort` | N2·N4 [중단](POST `/abort`) 결과 판단(복귀 여부는 재조회 `currentStep` 으로만 · 409·응답 유실·재조회 실패 구분)과 기존 작업 N1 복원 초기값(서버 값만 · 선택지 밖 값 비움) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n6-recovery` | N5 확정 200 응답(세 필드 · 전체 Job 호환 · 모르는 값 null)과 N6 최종 렌더 실패 [중단] → N5 복귀 판단(재조회 `currentStep` 으로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
-| `npm run verify:n6-render-error` | N6 최종 렌더 실패 화면 분기(`lib/n6/render-error.ts`) — `IMAGE_BOUNDARY_EXCEEDED`(BE 제안 · 운영 플래그 false)일 때만 경계 이탈 모달, `retryable:false` 만으로는 일반 실패, [다시 시도]는 일반 실패 · `retryable === true` 만 (브라우저 불필요) |
+| `npm run verify:n6-render-error` | N6 최종 렌더 실패 화면 분기(`lib/n6/render-error.ts`) — `IMAGE_BOUNDARY_EXCEEDED`(BE 확정 · 서버 배포 대기 · FE 플래그 true)일 때만 경계 이탈 모달, `retryable:false` 만으로는 일반 실패, [다시 시도]는 일반 실패 · `retryable === true` 만 (브라우저 불필요) |
 | `npm run verify:n6-first-download` | N6 첫 다운로드(완료 기록 POST) 실패 분류·artifactId 재사용·재조회·안내 문구·실제 API 모드 비활성과 취소 사유(cancelReason) 안내 자동 검증 (브라우저 불필요) |
 | `npm run verify:n4-resume` | N4 오류 작업 단위 재시도(POST `/resume` · JOB-05 `jobRetry`) 판단(`jobRetry.available` 만 기준 · 모르는 차단 값 미표시 · 섹션은 순서로 표시 · 결과는 재조회로만 · 실제 API 모드 비활성) 자동 검증 (브라우저 불필요) |
 | `npm run verify:n5-failed-drafts` | N5 번역문 미저장 초안(편집·저장 성공/실패 전이, 실패 칸 집계) 자동 검증 (브라우저 불필요) |
@@ -141,7 +141,7 @@ Secret(JWT, access token, password 등)은 절대 Git에 커밋하지 않습니�
 | `npm run verify:m2-errors` | M2 브랜드 이름 검증(빈 값·공백·기호/이모지만 거절)과 서버 오류 해석(새 409 DUPLICATE 필드별 충돌 · 400/422 `details.fields[].loc` · 기존 409 CONFLICT) 자동 검증 (브라우저 불필요) |
 | `npx playwright test e2e/m2-brand.spec.ts --project=chromium` | M2 브랜드 정보 화면(`/brand`) 화면·항상 편집 상태·dirty·이탈 확인(헤더 이동·로그아웃·뒤로가기) 검증 (MSW Mock, Chromium, dev 서버 필요) |
 | `npx playwright test e2e/m0-brand-select.spec.ts e2e/home.spec.ts e2e/app-header.spec.ts --project=chromium` | M0 브랜드 선택(`/brand/select`)·H 홈(`/home` 랜딩·로그인 후·신규 사용자)·M/H 공통 헤더 Figma 좌표·데이터·대체 표시·반응형 검증 (MSW Mock, Chromium, dev 서버 필요) |
-| `npx playwright test e2e/brand-archive-navigation.spec.ts --project=chromium` | M0 카드 본문 → 그 브랜드 M1(카드 전체로 넓힌 링크 · [정보 수정]은 M2) · 새 브랜드 등록 완료 → 그 브랜드 M1 — 브랜드별 보관함 조회 배포 전이라 Mock 검증 스위치(`pixlate:test:brand-archive`)로만 켠다 (MSW Mock, Chromium) |
+| `npx playwright test e2e/brand-archive-navigation.spec.ts --project=chromium` | M0 카드 본문 → 그 브랜드 M1(카드 전체로 넓힌 링크 · [정보 수정]은 M2) · 새 브랜드 등록 완료 → 그 브랜드 M1 (운영 플래그 기본 상태) (MSW Mock, Chromium) |
 | `npx playwright test e2e/m2-brand-api.spec.ts --project=chromium` | M2 Brand API 연결(조회·바뀐 항목만 PATCH·로고 POST/DELETE·저장 실패 시 입력 유지·중복 저장 방지·404/없음/여러 브랜드) 검증 — MSW Mock이 실제 계약 모양으로 응답하며 실서버 검증이 아니다 (Chromium, dev 서버 필요) |
 | `npm run verify:msw-flag` | `isApiMockingEnabled()`(MSW on/off SSOT)가 `NEXT_PUBLIC_API_MOCKING` 값 조합에서 `NODE_ENV`와 무관하게 정확히 동작하는지 자동 검증 (브라우저 불필요) |
 | `npm run verify:displayed-progress` | N2·N4 처리 화면 표시 %(관측 단계는 상한만 염·점프·감소 없음·처리 중 100 없음·실패 시 멈춤·완료 응답 뒤 100 표시) 순수 계산 자동 검증 (브라우저 불필요) |

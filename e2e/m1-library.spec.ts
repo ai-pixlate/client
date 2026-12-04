@@ -1213,24 +1213,83 @@ test('다운로드 모달 — 열린 동안 배경 스크롤 잠금, 닫으면 �
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore);
 });
 
-// ── 브랜드 보관함(/archive?brandId=) — F-ACC-02 현재 브랜드 맥락. GET /library(OpenAPI v3.5.10)는 파라미터가 없고 카드에 brandId 가 없어
-// 브랜드별로 거를 수 없다 → 전체 카드를 그 브랜드 결과물처럼 보이지 않고 「조회 준비 중」을 보인다. brandId 파라미터를 보내지 않는다.
+/** GET /library 응답을 바꿔 연다 — page.route 는 Service Worker 응답을 가로채지 못해 window.fetch 를 감싼다 */
+async function reloadWithLibrary(page: import('@playwright/test').Page, href: string, reply: { status: number; body: unknown; delayMs?: number }) {
+  await page.addInitScript((r) => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url, location.href).pathname === '/library') {
+        if (r.delayMs) await new Promise((done) => setTimeout(done, r.delayMs));
+        return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'Content-Type': 'application/json' } });
+      }
+      return original(input, init);
+    };
+  }, reply);
+  await page.goto(href);
+}
+
+// ── 브랜드 보관함(/archive?brandId=) — F-ACC-02 현재 브랜드 맥락. GET /library?brandId=(서버 8cf2529)로 그 브랜드 카드만 받는다.
+// Mock: 9001~9003 = 브랜드 101, 9004 = 브랜드 102.
 test.describe('브랜드 보관함', () => {
-  test('헤더는 현재 브랜드 이름, 카드 목록 대신 조회 준비 중 안내, 새 작업은 그 브랜드 N1 — GET /library 를 부르지 않는다', async ({ page }) => {
-    const libraryRequests: string[] = [];
+  test('그 브랜드 카드만 보이고 모든 요청에 brandId 를 싣는다 · 새로고침 유지 · 선택하면 다운로드 활성', async ({ page }) => {
+    const searches: string[] = [];
     page.on('request', (r) => {
-      if (new URL(r.url()).pathname === '/library') libraryRequests.push(r.url());
+      const url = new URL(r.url());
+      if (url.pathname === '/library') searches.push(url.search);
     });
     await page.goto('/archive?brandId=101');
     await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
-    await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
-    await expect(page.locator('[data-testid^="library-card-"]:not([data-testid^="library-card-select"])')).toHaveCount(0);
+    for (const id of [9001, 9002, 9003]) await expect(card(page, id)).toBeVisible();
+    await expect(card(page, 9004)).toHaveCount(0);
     await expect(page.getByTestId('library-add-card-link')).toHaveAttribute('href', '/jobs/new?brandId=101');
-    await expect(page.getByTestId('library-select-all')).toBeDisabled();
-    await expect(page.getByTestId('library-download')).toBeDisabled();
+    await page.getByTestId('library-card-select-9003').check();
+    await expect(page.getByTestId('library-download')).toBeEnabled();
     await page.reload();
-    await expect(page.getByTestId('app-header-title')).toHaveText('픽슬레이트 / 보관함');
-    expect(libraryRequests).toEqual([]);
+    await expect(card(page, 9001)).toBeVisible();
+    expect(searches.length).toBeGreaterThan(0);
+    expect(new Set(searches)).toEqual(new Set(['?brandId=101']));
+  });
+
+  test('저장 작업이 없는 브랜드 — 추가 생성 카드만', async ({ page }) => {
+    await reloadWithLibrary(page, '/archive?brandId=101', { status: 200, body: [] });
+    await expect(page.getByTestId('library-add-card-link')).toBeVisible();
+    await expect(page.locator('[data-testid^="library-card-"]:not([data-testid^="library-card-select"])')).toHaveCount(0);
+  });
+
+  test('서버 404(brand_not_found) — 브랜드를 찾을 수 없습니다', async ({ page }) => {
+    await reloadWithLibrary(page, '/archive?brandId=101', { status: 404, body: { error: { code: 'NOT_FOUND', message: 'brand not found', retryable: false, details: { reason: 'brand_not_found' } } } });
+    await expect(page.getByTestId('library-brand-scope-unavailable')).toContainText('브랜드를 찾을 수 없습니다.');
+    await expect(page.getByTestId('library-add-card')).toHaveCount(0);
+  });
+
+  test('다른 브랜드 카드가 섞인 응답(조건을 모르는 서버)은 카드로 보이지 않고 실패로 안내한다', async ({ page }) => {
+    await reloadWithLibrary(page, '/archive?brandId=101', { status: 200, body: [{ jobId: 9001, brandId: 101 }, { jobId: 9004, brandId: 102 }] });
+    await expect(page.getByText('보관함을 불러오지 못했습니다.')).toBeVisible();
+    await expect(card(page, 9001)).toHaveCount(0);
+    await expect(page.getByTestId('library-select-all')).toBeDisabled();
+  });
+
+  test('조회 실패(500)와 조회 중을 빈 목록과 구분한다', async ({ page }) => {
+    await reloadWithLibrary(page, '/archive?brandId=101', { status: 500, body: { error: { code: 'INTERNAL', message: 'x', retryable: true } }, delayMs: 1_500 });
+    await expect(page.getByTestId('library-loading')).toBeVisible();
+    await expect(page.getByText('보관함을 불러오지 못했습니다.')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('library-add-card')).toHaveCount(0);
+  });
+
+  test('브랜드 사이를 앱 안에서 옮기면 각 브랜드 카드만 보이고 이전 선택 · 검색을 이어받지 않는다', async ({ page }) => {
+    await page.goto('/archive?brandId=101&mockScenario=m2-multi-brand');
+    await expect(card(page, 9001)).toBeVisible();
+    await page.getByTestId('library-card-select-9001').check();
+    await page.getByTestId('library-search').fill('세럼');
+    await pushRoute(page, '/archive?brandId=102&mockScenario=m2-multi-brand');
+    await expect(card(page, 9004)).toBeVisible();
+    await expect(card(page, 9001)).toHaveCount(0);
+    await expect(page.getByTestId('library-search')).toHaveValue('');
+    await expect(page.getByTestId('library-download')).toBeDisabled();
+    await pushRoute(page, '/archive');
+    for (const id of [9001, 9004]) await expect(card(page, id)).toBeVisible();
+    await expect(page.getByTestId('library-card-select-9001')).not.toBeChecked();
   });
 
   test('내 브랜드 목록에 없는 brandId — 「브랜드를 찾을 수 없습니다」, 새 작업 카드·카드 목록 없음', async ({ page }) => {
@@ -1256,7 +1315,7 @@ test('브랜드 보관함 [브랜드 정보] → 그 브랜드의 M2 · 전체 �
   await expect(page.getByTestId('library-brand-info')).toHaveCount(0);
   await page.goto('/archive?brandId=101');
   // 03_화면정의서 M1 [브랜드 정보] — 브랜드 이름 오른쪽, 12/3 최종 시안: 테두리 없는 회색 글자 + 화살표(h24) · 그 브랜드의 M2 링크
-  await expect(page.getByTestId('library-brand-scope-unavailable')).toBeVisible();
+  await expect(page.getByTestId('library-grid')).toHaveAttribute('data-scope', 'brand');
   const info = page.getByTestId('library-brand-info');
   await expect(info).toHaveText('브랜드 정보');
   await expect(info).toHaveAttribute('href', '/brand?brandId=101');
@@ -1402,15 +1461,17 @@ test('삭제(Mock 스위치) — 확인창 · 취소는 선택 유지 · 카드�
 });
 
 test('브랜드 보관함으로 앱 안에서 옮기면 캐시에 남은 전체 목록이 선택 · 전체선택 · 다운로드 · 삭제 대상으로 섞이지 않는다', async ({ page }) => {
-  await page.getByTestId('library-card-select-9003').check();
+  await page.getByTestId('library-card-select-9004').check();
   await expect(page.getByTestId('library-download')).toBeEnabled();
   // 새로고침 없이(같은 query cache) 브랜드 보관함으로 — Next 개발 라우터로 이동한다
   await page.evaluate(() => (window as unknown as { next: { router: { push: (href: string) => void } } }).next.router.push('/archive?brandId=101'));
   await expect(page.getByTestId('library-grid')).toHaveAttribute('data-scope', 'brand');
   await expect(page.getByTestId('library-download')).toBeDisabled();
   await expect(page.getByTestId('library-delete')).toBeDisabled();
-  await expect(page.getByTestId('library-select-all')).toBeDisabled();
+  await expect(card(page, 9004)).toHaveCount(0);
   await expect(page.getByTestId('library-selected-count-visible')).toHaveText('선택된 카드: 0개');
+  await page.getByTestId('library-select-all').check();
+  await expect(page.getByTestId('library-selected-count-visible')).toHaveText('선택된 카드: 3개');
 });
 
 // ─────────────────────────────────────────────────────────────────

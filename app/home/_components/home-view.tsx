@@ -36,7 +36,7 @@ import { HomeHeroMedia } from './home-hero-media';
 //     계약 배포 전이라 lib/brand/brand-order-release.ts 의 플래그가 false 이고, 켜지면 응답 순서를 그대로 쓴다(orderBrandsForDisplay).
 //   최근 작업: GET /library 의 저장 완료 카드(lib/home/view.ts). 상태는 모두 「완료」, 최근 변경 = savedAt.
 //     BE 회신(2026-11-30): H0 최근 작업(진행 중 포함)은 /library 가 아니라 신규 작업 목록 API 가 필요하다 — 계약 전이라 지금은 /library 를 그대로 쓴다.
-//   이동: 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=, 2026-11-30 확정). M1 목록은 브랜드별 조회 계약 전이라 「조회 준비 중」이다.
+//   이동: 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=, 2026-11-30 확정). M1 목록은 GET /library?brandId= 로 받는다.
 //     최근 작업 목록은 Figma 도 「표시 전용 · 클릭 없음」이다.
 //     [모든 브랜드 보기] → M0 · [새 브랜드 추가] → M2 신규 등록(셀러 1:N — F-ACC-02).
 //     최근 작업 목록은 표시 전용이다(F-ACC-09) — Figma 에 없는 [전체 보관함 보기]는 두지 않는다.

@@ -19,7 +19,7 @@ import { useBrandLogosQuery } from '@/lib/queries/pixlate';
 // presigned URL 은 만료되므로 이미지가 깨지면 워드마크로 바꿔 보인다(빈 칸·깨진 아이콘 금지).
 //
 // H0 카드는 카드 전체가 그 브랜드의 M1(/archive?brandId=)로 가는 링크다(F-ACC-02 브랜드 선택 — 2026-11-30 사용자 확정, href 를 넘길 때만).
-//   M1 은 브랜드별 보관함 조회 계약(GET /library 브랜드 조건) 전이라 그 브랜드 맥락·새 작업만 이어받고 목록은 「조회 준비 중」이다.
+//   M1 은 그 브랜드의 목록(GET /library?brandId=)과 새 작업을 이어받는다.
 // M0 카드(PM 12-02): 본문을 누르면 그 브랜드의 M1 — [정보 수정]이 있어 카드 전체를 링크로 감싸지 않고(링크 중첩 금지) 브랜드명 링크를
 // 카드 전체로 넓힌다. [정보 수정](그 브랜드 M2 · /brand?brandId=)은 그 위에 따로 놓여 누르거나 Tab 으로 갈 때 카드 이동이 섞이지 않는다.
 // M0 이동은 브랜드별 보관함 조회가 배포될 때 켠다(lib/library/brand-archive-release.ts) — 꺼져 있으면 href 를 넘기지 않아 본문은 이동하지 않는다.

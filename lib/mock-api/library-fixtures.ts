@@ -25,6 +25,7 @@ import type { ApiLibraryCard } from '@/lib/api/n6-schema';
 export const mockLibraryCards: ApiLibraryCard[] = [
   {
     jobId: 9001,
+    brandId: 101,
     productName: '비타민C 세럼',
     brandName: null,
     targetCountry: 'US',
@@ -35,6 +36,7 @@ export const mockLibraryCards: ApiLibraryCard[] = [
   },
   {
     jobId: 9002,
+    brandId: 101,
     productName: '비타민C 세럼',
     brandName: null,
     targetCountry: 'JP',
@@ -45,6 +47,7 @@ export const mockLibraryCards: ApiLibraryCard[] = [
   },
   {
     jobId: 9003,
+    brandId: 101,
     productName: '비타민C 세럼',
     brandName: null,
     targetCountry: 'US',
@@ -55,6 +58,7 @@ export const mockLibraryCards: ApiLibraryCard[] = [
   },
   {
     jobId: 9004,
+    brandId: 102,
     productName: '히알루론산 토너',
     brandName: null,
     targetCountry: 'AE',
