@@ -17,7 +17,7 @@
 import type { ApiTextBlock } from '../api/n5-schema.ts';
 import type { AplusSpec } from './spec.ts';
 import { checkAplusModuleAgainstSpec } from './plan-adapter.ts';
-import { type AplusCompatibility, type AplusPublicId, type AplusPublicResult, type AplusPublicSignal, aplusPublicRenderInput } from './public-response.ts';
+import { type AplusCompatibility, type AplusPublicId, type AplusPublicResult, type AplusPublicSignal, aplusCheckCurrent, aplusPublicRenderInput } from './public-response.ts';
 import type { AplusReviewField, AplusReviewKey, AplusReviewModel, AplusReviewModule, AplusReviewSource } from './review.ts';
 import { aplusFieldPath } from './slot-assembly.ts';
 
@@ -112,7 +112,7 @@ export function buildAplusPublicReviewModel(
             textOrigin: t.rawTextOrigin,
             check: t.check,
             signals: t.signals,
-            signalsCurrent: t.check?.state === 'settled',
+            signalsCurrent: t.check?.state === 'settled' && aplusCheckCurrent(t.check),
             overflow: overflow && String(t.textSlotId) in overflow ? overflow[String(t.textSlotId)] : null,
             overflowForInput,
           },

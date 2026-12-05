@@ -18,6 +18,13 @@ import type { ApiDeliverable } from '@/lib/api/n6-schema';
 // 보조 키 pixlate:test:aplus-render = running 이면 모듈 render 를 채운다(A11 모양): 처음 두 번의 조회는 attempt.status=running ·
 //   result 는 이전 지문의 결과, 그 뒤에는 attempt 없음 · result 지문 = 지금 지문 · isCurrent true(재조회가 멈추는지 확인용).
 // 보조 키 pixlate:test:aplus-5a = on 이면 생략 자리 5 대신 5A 모듈(items 색 · 이미지만 있는 항목)을 싣는다(결과 판을 만들 때 한 번 읽는다).
+// 보조 키 pixlate:test:aplus-check(Q-S-1 칸 규칙 검사):
+//   missing = 모든 칸 check {state:missing} → 첫 확정 409 INVALID_STATE check_not_settled(blocks · registeredBlockIds 있음) →
+//             두 번의 조회 동안 in_progress → 그 뒤 settled(inputKey 있음) · 다음 확정은 통과
+//   empty   = check null(미연결) 그대로 · 첫 확정만 409 check_not_settled(blocks [] · registeredBlockIds [])
+//   failed  = 모든 칸 check {state:failed} — 확정을 막지 않는다
+// 보조 키 pixlate:test:aplus-signed(서명 URL): 이미지 url 을 조회마다 새 서명(?sig=<조회 번호>)의 상대 경로 /__mock-signed/... 로 준다.
+//   rotate = 첫 조회의 서명(sig=1)만 만료(403) · expired = 모든 서명이 만료. 키가 없으면 data URL 그대로.
 // 보조 키 pixlate:test:aplus-live-save = drop-<n> 이면 키가 있는 A+ PATCH 응답을 n 번 잃는다(서버에는 반영 · 기록된 뒤 — 결과 불명).
 //   drop-1 = 첫 전송만 유실(같은 키 재전송이 재생으로 확인) · drop-2 = 재전송까지 유실(재확인 실패).
 // ─────────────────────────────────────────────────────────────────
@@ -91,6 +98,42 @@ function createResult(): MockResult {
   return { ...r, omittedPositions: [], modules: [...r.modules.slice(0, 2), createMockAplus5AModule() as unknown as MockResult['modules'][number], { ...r.modules[2], displayOrder: 4 }] };
 }
 
+export const APLUS_CHECK_MOCK_FLAG_KEY = 'pixlate:test:aplus-check';
+export const APLUS_SIGNED_MOCK_FLAG_KEY = 'pixlate:test:aplus-signed';
+
+type MockCheckPhase = 'before' | 'registered' | 'done';
+let mockCheckPhase: MockCheckPhase = 'before';
+let mockCheckGets = 0;
+/** 칸 검사 스위치 — 조회 응답의 check 를 단계에 맞춰 바꾼다 */
+function withMockCheck(r: MockResult): MockResult {
+  const mode = readKey(APLUS_CHECK_MOCK_FLAG_KEY);
+  if (mode !== 'missing' && mode !== 'failed') return r;
+  let check: (t: { textSlotId: number }) => unknown;
+  if (mode === 'failed') check = (t) => ({ state: 'failed', inputKey: `ik-mock-${t.textSlotId}` });
+  else if (mockCheckPhase === 'before') check = () => ({ state: 'missing', inputKey: null });
+  else {
+    if (mockCheckPhase === 'registered') {
+      mockCheckGets += 1;
+      if (mockCheckGets > 2) mockCheckPhase = 'done';
+    }
+    check = mockCheckPhase === 'registered' ? () => ({ state: 'in_progress', inputKey: null }) : (t) => ({ state: 'settled', inputKey: `ik-mock-${t.textSlotId}` });
+  }
+  return { ...r, modules: r.modules.map((m) => ({ ...m, texts: m.texts.map((t) => ({ ...t, check: check(t) as never })) })) };
+}
+
+let mockSignedGets = 0;
+/** 서명 URL 스위치 — 같은 imageSlotId 라도 조회마다 새 서명 URL */
+function withMockSigned(r: MockResult): MockResult {
+  const mode = readKey(APLUS_SIGNED_MOCK_FLAG_KEY);
+  if (mode !== 'rotate' && mode !== 'expired') return r;
+  mockSignedGets += 1;
+  const sig = mockSignedGets;
+  return {
+    ...r,
+    modules: r.modules.map((m) => ({ ...m, images: m.images.map((im) => ({ ...im, url: `/__mock-signed/aplus-${im.imageSlotId}.svg?sig=${sig}` })) as never })),
+  };
+}
+
 let mockRenderGets = 0;
 /** render 스위치(running) — 모듈마다 지문 = moduleId · 글 칸 revision 합. 처음 두 번은 측정 중 */
 function withMockRender(r: MockResult): MockResult {
@@ -139,6 +182,17 @@ export function mockAplusConfirmRejection(): Response | null {
       { error: { code: 'ALL_SECTIONS_EXCLUDED', message: '모든 모듈이 제외되어 확정할 수 없습니다.', retryable: false, details: null, traceId: 'mock-aplus-confirm' } },
       { status: 409 },
     );
+  }
+  const checkMode = readKey(APLUS_CHECK_MOCK_FLAG_KEY);
+  if ((checkMode === 'missing' || checkMode === 'empty') && mockCheckPhase === 'before') {
+    const slotIds = current().modules.filter((m) => m.bucket === 'include').flatMap((m) => m.texts.map((t) => t.textSlotId));
+    mockCheckPhase = checkMode === 'missing' ? 'registered' : 'done';
+    mockCheckGets = 0;
+    const details =
+      checkMode === 'missing'
+        ? { reason: 'check_not_settled', blocks: slotIds.map((id) => ({ blockId: id, state: 'in_progress' })), registeredBlockIds: slotIds }
+        : { reason: 'check_not_settled', blocks: [], registeredBlockIds: [] };
+    return HttpResponse.json({ error: { code: 'INVALID_STATE', message: '규칙 검사가 끝나지 않았습니다.', retryable: false, details, traceId: 'mock-aplus-confirm' } }, { status: 409 });
   }
   const requiredEmpty = /^required-empty:(\d+)$/.exec(readKey(APLUS_LIVE_CONFIRM_FLAG_KEY) ?? '');
   if (requiredEmpty) {
@@ -252,11 +306,20 @@ function mergeMockLayout(saved: MockLayout | null, patch: unknown): MockLayout |
   return box === null && fontScale === null ? null : { box, fontScale };
 }
 
+const MOCK_SIGNED_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800"><rect width="1200" height="800" fill="#cddce8"/></svg>';
+
 export const aplusLiveHandlers = [
+  // 서명 URL Mock 이미지 — 만료된 서명은 403
+  http.get('/__mock-signed/:name', ({ request }) => {
+    const mode = readKey(APLUS_SIGNED_MOCK_FLAG_KEY);
+    const sig = Number(new URL(request.url).searchParams.get('sig'));
+    if (mode === 'expired' || (mode === 'rotate' && sig <= 1)) return new HttpResponse('expired', { status: 403 });
+    return new HttpResponse(MOCK_SIGNED_SVG, { status: 200, headers: { 'content-type': 'image/svg+xml' } });
+  }),
   http.get('/jobs/:jobId/aplus', ({ params }) => {
     if (params.jobId !== MOCK_JOB_ID) return err(404, 'NOT_FOUND', 'job not found');
     if (mockAplusLiveMode() !== 'enabled') return HttpResponse.json({ resultId: null, omittedPositions: [], modules: [] });
-    return HttpResponse.json(withMockRender(withMockAutoResult(current())));
+    return HttpResponse.json(withMockSigned(withMockCheck(withMockRender(withMockAutoResult(current())))));
   }),
 
   http.patch('/jobs/:jobId/aplus/text-slots/:textSlotId', async ({ params, request }) => {

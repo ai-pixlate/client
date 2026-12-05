@@ -547,3 +547,123 @@ test('11. 재확인마저 결과 불명 — 저장 실패로 끝내고 이력에
   expect(sent[2].body).toEqual({ revision: 2, text: '+ Pore care 2' });
   await expect(page.getByTestId(`aplus-review-save-error-${key}`)).toHaveCount(0);
 });
+
+// ── Q-S-1 칸 규칙 검사 · 서명 URL (Mock) ──
+const CHECK_KEY = 'pixlate:test:aplus-check';
+const confirmUrl = `/jobs/${MOCK_JOB_ID}/confirm`;
+
+/** 7A 빈 필수 칸을 채워 FE 막힘을 없앤다 */
+async function fillRequired(page: Page) {
+  const empty = 'aplus:m7103/t7222';
+  await page.getByTestId(`aplus-review-editor-${empty}`).fill('Our Story');
+  const filled = slotPatch(page, 7222);
+  await page.getByTestId(`aplus-review-confirm-${empty}`).click();
+  await filled;
+}
+
+/** [저장하러 가기] → 확인창이 뜨면 계속 */
+async function pressConfirm(page: Page) {
+  await page.getByTestId('aplus-review-save').click();
+  const cont = page.getByTestId('n5-review-continue');
+  if (await cont.isVisible({ timeout: 3000 }).catch(() => false)) await cont.click();
+}
+
+test('14. Q-S-1 미등록(missing) — 버튼은 열려 있고 확정 409 check_not_settled → 재조회로 진행 중 차단 → 끝나면 풀려 확정된다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  const confirms: number[] = [];
+  page.on('response', (r) => {
+    if (r.request().method() === 'POST' && new URL(r.url()).pathname === confirmUrl) confirms.push(r.status());
+  });
+  await openLiveN5(page, { [CHECK_KEY]: 'missing' });
+  await fillRequired(page);
+  // 미등록만으로는 FE 가 막지 않는다(확정 요청이 서버 등록 경로)
+  await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/);
+  await pressConfirm(page);
+  // 409 → 결과 판 재조회 → in_progress 칸이 확정을 막는다 · 오류 안내 없음
+  await expect(page.getByTestId('aplus-review-save')).toHaveAttribute('data-blocked', /judging/, { timeout: 10_000 });
+  expect(confirms).toEqual([409]);
+  await expect(page.getByTestId('aplus-live-confirm-error')).toHaveCount(0);
+  // 2초 재조회로 settled 가 되면 풀린다
+  await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/, { timeout: 15_000 });
+  await pressConfirm(page);
+  await expect(page.getByTestId('aplus-live-result')).toBeVisible({ timeout: 30_000 });
+  expect(confirms).toEqual([409, 200]);
+});
+
+test('15. Q-S-1 409 check_not_settled 의 blocks · registeredBlockIds 가 빈 배열 — 재조회만 하고 막거나 오류를 지어내지 않는다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  const gets: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && new URL(r.url()).pathname === `/jobs/${MOCK_JOB_ID}/aplus`) gets.push(r.url());
+  });
+  await openLiveN5(page, { [CHECK_KEY]: 'empty' });
+  await fillRequired(page);
+  const before = gets.length;
+  const rejected = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === confirmUrl && r.status() === 409);
+  await pressConfirm(page);
+  await rejected;
+  await expect.poll(() => gets.length).toBeGreaterThan(before);
+  // check null(미연결) 그대로 — 검사 진행 중으로 막지 않고 통과로도 단정하지 않는다
+  await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/);
+  await expect(page.getByTestId('aplus-live-confirm-error')).toHaveCount(0);
+  await pressConfirm(page);
+  await expect(page.getByTestId('aplus-live-result')).toBeVisible({ timeout: 30_000 });
+});
+
+test('16. Q-S-1 검사 실패(failed) — 확정을 막지 않는다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await openLiveN5(page, { [CHECK_KEY]: 'failed' });
+  await fillRequired(page);
+  await expect(page.getByTestId('aplus-review-save')).not.toHaveAttribute('data-blocked', /.+/);
+  await pressConfirm(page);
+  await expect(page.getByTestId('aplus-live-result')).toBeVisible({ timeout: 30_000 });
+});
+
+test('17. 서명 URL — 만료(403)되면 다시 받아 같은 imageSlotId 의 새 URL 을 쓰고, 그 뒤로는 재조회를 반복하지 않는다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  const gets: number[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && new URL(r.url()).pathname === `/jobs/${MOCK_JOB_ID}/aplus`) gets.push(Date.now());
+  });
+  await openLiveN5(page, { 'pixlate:test:aplus-signed': 'rotate' });
+  const img = page.getByTestId('aplus-review-canvas-2').locator('img[data-aplus-image="image"]');
+  await expect(img).toHaveAttribute('src', /\/__mock-signed\/aplus-7301\.svg\?sig=([2-9]|\d{2,})$/, { timeout: 20_000 });
+  expect(await img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(1200);
+  const settled = gets.length;
+  await page.waitForTimeout(12_000);
+  expect(gets.length).toBe(settled);
+});
+
+test('18. 서명 URL — 서버가 계속 만료된 URL 을 주어도 무한 재조회하지 않는다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  const gets: number[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && new URL(r.url()).pathname === `/jobs/${MOCK_JOB_ID}/aplus`) gets.push(Date.now());
+  });
+  await openLiveN5(page, { 'pixlate:test:aplus-signed': 'expired' });
+  await page.waitForTimeout(3000);
+  const early = gets.length;
+  await page.waitForTimeout(22_000);
+  // 이미지 오류 한 번에 다시 받기 한 번(10초 간격 제한) — 새 URL 도 실패하면 거기서 멈춘다
+  expect(gets.length - early).toBeLessThanOrEqual(1);
+});
+
+test('19. A+ N6 최종 렌더 실패(retryable=false) — 부분 산출물 · [다시 시도] 없음 · [중단] → A+ N5 복귀', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  // 원본 N6 Mock 스크립트 그대로(e2e/n6-recovery.spec.ts) — 확정 200 이 failed · RENDER_INPUT_INVALID · retryable=false
+  await page.addInitScript(() => {
+    (globalThis as Record<string, unknown>).__pixlateMockN6RenderScript = ['input-invalid'];
+  });
+  await openLiveN5(page, {});
+  await fillRequired(page);
+  await pressConfirm(page);
+  await expect(page.getByTestId('aplus-live-result')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('n6-render-error')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('n6-render-retry')).toHaveCount(0);
+  await expect(page.getByTestId('n6-render-retry-unavailable')).toBeVisible();
+  // 최종 실패 뒤 부분 산출물을 보이지 않는다
+  await expect(page.getByTestId('n6-final-preview')).toHaveCount(0);
+  await page.getByTestId('n6-render-abort').click();
+  await expect(page.getByTestId('aplus-live-review')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('n6-render-error')).toHaveCount(0);
+});

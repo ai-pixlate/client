@@ -42,7 +42,7 @@ import {
   replaceAplusTextSlot,
 } from '@/lib/aplus/live-review';
 import { aplusTextOverlaps } from '@/lib/aplus/overlap';
-import { type AplusPublicModule, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
+import { type AplusPublicModule, aplusCheckBlocksConfirm, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
 import { type AplusLayoutAdjust, type AplusReviewField, type AplusReviewKey, type AplusReviewModule, aplusRequiredEmptyFields, applyAplusTextEdits } from '@/lib/aplus/review';
 import { type AplusSlotLayout, type AplusSlotLayoutPatch, checkAplusSlotBox, planAplusSlotSave } from '@/lib/aplus/slot-save';
@@ -227,15 +227,19 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const refetchForImage = useCallback(() => void queryClient.invalidateQueries({ queryKey: pixlateKeys.aplusResult(jobId) }), [queryClient, jobId]);
   const { result, onImageError } = useStableAplusImages(parsedResult, refetchForImage);
   const translatedScrollRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = translatedScrollRef.current;
     if (!el) return;
-    // img error 는 버블링하지 않아 캡처 단계에서 받는다
+    // img error 는 버블링하지 않아 캡처 단계에서 받는다. 받기 전에 이미 실패한 img(complete · 크기 0)도 같이 본다(한 URL 한 번 — 훅이 거른다)
     const handle = (e: Event) => {
       const src = e.target instanceof HTMLImageElement ? e.target.getAttribute('src') : null;
       if (src) onImageError(src);
     };
     el.addEventListener('error', handle, true);
+    for (const img of el.querySelectorAll<HTMLImageElement>('img[data-aplus-image]')) {
+      const src = img.getAttribute('src');
+      if (src && img.complete && img.naturalWidth === 0) onImageError(src);
+    }
     return () => el.removeEventListener('error', handle, true);
   });
   const compatibility = useMemo(() => checkAplusRenderCompatibility(readAplusJobVersions((job as { aplus?: unknown }).aplus ?? null), RENDER_BUNDLE), [job]);
@@ -444,7 +448,8 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
 
   const fieldsOf = (slot: number) => review?.modules.find((m) => m.slot === slot)?.fields ?? [];
   const includedRenders = renders.filter((r) => !excludedSlots.has(r.review.slot));
-  const judgingCount = includedRenders.flatMap((r) => r.review.fields).filter((f) => f.server?.check?.state === 'in_progress').length;
+  // Q-S-1 — 칸 규칙 검사 진행 중만 막는다(실패 · 미연결 null · 미등록은 막지 않음 — 미등록은 확정 요청에 서버가 409 check_not_settled 로 막는다)
+  const judgingCount = includedRenders.flatMap((r) => r.review.fields).filter((f) => aplusCheckBlocksConfirm(f.server?.check)).length;
 
   const layoutPlanOf = (r: LiveModuleRender, f: AplusReviewField, withText: boolean) => {
     const draft = layoutDrafts.get(f.key);
@@ -800,8 +805,11 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
         return;
       }
       if (parsed && isCheckNotSettledError(parsed)) {
+        // Q-S-1 — 서버가 이 확정 요청으로 검사를 등록했다(details.blocks · registeredBlockIds 는 빈 배열일 수 있어 읽지 않는다).
+        // 오류 안내 없이 결과 판을 다시 받아 칸 상태 · 버튼을 갱신한다. 받는 동안 확정 잠금(저장하는 중…)을 유지한다(원본 규격과 같다)
+        setConfirmError(null);
         void queryClient.invalidateQueries({ queryKey: pixlateKeys.n5Blocks(jobId) });
-        void refetchResult();
+        await queryClient.refetchQueries({ queryKey: pixlateKeys.aplusResult(jobId), exact: true }).catch(() => undefined);
         return;
       }
       const emptySlotIds = readAplusRequiredSlotsEmpty(parsed);

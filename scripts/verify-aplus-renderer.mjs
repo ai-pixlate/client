@@ -36,7 +36,7 @@ import { resolveAplusDesignText } from '../lib/aplus/design.ts';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_DESIGN_VERSION, APLUS_RENDERER_VERSION, findAplusDesignFile } from '../lib/aplus/design-source.ts';
 import { APLUS_DESIGN_FILES } from '../lib/aplus/design/design-files.generated.ts';
 import { aplusBaseFontSizes, aplusBundleId, aplusLayoutAdjustUnsupported, aplusSpecIssueField, applyAplusSellerLayouts, collectAplusImageResults, collectAplusInternalRenderResult, collectAplusTextMeasures, parseAplusFontSizePx, prepareAplusInternalRender } from '../lib/aplus/internal-render.ts';
-import { aplusRenderPolling, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions, aplusPublicRenderInput } from '../lib/aplus/public-response.ts';
+import { aplusCheckBlocksConfirm, aplusCheckCurrent, aplusCheckPolling, aplusRenderPolling, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions, aplusPublicRenderInput } from '../lib/aplus/public-response.ts';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel, parseAplusApiMock } from '../lib/aplus/public-review.ts';
 import { APLUS_PLACEHOLDER, APLUS_PROVISIONAL_LINE_HEIGHT, APLUS_PROVISIONAL_THEME, APLUS_PROVISIONAL_WEIGHT } from '../lib/aplus/provisional-style.ts';
 
@@ -702,6 +702,14 @@ console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) �
   check('render.attempt 읽기(status · inputFingerprint) · 없으면 null', r1.modules[1].render.attempt.status === 'running' && r1.modules[1].render.attempt.inputFingerprint === 'fp-mock-301-c' && r1.modules[0].render.attempt === null && r1.modules[0].render.hasAttempt === false);
   check('result 지문 = 지금 지문이면 지금 결과 · 다르면 이전 결과(overflowForInput)', head.server.overflowForInput === true && g3.fields[2].server.overflowForInput === false && r1.modules[1].render.resultMatchesInput === false);
   check('attempt pending · running 이면 재조회 · 그 밖(없음 · 끝남)은 멈춤', aplusRenderPolling(r1) === true && aplusRenderPolling(parseAplusPublicResult({ ...m1.aplus, modules: [m1.aplus.modules[0]] })) === false && aplusRenderPolling(parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], render: { ...m1.aplus.modules[0].render, attempt: { status: 'pending', inputFingerprint: 'x' } } }] })) === true && aplusRenderPolling(parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], render: { ...m1.aplus.modules[0].render, attempt: { status: 'failed', inputFingerprint: 'x' } } }] })) === false && aplusRenderPolling(null) === false);
+  // Q-S-1 — 칸 규칙 검사: 진행 중만 확정을 막는다 · 실패 허용 · 미연결(null)·미등록(missing·outdated)은 FE 가 막지 않는다(서버 409)
+  {
+    const C = (state, inputKey = null) => ({ state, rawState: state, inputKey });
+    check('Q-S-1 확정 차단 = in_progress 뿐', aplusCheckBlocksConfirm(C('in_progress')) && !aplusCheckBlocksConfirm(C('failed', 'k')) && !aplusCheckBlocksConfirm(C('missing')) && !aplusCheckBlocksConfirm(C('outdated', 'old')) && !aplusCheckBlocksConfirm(C('settled', 'k')) && !aplusCheckBlocksConfirm(null));
+    check('Q-S-1 현재 결과 = settled·failed + inputKey 있음(없으면 어느 입력인지 몰라 현재로 보지 않음) · null 은 통과 아님', aplusCheckCurrent(C('settled', 'k')) && aplusCheckCurrent(C('failed', 'k')) && !aplusCheckCurrent(C('settled')) && !aplusCheckCurrent(C('outdated', 'old')) && !aplusCheckCurrent(null));
+    const withCheck = (bucket, state) => parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], bucket, render: null, texts: m1.aplus.modules[0].texts.map((t, i) => ({ ...t, check: i === 0 ? { state, inputKey: null } : t.check })) }] });
+    check('Q-S-1 포함 모듈 칸이 진행 중이면 재조회 · 제외 모듈 · 끝난 상태는 멈춤', aplusCheckPolling(withCheck('include', 'in_progress')) === true && aplusCheckPolling(withCheck('exclude', 'in_progress')) === false && aplusCheckPolling(withCheck('include', 'missing')) === false && aplusCheckPolling(null) === false);
+  }
   check('render 시도 상태는 검수 모델에 그대로(확정 판단에 쓰지 않음)', g3.server.renderAttemptStatus === 'running' && g2.server.renderAttemptStatus === null);
   // 이미지(A11) — fieldPath · aiFit · cutout 문자열
   const img2 = built2.model.elements.find((e) => e.kind === 'image');

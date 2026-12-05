@@ -343,6 +343,28 @@ export function aplusRenderPolling(result: AplusPublicResult | null): boolean {
   return !!result?.modules.some((m) => (APLUS_RENDER_POLLING_STATUSES as readonly string[]).includes(m.render?.attempt?.status ?? ''));
 }
 
+/**
+ * 칸 규칙 검사(Q-S-1) — 확정을 막는 것은 「진행 중」(in_progress)뿐이다(FE 버튼 기준 · 원본 규격 N5 와 같다).
+ * - failed(검사 최종 실패)는 막지 않는다. check null(칸 검사 미연결)은 통과도 차단도 아니다.
+ * - missing · outdated(현재 문구 결과 미등록)는 버튼을 막지 않는다 — 확정 요청이 서버의 등록 경로이고, 서버가 409 check_not_settled 로
+ *   막는다. FE 는 그 응답에 결과 판을 다시 받아 in_progress 를 보고 막는다(버튼을 먼저 막으면 등록 요청이 나가지 않는다).
+ * - 현재 문구와의 일치는 서버가 state 로 판단한다(inputKey 는 불투명 — FE 가 문구로 키를 만들지 않는다). settled · failed 인데 inputKey 가
+ *   없으면 어느 입력의 결과인지 알 수 없어 현재 결과로 보지 않는다(aplusCheckCurrent).
+ */
+export function aplusCheckBlocksConfirm(check: AplusPublicCheck | null | undefined): boolean {
+  return check?.state === 'in_progress';
+}
+
+/** 현재 문구의 검사 결과인가 — settled · failed 이고 inputKey 가 있을 때만 */
+export function aplusCheckCurrent(check: AplusPublicCheck | null | undefined): boolean {
+  return (check?.state === 'settled' || check?.state === 'failed') && check.inputKey !== null;
+}
+
+/** 포함 모듈의 칸 검사가 진행 중이면 재조회한다(끝나면 멈춘다 — 원본 규격 N5 의 2초 추적과 같다) */
+export function aplusCheckPolling(result: AplusPublicResult | null): boolean {
+  return !!result?.modules.some((m) => m.bucket === 'include' && m.texts.some((t) => aplusCheckBlocksConfirm(t.check)));
+}
+
 function readModule(v: unknown, i: number, issues: string[]): AplusPublicModule | null {
   if (!isObj(v) || !isId(v.moduleId)) {
     issues.push(`modules[${i}]: moduleId 없음 — 읽지 않음`);

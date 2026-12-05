@@ -40,11 +40,15 @@ export function useStableAplusImages(result: AplusPublicResult | null, refetch: 
   }, [result, shown]);
 
   const lastRefetchRef = useRef(0);
-  /** 이미지 load 실패(캡처 단계 error) — 그 URL 의 슬롯을 다시 받을 대상으로 두고 결과 판을 다시 조회한다 */
+  // 한 URL 의 실패는 한 번만 처리한다 — 서버가 같은(만료된) URL 을 다시 주어도 재조회를 반복하지 않는다
+  const reportedRef = useRef(new Set<string>());
+  /** 이미지 load 실패(캡처 단계 error · 이미 실패한 채 붙은 img) — 그 URL 의 슬롯을 다시 받을 대상으로 두고 결과 판을 다시 조회한다 */
   const onImageError = useCallback(
     (src: string) => {
+      if (reportedRef.current.has(src)) return;
       const key = [...shown].find(([, v]) => v.url === src)?.[0];
       if (!key) return;
+      reportedRef.current.add(src);
       setEpochs((prev) => new Map(prev).set(key, (prev.get(key) ?? 0) + 1));
       const now = Date.now();
       if (now - lastRefetchRef.current < REFETCH_GAP_MS) return;

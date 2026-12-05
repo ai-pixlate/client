@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { focusManager, notifyManager, onlineManager, useQueries, useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { getAuthEpoch } from '@/lib/auth/session-store';
-import { aplusRenderPolling, parseAplusPublicResult } from '@/lib/aplus/public-response';
+import { aplusCheckPolling, aplusRenderPolling, parseAplusPublicResult } from '@/lib/aplus/public-response';
 import { AuthRecoveryError, AuthSessionChangedError } from '@/lib/auth/authorized-request';
 
 import {
@@ -1077,9 +1077,12 @@ export function useSaveJobMutation(jobId: string) {
 export const APLUS_RENDER_POLL_MS = 2000;
 
 /**
- * GET /jobs/{jobId}/aplus. pollRender(실사용 N5) — 어느 모듈이든 render.attempt.status 가 pending · running 이면 2초마다 다시 받는다
+ * GET /jobs/{jobId}/aplus. pollRender(실사용 N5) — 어느 모듈이든 render.attempt.status 가 pending · running 이거나
+ * 포함 모듈의 칸 규칙 검사가 in_progress(aplusCheckPolling · Q-S-1)면 2초마다 다시 받는다
  * (lib/aplus/public-response.ts aplusRenderPolling). 끝난 상태 · 오류 · 화면 이탈(구독 해제)이면 멈춘다. 확정 판단에는 쓰지 않는다
  */
+const needsAplusPoll = (r: ReturnType<typeof parseAplusPublicResult>) => aplusRenderPolling(r) || aplusCheckPolling(r);
+
 export function useAplusResultQuery(jobId: string, enabled: boolean, options: { pollRender?: boolean } = {}) {
   return useQuery({
     queryKey: pixlateKeys.aplusResult(jobId),
@@ -1087,7 +1090,7 @@ export function useAplusResultQuery(jobId: string, enabled: boolean, options: { 
     enabled,
     refetchInterval: options.pollRender
       ? (query: { state: { data?: unknown; error?: unknown } }) =>
-          query.state.error == null && query.state.data !== undefined && aplusRenderPolling(parseAplusPublicResult(query.state.data)) ? APLUS_RENDER_POLL_MS : false
+          query.state.error == null && query.state.data !== undefined && needsAplusPoll(parseAplusPublicResult(query.state.data)) ? APLUS_RENDER_POLL_MS : false
       : false,
   });
 }
