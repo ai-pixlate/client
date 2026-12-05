@@ -63,7 +63,7 @@ import {
 import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 import { authHandlers } from './auth-handlers';
 import { m2BrandHandlers } from './m2-brand-handlers';
-import { aplusLiveHandlers, mockAplusChannelRejection, mockAplusChannelRow, mockAplusConfirmRejection, mockAplusJobOverride } from './aplus-live-handlers';
+import { aplusLiveHandlers, mockAplusChannelRejection, mockAplusChannelRow, mockAplusConfirmRejection, mockAplusDeliverables, mockAplusJobOverride } from './aplus-live-handlers';
 import type { ApiJob, ApiJobAsyncTaskItem, ApiTextBlock } from '@/lib/api/n5-schema';
 import type { ApiAcceptedTask, ApiAnalysisProgress, ApiJobPatch, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
 import type {
@@ -2412,7 +2412,8 @@ export const handlers = [
     const renderDone = isN6RenderDone();
     const response: ApiDeliverableList = {
       // 결과 이미지는 그 최종 렌더를 등록한 순간의 서버 block snapshot 으로 만든다(고정 fixture 가 아니다)
-      deliverables: renderDone ? mockN6DeliverablesFromSnapshot() : [],
+      // A+ 실사용 Mock(enabled)이면 포함 모듈당 970×300 PNG(lib/msw/aplus-live-handlers.ts)
+      deliverables: renderDone ? (mockAplusDeliverables() ?? mockN6DeliverablesFromSnapshot()) : [],
       components: renderDone
         ? mockN6Components
         : mockN6Components.map((c) => ({ ...c, status: 'pending', isGenerated: false, isActive: false })),

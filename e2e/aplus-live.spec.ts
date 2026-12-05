@@ -49,6 +49,15 @@ async function fillN1WithAplus(page: Page) {
   await expect(specs.nth(2)).toBeDisabled();
 }
 
+/** N1 A+ 선택 → N5 A+ 검수까지 */
+async function openAplusReview(page: Page) {
+  await fillN1WithAplus(page);
+  await submitN1WithoutSalesSite(page);
+  await expect(page.getByRole('button', { name: '이대로 진행' })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: '이대로 진행' }).click();
+  await expect(page.getByTestId('aplus-live-review')).toBeVisible({ timeout: 30_000 });
+}
+
 function recordJobPatches(page: Page) {
   const bodies: Record<string, unknown>[] = [];
   page.on('request', (r) => {
@@ -167,7 +176,7 @@ test('3. N1 A+ 선택 → N5 A+ 모듈 검수: 조회 · 문구 저장 · 모듈
   await expect(page.getByTestId('aplus-live-confirm-error')).toContainText('최신 내용을 다시 불러왔으니');
 });
 
-test('5. 배치 조정 저장 · 미저장 번역문 확인창 · 확정 → A+ 결과 화면(산출물 요청 없음)', async ({ page }) => {
+test('5. 배치 조정 저장 · 미저장 번역문 확인창 · 확정 → A+ 결과 화면(원본 N6 흐름 · 모듈 PNG · csv/images 내보내기)', async ({ page }) => {
   test.info().setTimeout(test.info().timeout + 60_000);
   await withKeys(page, { [LIVE_KEY]: 'enabled' });
   const calls: string[] = [];
@@ -217,14 +226,61 @@ test('5. 배치 조정 저장 · 미저장 번역문 확인창 · 확정 → A+ 
   await page.getByTestId('n5-review-continue').click();
   await confirmReq;
 
-  // N6 — A+ 결과 화면. 원본 N6 의 렌더 · 산출물 요청을 보내지 않는다
+  // N6 — 원본 N6 의 요청 · 상태 처리 그대로(BE #201 ④). 렌더 중에는 FE 렌더러 미리보기(최종 결과물 아님) · /preview 는 부르지 않는다
   await expect(page.getByTestId('aplus-live-result')).toBeVisible({ timeout: 30_000 });
+  const n6From = calls.length;
+  await expect(page.getByTestId('n6-render-preview')).toHaveAttribute('data-preview-state', 'aplus');
+  await expect(page.getByTestId('aplus-result-interim-notice')).toContainText('최종 결과물이 아닌 미리보기');
   for (const slot of [2, 3, 7]) await expect(page.getByTestId(`aplus-result-module-${slot}`)).toBeVisible();
-  for (const type of ['baked', 'images', 'csv']) await expect(page.getByTestId(`aplus-result-download-${type}`)).toBeDisabled();
-  await expect(page.getByTestId('aplus-result-row-html')).toContainText('준비 중');
-  await expect(page.getByTestId('aplus-result-save')).toBeDisabled();
-  await page.waitForTimeout(1500);
-  expect(calls.filter((c) => /\/(render|deliverables|export|download)(\/|$)|^POST .*\/save$/.test(c))).toEqual([]);
+  await expect(page.getByTestId('n6-pending-export')).toBeDisabled();
+  // 렌더 완료 → 포함 모듈당 970×300 PNG 한 장 · 서버 순서
+  const finalPreview = page.getByTestId('n6-final-preview');
+  await expect(finalPreview).toBeVisible({ timeout: 30_000 });
+  const pngs = finalPreview.locator('img');
+  await expect(pngs).toHaveCount(3);
+  expect(await pngs.evaluateAll((els) => els.map((el) => el.getAttribute('alt')))).toEqual(['A+ 모듈 1 결과 이미지', 'A+ 모듈 2 결과 이미지', 'A+ 모듈 3 결과 이미지']);
+  expect(await pngs.first().evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(970);
+  // 산출물 행 — 서버 components(csv · images). images 는 baked/ · images/ 를 담은 묶음(요청 값 아님) · HTML · PSD 는 준비 중
+  const panel = page.getByTestId('n6-export-panel');
+  await expect(panel).toContainText('baked/');
+  await expect(panel).toContainText('준비 중');
+  const exportReq = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/jobs/${MOCK_JOB_ID}/export`));
+  await page.getByTestId('n6-export-button').click();
+  expect(new Set((await exportReq).postDataJSON().components)).toEqual(new Set(['images', 'csv']));
+  expect(calls.slice(n6From).filter((c) => /\/preview(\/|$)/.test(c) && c.startsWith('GET'))).toEqual([]);
+  // FE 가 CSV · 파일 경로를 만들지 않는다 — 요청 경로는 원본 N6 계약 그대로
+  expect(calls.filter((c) => /\/(html|psd)(\/|$)/.test(c))).toEqual([]);
+});
+
+test('12. A11 렌더 상태 — pending · running 이면 2초마다 다시 받고 끝나면 멈춘다 · 이전 결과로 확정을 막지 않는다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await withKeys(page, { [LIVE_KEY]: 'enabled', 'pixlate:test:aplus-render': 'running' });
+  const gets: number[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && new URL(r.url()).pathname === `/jobs/${MOCK_JOB_ID}/aplus`) gets.push(Date.now());
+  });
+  await openAplusReview(page);
+  // Mock: 처음 두 번은 running → 세 번째에 끝남. 그 뒤로는 받지 않는다
+  await expect.poll(() => gets.length, { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+  const settled = gets.length;
+  await page.waitForTimeout(4500);
+  expect(gets.length).toBe(settled);
+  // 측정 진행 중 · 이전 결과만으로는 확정을 막지 않는다(막는 이유에 없음) — 7A 필수 칸만 막는다
+  await expect(page.getByTestId('aplus-review-save')).toHaveAttribute('data-blocked', 'required-empty');
+  // A11 이미지 — 서버 url 로 그린다(placeholder 아님)
+  await expect(page.getByTestId('aplus-review-canvas-2').locator('img[data-aplus-image="image"]')).toHaveAttribute('src', /^data:image\/svg\+xml/);
+});
+
+test('13. 5A(Mock 스위치) — items 색 · 이미지만 있는 항목 · 순서 그대로 그린다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await withKeys(page, { [LIVE_KEY]: 'enabled', 'pixlate:test:aplus-5a': 'on' });
+  await openAplusReview(page);
+  const canvas = page.getByTestId('aplus-review-canvas-5');
+  await expect(canvas).toBeVisible();
+  const titles = await canvas.locator('[data-aplus-render-root] [data-aplus-el^="text:items["]').allTextContents();
+  expect(titles.map((t) => t.trim())).toEqual(['Rose', 'Ivory', 'Mocha']);
+  await expect(canvas.locator('[data-aplus-render-root] [data-aplus-el="swatch:0"]')).toHaveAttribute('data-swatch-color', '#C9637A');
+  await expect(canvas.locator('img[data-aplus-image="items[1].image"]')).toHaveCount(1);
 });
 
 test('4. 스위치가 꺼져 있으면(disabled) A+ 응답을 부르지 않고 원본 규격 N5 다 — 사이즈 변경도 막힌다', async ({ page }) => {
