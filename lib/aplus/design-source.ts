@@ -29,5 +29,9 @@ export const APLUS_DESIGN_SOURCE = { version: current.designVersion, path: curre
 
 export const APLUS_DESIGN = JSON.parse(current.text) as AplusDesign;
 
-/** FE 렌더러(lib/aplus/layout.ts 배치 계산 + app/_components/aplus/aplus-module.tsx 그리기) 판. bundleId(FE 빌드 SHA)와 별개다 */
-export const APLUS_RENDERER_VERSION = 'aplus-renderer@fe-2026-11-30.1';
+/**
+ * FE 렌더러(lib/aplus/layout.ts 배치 계산 + app/_components/aplus/aplus-module.tsx 그리기) 판. bundleId(FE 빌드 SHA)와 별개다.
+ * 이름 형식은 aplus-renderer@fe-<날짜>.<순번>.
+ * fe-2026-12-05.1: 4B 전후 라벨 · 5A 항목 지원 확대(BE 요청). 이전 판 fe-2026-11-30.1.
+ */
+export const APLUS_RENDERER_VERSION = 'aplus-renderer@fe-2026-12-05.1';

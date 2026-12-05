@@ -149,7 +149,7 @@ check('항목별 null = 그 항목만 해제 · 생략 = 유지', JSON.stringify
 check('릴리스 범위: 실사용 · 자동 조판 · C-1 모두 false', APLUS_LIVE_SERVER_RELEASED === false && APLUS_AUTO_ADJUST_RELEASED === false && APLUS_SLOT_C1_RELEASED === false);
 
 console.log('\n[5] 측정 요청 검증(12/1 §3.3)');
-const BUNDLE = { specVersion: 'aplus-spec@2026-11-24.3', specSha256: 's'.repeat(64), designVersion: 'd1', designSha256: 'd'.repeat(64), compatibleSpecVersions: ['aplus-spec@2026-11-24.3'], rendererVersion: 'aplus-renderer@fe-2026-11-30.1', canvas: { width: 970, height: 300 }, bundleId: null };
+const BUNDLE = { specVersion: 'aplus-spec@2026-11-24.3', specSha256: 's'.repeat(64), designVersion: 'd1', designSha256: 'd'.repeat(64), compatibleSpecVersions: ['aplus-spec@2026-11-24.3'], rendererVersion: 'aplus-renderer@fe-2026-12-05.1', canvas: { width: 970, height: 300 }, bundleId: null };
 const REQ = (over = {}) => ({
   resultId: 1,
   moduleId: 2,

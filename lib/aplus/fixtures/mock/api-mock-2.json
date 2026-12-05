@@ -8,7 +8,7 @@
       "specSha256": "7bc20776c082eceb0cb2bbfa8d779ab9f1412ab2cff7cd0dca549bbf97c84014",
       "designVersion": "aplus-design@2026-11-30.1",
       "designSha256": "5bbdc5878404f410cd87bcb92dc6563b0c5c736cfed3ba446479b63e4c68f029",
-      "rendererVersion": "aplus-renderer@fe-2026-11-30.1"
+      "rendererVersion": "aplus-renderer@fe-2026-12-05.1"
     }
   },
   "aplus": {
@@ -155,7 +155,7 @@
             "taskId": "task-mock-201",
             "inputFingerprint": "fp-mock-201-b",
             "renderer": {
-              "rendererVersion": "aplus-renderer@fe-2026-11-30.1",
+              "rendererVersion": "aplus-renderer@fe-2026-12-05.1",
               "bundleId": "fe-0000000000000000000000000000000000000000",
               "rendererId": "aplus-html/mock+chromium-mock"
             },
@@ -266,7 +266,7 @@
             "taskId": "task-mock-300",
             "inputFingerprint": "fp-mock-301-a",
             "renderer": {
-              "rendererVersion": "aplus-renderer@fe-2026-11-30.1",
+              "rendererVersion": "aplus-renderer@fe-2026-12-05.1",
               "bundleId": "fe-0000000000000000000000000000000000000000",
               "rendererId": "aplus-html/mock+chromium-mock"
             },
