@@ -575,7 +575,7 @@ function FieldRow({
                 <CellFailureMessage kind="textOverlap" />
               </span>
             )}
-            {server && overflow && (renderIsCurrent !== true || dirty) && (
+            {server && overflow && (renderIsCurrent !== true || !server.overflowForInput || dirty) && (
               <p data-testid={`aplus-review-overflow-stale-${field.key}`} className="text-[11px] leading-[normal] text-[#999]">
                 {renderIsCurrent !== true ? '이전 서버 렌더 결과 기준' : '로컬 수정 전 서버 렌더 결과 기준'}
               </p>

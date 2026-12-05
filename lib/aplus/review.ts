@@ -64,8 +64,10 @@ export interface AplusReviewServerField {
   /** 칸 signals[] — check.state 가 settled 일 때만 최신 검사 결과다(signalsCurrent) */
   signals: AplusPublicSignal[];
   signalsCurrent: boolean;
-  /** render.result.overflow[textSlotId] — 결과가 없거나 이 칸 값이 없으면 null. 최신 여부는 모듈 render.isCurrent */
+  /** render.result.overflow[textSlotId] — 결과가 없거나 이 칸 값이 없으면 null. 최신 여부는 모듈 render.isCurrent · overflowForInput */
   overflow: boolean | null;
+  /** overflow 가 지금 입력(render.inputFingerprint)으로 잰 결과인가 — 아니면 이전 결과다(최신 판정으로 보지 않는다) */
+  overflowForInput: boolean;
 }
 
 /** 공개 응답 모듈의 서버 값 */
@@ -77,13 +79,15 @@ export interface AplusReviewServerModule {
   /** 서버 render.isCurrent 그대로(null = 모름) */
   renderIsCurrent: boolean | null;
   hasRenderResult: boolean;
+  /** 서버 render.attempt.status 그대로(없으면 null) — pending · running 이면 화면이 재조회한다. 확정 판단에 쓰지 않는다 */
+  renderAttemptStatus: string | null;
   /** FE 가 그리지 않는 사유(판 불일치 · 미확정 계약 · 칸 오류). null 이면 그린다 */
   renderBlocked: string | null;
-  /** 그리지 못한 이미지 칸(url·크기·appliedFit 없음) */
+  /** 그리지 못한 이미지 칸(url·크기·맞춤 없음 · 이미지 칸 아님 · 이 모듈에 없는 항목) */
   skippedImages: string[];
   /**
-   * 비어 있는 필수 이미지 칸(fieldPath) — 실제 작업 N5(tolerateEmptyRequired)에서만 채운다. 공개 응답 images[] 는 아직 늘 빈 배열이라
-   * (A11 미확정) 그 칸을 비운 채 그리고 모듈에 따로 알린다. 개발 화면은 지금처럼 규격 오류로 그리지 않는다(빈 배열)
+   * 비어 있는 필수 이미지 칸(fieldPath) — 실제 작업 N5(tolerateEmptyRequired)에서만 채운다. 서버가 그 칸 images[] 를 주지 않으면(A11 연결 전 ·
+   * 파일 없음) 그 칸을 비운 채 그리고 모듈에 따로 알린다. 개발 화면은 지금처럼 규격 오류로 그리지 않는다(빈 배열)
    */
   missingRequiredImages: string[];
   issues: string[];

@@ -10,8 +10,15 @@
  *   textOrigin = compressed|composed. 모르는 값(check.state 포함)은 임의로 해석하지 않는다 — null 로 두고 원래 문자열(raw…)을 남기며 문제로 알린다.
  * - state(서버가 본 정상·오류)와 bucket(셀러의 포함·제외)은 별개다. error 모듈을 제외로 바꾸지 않는다. 만들지 않은 자리(omittedPositions)와도 다르다.
  * - 칸 검사 상태 필드명은 BE 제안대로 `check.state` 다(`status` 는 읽지 않는다).
- * - render.attempt 는 내부 필드가 미확정이라 열어 보지 않는다(있는지만 안다).
- * - 이미지: appliedFit 만 렌더에 쓴다. aiFit 은 읽어 두기만 하고 다시 계산하지 않는다.
+ * - render(A11 — BE #201 회신): { inputFingerprint, attempt{status, inputFingerprint}, result{inputFingerprint, overflow}, isCurrent }.
+ *   result 는 그 지문으로 잰 마지막 결과다 — result.inputFingerprint 가 지금 inputFingerprint 와 같을 때만 지금 입력의 결과로 본다
+ *   (resultMatchesInput). attempt.status 가 pending · running 이면 재조회한다(aplusRenderPolling). 이 값들만으로 확정을 막지 않는다.
+ * - 이미지(A11): { imageSlotId, fieldPath, url, width, height, aiFit, cutout(none|done|failed) }. 칸 자리는 fieldPath 로 정한다.
+ *   width · height 는 파일 자체의 픽셀 크기다(템플릿 슬롯 크기가 아니다). 맞춤은 서버가 appliedFit 을 주면 그 값, 없으면 aiFit 을
+ *   렌더러의 기존 규칙(누끼 성공 PNG 는 contain — resolveAplusImageFit)으로 쓴다. 이미지 칸이 아니거나 이 모듈에 없는 항목의 이미지는
+ *   그리지 않는 칸으로 무시한다(skippedImages 에 남긴다). 제외 모듈의 이미지도 그대로 읽어 둔다(복원 때 다시 받지 않는다).
+ * - 5A 항목(A11 제안 — BE #201 회신): module.items = [{ itemIndex(0부터 · AI 항목 순서), color(#RRGGBB | null) }].
+ *   공개 조회 · 내부 측정 · 내부 렌더가 같은 목록을 쓴다. 5A 인데 items 가 없으면(서버 최종 필드 전) 그리지 않는다.
  * - 판(spec·design·renderer)은 작업 응답의 aplus 에서 온다(readAplusJobVersions). FE 렌더러 호환 여부(checkAplusRenderCompatibility)와
  *   서버의 render.isCurrent 는 별개다 — 판이 안 맞아도 isCurrent 를 바꾸지 않고, 맞지 않는 판을 현재 판으로 대체하지 않는다.
  *
@@ -43,8 +50,12 @@ export type AplusTextOrigin = (typeof APLUS_TEXT_ORIGINS)[number];
 export const APLUS_MODULE_BUCKETS = ['include', 'exclude'] as const;
 export type AplusModuleBucket = (typeof APLUS_MODULE_BUCKETS)[number];
 
-export const APLUS_CUTOUT_STATUSES = ['done', 'failed', 'not_requested'] as const;
+/** A11 cutout — none = 누끼 요청 없음 · done = 누끼 PNG · failed = 누끼 실패(원본 크롭) */
+export const APLUS_CUTOUT_STATUSES = ['none', 'done', 'failed'] as const;
 export type AplusCutoutStatus = (typeof APLUS_CUTOUT_STATUSES)[number];
+
+/** 서버 render.attempt.status 중 재조회할 값(그 밖의 값은 끝난 시도로 본다 — 진행률 · 완료를 지어내지 않는다) */
+export const APLUS_RENDER_POLLING_STATUSES = ['pending', 'running'] as const;
 
 export interface AplusPublicCheck {
   /** BE 제안 check.state — 5종 밖의 값이면 null(rawState 에 원래 값) */
@@ -85,17 +96,27 @@ export interface AplusPublicText {
 
 export interface AplusPublicImage {
   imageSlotId: AplusPublicId;
-  field: string;
+  /** 렌더 칸 이름 · 항목 번호 — fieldPath 에서 읽는다. 이미지 칸 경로가 아니면 null(그리지 않는 칸) */
+  field: string | null;
   itemIndex: number | null;
   fieldPath: string | null;
   url: string | null;
   sha256: string | null;
+  /** 파일 자체의 픽셀 크기(템플릿 슬롯 크기가 아니다) */
   width: number | null;
   height: number | null;
-  /** AI 제안 맞춤 — 표시·대조용. 렌더에 쓰지 않는다 */
+  /** AI 제안 맞춤 — appliedFit 이 없으면 렌더러가 이 값으로 정한다(누끼 성공은 contain) */
   aiFit: AplusFit | null;
+  /** 서버가 정한 맞춤(이전 제안 필드 — A11 목록에는 없다). 있으면 그대로 쓴다 */
   appliedFit: AplusFit | null;
-  cutout: { requested: boolean; status: AplusCutoutStatus | null };
+  /** 알려진 3종 밖이거나 없으면 null */
+  cutout: AplusCutoutStatus | null;
+}
+
+/** 5A 항목 — itemIndex(0부터) · color(#RRGGBB 또는 null) */
+export interface AplusPublicItem {
+  itemIndex: number;
+  color: string | null;
 }
 
 export interface AplusPublicRenderer {
@@ -112,11 +133,19 @@ export interface AplusPublicRenderResult {
   overflow: Record<string, boolean>;
 }
 
+export interface AplusPublicRenderAttempt {
+  /** 서버 문자열 그대로(pending · running 이면 재조회) */
+  status: string | null;
+  inputFingerprint: string | null;
+}
+
 export interface AplusPublicRender {
   inputFingerprint: string | null;
-  /** 내부 필드 미확정 — 있는지만 본다 */
   hasAttempt: boolean;
+  attempt: AplusPublicRenderAttempt | null;
   result: AplusPublicRenderResult | null;
+  /** result 가 지금 입력(inputFingerprint)으로 잰 결과인가 — 지문이 둘 다 있고 같을 때만 true */
+  resultMatchesInput: boolean;
   /** 서버 값 그대로(FE 가 판 호환 여부로 바꾸지 않는다). 없으면 null */
   isCurrent: boolean | null;
 }
@@ -138,6 +167,8 @@ export interface AplusPublicModule {
   mirror: boolean;
   texts: AplusPublicText[];
   images: AplusPublicImage[];
+  /** 5A 항목 목록. 응답에 없으면 null(빈 배열과 다르다) */
+  items: AplusPublicItem[] | null;
   render: AplusPublicRender | null;
   /** 이 모듈을 읽다 찾은 문제 */
   issues: string[];
@@ -219,34 +250,58 @@ function readText(v: unknown, i: number, issues: string[]): AplusPublicText | nu
   };
 }
 
+const IMAGE_PATH = /^(?:(image|mark)|items\[(\d+)\]\.image)$/;
+const COLOR = /^#[0-9A-Fa-f]{6}$/;
+
 function readImage(v: unknown, i: number, issues: string[]): AplusPublicImage | null {
   const where = `images[${i}]`;
   if (!isObj(v) || !isId(v.imageSlotId)) {
     issues.push(`${where}: imageSlotId 없음 — 읽지 않음`);
     return null;
   }
-  const itemIndex = index(v.itemIndex);
-  if (itemIndex === undefined || typeof v.field !== 'string') {
-    issues.push(`${where}: field·itemIndex 형식이 아님 — 읽지 않음`);
-    return null;
-  }
-  const c = isObj(v.cutout) ? v.cutout : {};
-  const cutoutStatus = oneOf(APLUS_CUTOUT_STATUSES, c.status);
-  if (v.cutout != null && !cutoutStatus) issues.push(`${where}.cutout.status ${JSON.stringify(c.status)} — 알려진 3종 밖`);
+  // 칸 자리는 fieldPath 로 정한다(A11). 이미지 칸 경로가 아니면 읽어 두되 그리지 않는다
+  const fieldPath = nonEmpty(v.fieldPath);
+  const m = fieldPath ? IMAGE_PATH.exec(fieldPath) : null;
+  if (!m) issues.push(`${where}: fieldPath ${JSON.stringify(v.fieldPath)} 는 이미지 칸이 아님 — 그리지 않음`);
+  const cutout = oneOf(APLUS_CUTOUT_STATUSES, v.cutout);
+  if (v.cutout != null && !cutout) issues.push(`${where}.cutout ${JSON.stringify(v.cutout)} — 알려진 3종 밖`);
   const pos = (n: unknown) => (typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : null);
   return {
     imageSlotId: v.imageSlotId,
-    field: v.field,
-    itemIndex,
-    fieldPath: nonEmpty(v.fieldPath),
+    field: m ? (m[1] ?? 'image') : null,
+    itemIndex: m && !m[1] ? Number(m[2]) : null,
+    fieldPath,
     url: nonEmpty(v.url),
     sha256: nonEmpty(v.sha256),
     width: pos(v.width),
     height: pos(v.height),
     aiFit: fit(v.aiFit),
     appliedFit: fit(v.appliedFit),
-    cutout: { requested: c.requested === true, status: cutoutStatus },
+    cutout,
   };
+}
+
+/** module.items(5A) — 응답에 없으면 null. 형식이 틀린 항목은 버리지 않고 모듈 문제로 알린다(그리지 않는다) */
+function readItems(v: unknown, issues: string[]): AplusPublicItem[] | null {
+  if (v === undefined || v === null) return null;
+  if (!Array.isArray(v)) {
+    issues.push('items 가 배열이 아님');
+    return [];
+  }
+  const out: AplusPublicItem[] = [];
+  v.forEach((it, i) => {
+    const itemIndex = isObj(it) ? index(it.itemIndex) : undefined;
+    if (!isObj(it) || typeof itemIndex !== 'number') {
+      issues.push(`items[${i}].itemIndex 형식이 아님`);
+      return;
+    }
+    if (!(it.color === null || (typeof it.color === 'string' && COLOR.test(it.color)))) {
+      issues.push(`items[${i}].color ${JSON.stringify(it.color)} — #RRGGBB 또는 null 이 아님`);
+      return;
+    }
+    out.push({ itemIndex, color: it.color as string | null });
+  });
+  return out;
 }
 
 function readRender(v: unknown, where: string, issues: string[]): AplusPublicRender | null {
@@ -255,6 +310,9 @@ function readRender(v: unknown, where: string, issues: string[]): AplusPublicRen
     issues.push(`${where}.render 형식이 아님`);
     return null;
   }
+  let attempt: AplusPublicRenderAttempt | null = null;
+  if (isObj(v.attempt)) attempt = { status: nonEmpty(v.attempt.status), inputFingerprint: nonEmpty(v.attempt.inputFingerprint) };
+  else if (v.attempt != null) issues.push(`${where}.render.attempt 형식이 아님`);
   let result: AplusPublicRenderResult | null = null;
   if (isObj(v.result)) {
     const r = v.result;
@@ -269,7 +327,20 @@ function readRender(v: unknown, where: string, issues: string[]): AplusPublicRen
     };
   } else if (v.result != null) issues.push(`${where}.render.result 형식이 아님`);
   if (typeof v.isCurrent !== 'boolean') issues.push(`${where}.render.isCurrent 없음 — 최신 여부를 모름`);
-  return { inputFingerprint: nonEmpty(v.inputFingerprint), hasAttempt: v.attempt != null, result, isCurrent: typeof v.isCurrent === 'boolean' ? v.isCurrent : null };
+  const inputFingerprint = nonEmpty(v.inputFingerprint);
+  return {
+    inputFingerprint,
+    hasAttempt: attempt !== null,
+    attempt,
+    result,
+    resultMatchesInput: inputFingerprint !== null && result?.inputFingerprint === inputFingerprint,
+    isCurrent: typeof v.isCurrent === 'boolean' ? v.isCurrent : null,
+  };
+}
+
+/** 지금 결과 판에 서버 측정이 진행 중(pending · running)인 모듈이 있는가 — 있으면 2초 간격으로 다시 받는다 */
+export function aplusRenderPolling(result: AplusPublicResult | null): boolean {
+  return !!result?.modules.some((m) => (APLUS_RENDER_POLLING_STATUSES as readonly string[]).includes(m.render?.attempt?.status ?? ''));
 }
 
 function readModule(v: unknown, i: number, issues: string[]): AplusPublicModule | null {
@@ -304,6 +375,7 @@ function readModule(v: unknown, i: number, issues: string[]): AplusPublicModule 
     mirror: v.mirror === true,
     texts,
     images,
+    items: readItems(v.items, own),
     render: readRender(v.render, 'module', own),
     issues: own,
   };
@@ -396,8 +468,6 @@ export function checkAplusRenderCompatibility(v: AplusJobVersions, bundle: Aplus
 
 // ---------------------------------------------------------------- 렌더 입력
 
-/** 미확정 계약이라 FE 가 그리지 않는 템플릿 */
-const BLOCKED_TEMPLATES: Record<string, string> = { '5A': '5A 스와치 color 운영 계약 미확정' };
 
 export interface AplusPublicRenderInput {
   module: AplusModuleValue;
@@ -415,20 +485,46 @@ export function aplusPublicRenderInput(
   /** acceptLayoutAdjust — 실제 작업 N5(BE 7b009f2 D6 계약 반영). 저장된 셀러 조정은 화면이 내부 렌더와 같은 규칙(applyAplusSellerLayouts)으로 적용한다. 기본 false — 개발 화면 그대로 */
   options: { acceptLayoutAdjust?: boolean } = {},
 ): { ok: true; value: AplusPublicRenderInput; skippedImages: string[] } | { ok: false; reason: string } {
-  const blocked = BLOCKED_TEMPLATES[m.template];
-  if (blocked) return { ok: false, reason: blocked };
+  // 5A 는 항목 색 목록(items)이 있어야 그린다 — 서버 최종 필드 전에는 그리지 않는다(빈 색으로 그리지 않음)
+  if (m.template === '5A' && m.items === null) return { ok: false, reason: '5A 항목 색(items) 미전달 — 서버 최종 필드 대기' };
+  const itemIssues = m.issues.filter((x) => x.startsWith('items'));
+  if (itemIssues.length > 0) return { ok: false, reason: `항목 목록 형식 — ${itemIssues.join(' / ')}` };
   const adjusted = options.acceptLayoutAdjust ? [] : m.texts.filter((t) => t.layoutAdjust !== null);
   if (adjusted.length > 0) return { ok: false, reason: `배치 조정(layoutAdjust) 계약 미확정 — ${adjusted.map((t) => aplusFieldPath(t.field, t.itemIndex)).join(', ')}` };
   const texts: AplusAssemblyText[] = m.texts.map((t) => ({ slotId: t.textSlotId, field: t.field, itemIndex: t.itemIndex, text: t.text }));
   const skippedImages: string[] = [];
+  // 항목 자리는 글 칸 · 항목 목록이 정한다 — 그 밖 항목의 이미지는 이 모듈이 그리지 않는 칸이다(새 항목을 만들지 않는다)
+  const declaredItems = new Set([...m.texts.flatMap((t) => (t.itemIndex === null ? [] : [t.itemIndex])), ...(m.items ?? []).map((it) => it.itemIndex)]);
   const images: AplusAssemblyImage[] = m.images.flatMap((im) => {
-    if (!im.url || !im.width || !im.height || !im.appliedFit) {
-      skippedImages.push(`${aplusFieldPath(im.field, im.itemIndex)}(${!im.appliedFit ? 'appliedFit 없음' : 'url·크기 없음'})`);
+    const where = im.fieldPath ?? String(im.imageSlotId);
+    if (im.field === null) {
+      skippedImages.push(`${where}(이미지 칸 아님)`);
       return [];
     }
-    return [{ slotId: im.imageSlotId, field: im.field, itemIndex: im.itemIndex, url: im.url, width: im.width, height: im.height, appliedFit: im.appliedFit, cutoutRequested: im.cutout.requested, cutoutDone: im.cutout.status === 'done' }];
+    if (im.itemIndex !== null && !declaredItems.has(im.itemIndex)) {
+      skippedImages.push(`${where}(이 모듈에 없는 항목)`);
+      return [];
+    }
+    const fitValue = im.appliedFit ?? im.aiFit;
+    if (!im.url || !im.width || !im.height || !fitValue) {
+      skippedImages.push(`${where}(${!fitValue ? '맞춤 없음' : 'url·크기 없음'})`);
+      return [];
+    }
+    return [
+      {
+        slotId: im.imageSlotId,
+        field: im.field,
+        itemIndex: im.itemIndex,
+        url: im.url,
+        width: im.width,
+        height: im.height,
+        ...(im.appliedFit ? { appliedFit: im.appliedFit } : { aiFit: fitValue }),
+        cutoutRequested: im.cutout === 'done' || im.cutout === 'failed',
+        cutoutDone: im.cutout === 'done',
+      },
+    ];
   });
-  const assembled = assembleAplusModule({ template: m.template, layout: m.layout, mode: m.mode, mirror: m.mirror }, texts, images);
+  const assembled = assembleAplusModule({ template: m.template, layout: m.layout, mode: m.mode, mirror: m.mirror }, texts, images, m.items ?? []);
   if (!assembled.ok) return { ok: false, reason: assembled.detail };
   return { ok: true, value: { module: assembled.value.module, resolve: assembled.value.resolve, textSlots: assembled.value.textSlots }, skippedImages };
 }

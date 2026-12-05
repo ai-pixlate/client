@@ -11,6 +11,7 @@ import { SignalRows } from '@/app/jobs/[jobId]/_components/n5/n5-section-status'
 import { UndoRedoControls, ZoomControls } from '@/app/jobs/[jobId]/_components/n5/n5-toolbar';
 import { N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS, isTypingTarget } from '@/app/jobs/[jobId]/_components/n5/use-n5-edit-session';
 import { SaveRecoveryNotice } from '@/app/jobs/[jobId]/_components/save-recovery-notice';
+import { useStableAplusImages } from './use-stable-aplus-images';
 import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_RENDERER_VERSION } from '@/lib/aplus/design-source';
 import { aplusVisualDiagnostics } from '@/lib/aplus/diagnostics';
@@ -213,14 +214,30 @@ export function buildLiveModel(
 /** 결과 판 · 저장 · 확정 */
 export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) {
   const queryClient = useQueryClient();
-  const resultQuery = useAplusResultQuery(jobId, true);
+  // 서버 측정(render.attempt)이 pending · running 이면 2초마다 다시 받는다 — 끝나거나 화면을 떠나면 멈춘다. 확정 판단에는 쓰지 않는다
+  const resultQuery = useAplusResultQuery(jobId, true, { pollRender: true });
   const blocksQuery = useN5BlocksQuery(jobId);
   const countriesQuery = useMasterCountriesQuery();
   const categoriesQuery = useMasterCategoriesQuery();
   const channelSpecsQuery = useMasterChannelSpecsQuery();
   const confirmMutation = useConfirmN5Mutation(jobId);
 
-  const result = useMemo(() => (resultQuery.data === undefined ? null : parseAplusPublicResult(resultQuery.data)), [resultQuery.data]);
+  const parsedResult = useMemo(() => (resultQuery.data === undefined ? null : parseAplusPublicResult(resultQuery.data)), [resultQuery.data]);
+  // 이미지 서명 URL — 같은 이미지면 보이는 URL 을 그대로 두고(재조회마다 다시 받지 않음), 받지 못하면 결과 판을 다시 조회한다
+  const refetchForImage = useCallback(() => void queryClient.invalidateQueries({ queryKey: pixlateKeys.aplusResult(jobId) }), [queryClient, jobId]);
+  const { result, onImageError } = useStableAplusImages(parsedResult, refetchForImage);
+  const translatedScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = translatedScrollRef.current;
+    if (!el) return;
+    // img error 는 버블링하지 않아 캡처 단계에서 받는다
+    const handle = (e: Event) => {
+      const src = e.target instanceof HTMLImageElement ? e.target.getAttribute('src') : null;
+      if (src) onImageError(src);
+    };
+    el.addEventListener('error', handle, true);
+    return () => el.removeEventListener('error', handle, true);
+  });
   const compatibility = useMemo(() => checkAplusRenderCompatibility(readAplusJobVersions((job as { aplus?: unknown }).aplus ?? null), RENDER_BUNDLE), [job]);
   const review = useMemo(
     () => (result ? buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, blocksQuery.data ?? null, { tolerateEmptyRequired: true, acceptLayoutAdjust: true, allowRendererOnlyMismatch: true }) : null),
@@ -862,7 +879,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
               />
             </div>
           </div>
-          <div data-testid="aplus-review-scroll-translated" className="pix-hover-scroll min-h-0 flex-1 overflow-auto px-12 pt-6 pb-24">
+          <div ref={translatedScrollRef} data-testid="aplus-review-scroll-translated" className="pix-hover-scroll min-h-0 flex-1 overflow-auto px-12 pt-6 pb-24">
             <div className="flex flex-col gap-4">
               {result.resultId === null && (
                 <p data-testid="aplus-live-no-result" className="text-[13px] text-[#707070]">

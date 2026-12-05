@@ -1,7 +1,8 @@
 /**
  * A+ 실사용 연결 Mock(lib/aplus/live-release.ts 의 Mock 스위치가 켜졌을 때만 lib/msw/aplus-live-handlers.ts 가 쓴다).
  * 실제 서버 응답 · 서버 ID · AI 결과 판이 아니다. 모양은 BE openapi(7b009f2) AplusResult · AplusModule · AplusTextSlot 그대로이고,
- * 서버가 아직 채우지 않는 값(모듈 render · images · 슬롯 check · signals)은 지금 서버처럼 null · 빈 배열로 둔다.
+ * 이미지는 A11 모양({imageSlotId, fieldPath, url, width, height, aiFit, cutout})으로 2A · 3A 에만 싣는다(7A 는 필수 이미지 없음 — 빈 칸 알림 확인용).
+ * 모듈 render · 슬롯 check · signals 는 지금 서버처럼 null · 빈 배열로 둔다(render 는 Mock 스위치가 있을 때만 핸들러가 채운다).
  * 문구는 FE API Mock(api-mock-1 · GS-02 에서 빌린 문구)에서 가져왔다. sourceBlockIds 는 N5 Mock /blocks(9101 · 9102)와 잇는다.
  */
 
@@ -44,6 +45,44 @@ const slot = (
   signals: [],
 });
 
+const mockSvg = (w: number, h: number, label: string, fill: string) =>
+  `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="${fill}"/><text x="50%" y="50%" font-family="sans-serif" font-size="${Math.round(h / 10)}" fill="#555" text-anchor="middle" dominant-baseline="middle">${label}</text></svg>`)}`;
+
+/** A11 이미지 — width · height 는 파일 자체의 픽셀 크기 */
+const image = (imageSlotId: number, fieldPath: string, w: number, h: number, aiFit: 'contain' | 'cover', cutout: 'none' | 'done' | 'failed', fill = '#e8e1d8') => ({
+  imageSlotId,
+  fieldPath,
+  url: mockSvg(w, h, `MOCK ${fieldPath}`, fill),
+  width: w,
+  height: h,
+  aiFit,
+  cutout,
+});
+
+/** 5A 모듈(Mock 스위치 pixlate:test:aplus-5a = on 일 때만 생략 자리 5 대신) — 색만 · 이미지만 · 둘 다 있는 항목 */
+export function createMockAplus5AModule() {
+  return {
+    moduleId: 7104,
+    position: 5,
+    displayOrder: 3,
+    state: 'ok',
+    bucket: 'include',
+    revision: 0,
+    template: '5A',
+    layout: 'default',
+    mode: null,
+    mirror: false,
+    texts: [slot(7231, 'headline', null, 1, 'Available Shades'), slot(7232, 'title', 0, 2, 'Rose'), slot(7233, 'title', 1, 3, 'Ivory'), slot(7234, 'title', 2, 4, 'Mocha')],
+    images: [image(7331, 'items[1].image', 64, 64, 'cover', 'none', '#f3e5d0'), image(7332, 'items[2].image', 64, 64, 'cover', 'none', '#6b4a3a')],
+    items: [
+      { itemIndex: 0, color: '#C9637A' },
+      { itemIndex: 1, color: null },
+      { itemIndex: 2, color: '#6B4A3A' },
+    ],
+    render: null,
+  };
+}
+
 /** 새 결과 판(깊은 복사) — 모듈 3개(정상 2 · 필수 칸이 빈 error 1) · 만들지 않은 자리 1 */
 export function createMockAplusResult() {
   return {
@@ -69,7 +108,7 @@ export function createMockAplusResult() {
           // 저장된 셀러 배치(글자 배율만) — 다시 열었을 때 복원되는지 본다
           slot(7205, 'title', 3, 5, '+ Wrinkles & Lifting', [], { box: null, fontScale: 0.9 }),
         ],
-        images: [],
+        images: [image(7301, 'image', 1200, 800, 'cover', 'none')],
         render: null,
       },
       {
@@ -88,7 +127,7 @@ export function createMockAplusResult() {
           slot(7212, 'headline', null, 2, 'Pinhole (Hollow Core) Spicule', [9102]),
           slot(7213, 'body', null, 3, 'Designed with a hollow center, the pinhole spicules evenly deliver active ingredients deeper into the skin along their inner channels.', [9102]),
         ],
-        images: [],
+        images: [image(7311, 'image', 900, 900, 'cover', 'done', '#dfe8e4')],
         render: null,
       },
       {

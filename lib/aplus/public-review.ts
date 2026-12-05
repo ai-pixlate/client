@@ -7,6 +7,8 @@
  * - 출처는 sourceBlockIds 를 /blocks(ApiTextBlock) 와 ID 로 잇는다. 한 칸에 여러 블록이 올 수 있다.
  *   /blocks 에 없는 블록은 「원문 데이터 미확보」로 남긴다 — 원문·1차 번역·판정·근거를 지어내지 않는다.
  * - check·signals·render.isCurrent·state 는 서버 값을 그대로 싣는다. signals 는 check.state=settled 일 때만 최신 결과로 본다.
+ *   check null · signals [] 는 칸 검사 미연결이다 — 검사 통과로 해석하지 않는다(signalsCurrent false · 통과 표시 없음).
+ * - overflow 는 render.result 의 값이고, 그 결과가 지금 입력 지문으로 잰 것인지(overflowForInput)를 함께 싣는다.
  * - 판 호환(compatibility)이 compatible 이 아니면 모듈을 그리지 않는다(현재 판으로 대체하지 않음). isCurrent 는 바꾸지 않는다.
  *
  * React·브라우저 API 없음(scripts/verify-aplus-renderer.mjs).
@@ -82,6 +84,8 @@ export function buildAplusPublicReviewModel(
       }
     }
     const overflow = m.render?.result?.overflow ?? null;
+    // 이전 입력의 결과(지문 다름)는 그 사실과 함께 싣는다 — 최신 판정으로 보지 않는다
+    const overflowForInput = m.render?.resultMatchesInput === true;
     const fields: AplusReviewField[] = [...m.texts]
       .map((t, i) => ({ t, i }))
       .sort((a, b) => (a.t.order ?? Infinity) - (b.t.order ?? Infinity) || a.i - b.i)
@@ -110,6 +114,7 @@ export function buildAplusPublicReviewModel(
             signals: t.signals,
             signalsCurrent: t.check?.state === 'settled',
             overflow: overflow && String(t.textSlotId) in overflow ? overflow[String(t.textSlotId)] : null,
+            overflowForInput,
           },
         };
       });
@@ -130,6 +135,7 @@ export function buildAplusPublicReviewModel(
         state: m.rawState,
         renderIsCurrent: m.render?.isCurrent ?? null,
         hasRenderResult: !!m.render?.result,
+        renderAttemptStatus: m.render?.attempt?.status ?? null,
         renderBlocked,
         skippedImages: input.ok ? input.skippedImages : [],
         missingRequiredImages,

@@ -36,7 +36,7 @@ import { resolveAplusDesignText } from '../lib/aplus/design.ts';
 import { APLUS_DESIGN, APLUS_DESIGN_SOURCE, APLUS_DESIGN_VERSION, APLUS_RENDERER_VERSION, findAplusDesignFile } from '../lib/aplus/design-source.ts';
 import { APLUS_DESIGN_FILES } from '../lib/aplus/design/design-files.generated.ts';
 import { aplusBaseFontSizes, aplusBundleId, aplusLayoutAdjustUnsupported, aplusSpecIssueField, applyAplusSellerLayouts, collectAplusImageResults, collectAplusInternalRenderResult, collectAplusTextMeasures, parseAplusFontSizePx, prepareAplusInternalRender } from '../lib/aplus/internal-render.ts';
-import { checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions, aplusPublicRenderInput } from '../lib/aplus/public-response.ts';
+import { aplusRenderPolling, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions, aplusPublicRenderInput } from '../lib/aplus/public-response.ts';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel, parseAplusApiMock } from '../lib/aplus/public-review.ts';
 import { APLUS_PLACEHOLDER, APLUS_PROVISIONAL_LINE_HEIGHT, APLUS_PROVISIONAL_THEME, APLUS_PROVISIONAL_WEIGHT } from '../lib/aplus/provisional-style.ts';
 
@@ -525,7 +525,61 @@ console.log('\n[25] 내부 렌더 입력·판 대조·결과(FE 제안 형식 �
     check('셀러 상자·배율을 모델에 적용(원본 모델 불변 · 배율 한 번)', ap.ok && h1.box.x === 1 && h1.box.w === 300 && h1.style.fontSize === h0.style.fontSize * 0.5 && h0.box.x !== 1);
   }
   check('규격 문제가 한 칸이면 그 칸, 여러 칸·배치 문제면 null', aplusSpecIssueField(['items[0].title: 필수 칸 비어 있음']) === 'items[0].title' && aplusSpecIssueField(['image: 필수', 'headline: 필수']) === null && aplusSpecIssueField(['layout x: 밖']) === null);
-  reject('5A(color 전달 미확정) → unsupported-variant', { template: '5A' }, 'unsupported-variant');
+  // 4B 전후 라벨(알약) — BE #201 ③ 최소안: 고정 슬롯 상자와 정확히 같고 배율 null · 정확히 1 이면 조정 없음으로 그린다
+  {
+    const reqBA = toRequest(m4B);
+    const labelIdx = reqBA.texts.findIndex((t) => t.field === 'title' && t.itemIndex === 0);
+    const pillBox = { x: 72, y: 228, w: 376, h: 28 };
+    const withLabel = (layoutAdjust, text) => ({ ...reqBA, texts: reqBA.texts.map((t, i) => (i === labelIdx ? { ...t, layoutAdjust, ...(text !== undefined ? { text } : {}) } : t)) });
+    const draw = (layoutAdjust, text) => {
+      const p = prepareAplusInternalRender(withLabel(layoutAdjust, text), BUNDLE);
+      if (!p.ok) return p;
+      const bm = buildAplusModule(spec, p.prepared.module, p.prepared.resolve);
+      return bm.status === 'ok' ? { ...applyAplusSellerLayouts(p.prepared, bm.model), base: bm.model } : { ok: false, reason: bm.status };
+    };
+    const same = draw({ box: { ...pillBox }, fontScale: null });
+    const label = (r) => r.model.elements.find((e) => e.id === 'text:items[0].title');
+    check('4B 알약 — 기본 상자와 정확히 같음 + fontScale null → 조정 없음으로 그림(상자·글자 그대로)', same.ok && JSON.stringify(label(same).box) === JSON.stringify(pillBox) && label(same).style.fontSize === label({ model: same.base }).style.fontSize, JSON.stringify(same.ok ? label(same).box : same));
+    check('4B 알약 — 기본 상자 + fontScale 정확히 1 → 조정 없음', draw({ box: { ...pillBox }, fontScale: 1 }).ok);
+    check('4B 알약 — box null + fontScale 1 → 조정 없음', draw({ box: null, fontScale: 1 }).ok);
+    const brk = draw({ box: { ...pillBox }, fontScale: null }, 'BEFORE\nUSE');
+    check('4B 알약 — BE 가 text 에 반영한 줄바꿈 문구를 그대로 그림', brk.ok && label(brk).text === 'BEFORE\nUSE');
+    const off = draw({ box: { ...pillBox, x: 72.0001 }, fontScale: null });
+    check('4B 알약 — 상자가 0.0001 만 달라도 거절(허용 오차 · 반올림 없음)', !off.ok && off.reason === 'unsupported-input' && off.fieldPath === 'items[0].title', JSON.stringify(off));
+    const scaled = draw({ box: { ...pillBox }, fontScale: 0.9 });
+    check('4B 알약 — 배율 변경(0.9)은 거절', !scaled.ok && scaled.reason === 'unsupported-input');
+    const near = draw({ box: { ...pillBox }, fontScale: 1.0000001 });
+    check('4B 알약 — 배율 1.0000001 도 거절(정확히 1 만)', !near.ok && near.reason === 'unsupported-input');
+    check('4B 제목(headline)은 기존처럼 셀러 조정 적용', aplusLayoutAdjustUnsupported('4B', 'before_after', 'headline') === null);
+    // 1A·3A 쌓는 글 칸 — 칸별 기본 상자가 없어 상자는 비교하지 않고 거절(허용 범위를 넓히지 않음). 상자 없음 + 배율 1 은 정의상 조정 없음
+    const s1 = toRequest(mod('GS-01', 1));
+    const s1Adj = (layoutAdjust) => prepareAplusInternalRender({ ...s1, texts: s1.texts.map((t) => (t.field === 'headline' ? { ...t, layoutAdjust } : t)) }, BUNDLE);
+    const flowBox = buildAplusModule(spec, mod('GS-01', 1), NO_APLUS_IMAGES).model.elements.find((e) => e.kind === 'flow').box;
+    check('1A flow — 상자가 오면(묶음 상자와 같아도) 거절', !s1Adj({ box: { ...flowBox }, fontScale: null }).ok && !s1Adj({ box: { ...flowBox }, fontScale: 1 }).ok);
+    check('1A flow — box null + fontScale null · 1 은 조정 없음(통과)', s1Adj({ box: null, fontScale: 1 }).ok && s1Adj({ box: null, fontScale: null }).ok);
+    check('1A flow — 배율 변경은 거절', !s1Adj({ box: null, fontScale: 0.9 }).ok);
+  }
+  // 5A — items([{itemIndex, color}] · BE #201 회신)
+  {
+    const five = dmod('DEV-2', 5); // chips 9개 · 8번 항목은 image 만
+    const base5 = toRequest(five);
+    const items5 = five.items.map((it, i) => ({ itemIndex: i, color: it.color }));
+    reject('5A items 생략 → unsupported-variant(서버 최종 필드 전 · 빈 색으로 그리지 않음)', { ...base5 }, 'unsupported-variant');
+    const p5 = prepareAplusInternalRender({ ...base5, items: items5 }, BUNDLE);
+    const b5m = p5.ok && buildAplusModule(spec, p5.prepared.module, p5.prepared.resolve);
+    const sws = b5m && b5m.status === 'ok' ? b5m.model.elements.filter((e) => e.kind === 'swatch') : [];
+    check('5A items → 그림 · 색만 있는 항목 색 그대로 · 순서 유지', sws.length === 9 && sws[0].color === five.items[0].color && sws.map((_, i) => b5m.model.elements.find((e) => e.id === `text:items[${i}].title`)?.text).join() === '01,02,03,04,05,06,07,08,09', JSON.stringify(p5.ok ? b5m.status : p5));
+    check('5A 이미지만 있는 항목 보존(color null · image 있음)', sws[8].color === null && sws[8].image !== null);
+    const both = prepareAplusInternalRender({ ...base5, items: items5.map((it, i) => (i === 8 ? { itemIndex: 8, color: '#112233' } : it)) }, BUNDLE);
+    const bothSw = both.ok && buildAplusModule(spec, both.prepared.module, both.prepared.resolve).model.elements.filter((e) => e.kind === 'swatch')[8];
+    check('5A 색과 이미지가 모두 있는 항목 보존 — build5A 우선순위 그대로(이미지가 있으면 이미지)', bothSw && bothSw.color === '#112233' && bothSw.image !== null);
+    const none = prepareAplusInternalRender({ ...base5, items: items5.map((it, i) => (i === 0 ? { itemIndex: 0, color: null } : it)) }, BUNDLE);
+    check('5A 색 · 이미지 모두 없는 항목 → 규격 오류(정상 처리하지 않음)', none.ok && buildAplusModule(spec, none.prepared.module, none.prepared.resolve).status === 'spec_error');
+    reject('5A color 형식(#FFF) → invalid-input', { ...base5, items: items5.map((it, i) => (i === 0 ? { itemIndex: 0, color: '#FFF' } : it)) }, 'invalid-input');
+    reject('5A itemIndex 중복 → invalid-input', { ...base5, items: [...items5, { itemIndex: 0, color: '#000000' }] }, 'invalid-input');
+    reject('5A 아닌 템플릿에 color → invalid-input', { items: [{ itemIndex: 0, color: '#000000' }] }, 'invalid-input');
+    check('5A 아닌 템플릿 items color null 은 통과', prepareAplusInternalRender({ ...req, items: [{ itemIndex: 0, color: null }] }, BUNDLE).ok);
+  }
   reject('textSlotId 중복 → invalid-input', { texts: [req.texts[0], { ...req.texts[1], textSlotId: req.texts[0].textSlotId }] }, 'invalid-input');
   {
     const blank = prepareAplusInternalRender({ ...req, texts: req.texts.map((t, i) => (i === 0 ? { ...t, text: '  ' } : t)) }, BUNDLE);
@@ -644,22 +698,42 @@ console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) �
   check('inputKey 는 불투명 문자열 그대로', head.server.check.inputKey === 'ik-mock-a1');
   check('render.isCurrent 서버 값 그대로(true · false)', g2.server.renderIsCurrent === true && g3.server.renderIsCurrent === false && g3.server.hasRenderResult);
   check('overflow 는 render.result.overflow[textSlotId] boolean', head.server.overflow === true && g2.fields[1].server.overflow === false && g3.fields[2].server.overflow === true);
-  check('render.attempt 는 열어 보지 않음(있는지만)', r1.modules[0].render.hasAttempt === true && !('attempt' in r1.modules[0].render));
-  // 이미지 — appliedFit 만
+  // render(A11) — attempt{status, inputFingerprint} · result.inputFingerprint 가 지금 지문과 같을 때만 지금 입력의 결과
+  check('render.attempt 읽기(status · inputFingerprint) · 없으면 null', r1.modules[1].render.attempt.status === 'running' && r1.modules[1].render.attempt.inputFingerprint === 'fp-mock-301-c' && r1.modules[0].render.attempt === null && r1.modules[0].render.hasAttempt === false);
+  check('result 지문 = 지금 지문이면 지금 결과 · 다르면 이전 결과(overflowForInput)', head.server.overflowForInput === true && g3.fields[2].server.overflowForInput === false && r1.modules[1].render.resultMatchesInput === false);
+  check('attempt pending · running 이면 재조회 · 그 밖(없음 · 끝남)은 멈춤', aplusRenderPolling(r1) === true && aplusRenderPolling(parseAplusPublicResult({ ...m1.aplus, modules: [m1.aplus.modules[0]] })) === false && aplusRenderPolling(parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], render: { ...m1.aplus.modules[0].render, attempt: { status: 'pending', inputFingerprint: 'x' } } }] })) === true && aplusRenderPolling(parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], render: { ...m1.aplus.modules[0].render, attempt: { status: 'failed', inputFingerprint: 'x' } } }] })) === false && aplusRenderPolling(null) === false);
+  check('render 시도 상태는 검수 모델에 그대로(확정 판단에 쓰지 않음)', g3.server.renderAttemptStatus === 'running' && g2.server.renderAttemptStatus === null);
+  // 이미지(A11) — fieldPath · aiFit · cutout 문자열
   const img2 = built2.model.elements.find((e) => e.kind === 'image');
-  check('appliedFit 만 사용(aiFit contain · appliedFit cover → cover)', img2.objectFit === 'cover');
+  check('A11 이미지 — fieldPath 로 칸 자리 · aiFit(cover) 로 그림', img2.objectFit === 'cover' && r1.modules[0].images[0].field === 'image' && r1.modules[0].images[0].itemIndex === null && r1.modules[0].images[0].cutout === 'none');
   const built3 = buildAplusModule(spec, g3.module, g3.resolve);
-  check('누끼 done 이어도 appliedFit 그대로(contain) · resolver 가 서버 url', built3.model.elements.find((e) => e.kind === 'image').objectFit === 'contain' && g3.resolve('image', g3.module.image).kind === 'resolved');
+  check('A11 cutout done + aiFit cover → contain(디자인 imagePlacement 규칙) · resolver 가 서버 url', built3.model.elements.find((e) => e.kind === 'image').objectFit === 'contain' && g3.resolve('image', g3.module.image).kind === 'resolved');
+  {
+    const imgRaw = m1.aplus.modules[0].images[0];
+    const withImages = (images, extra = {}) => parseAplusPublicResult({ ...m1.aplus, modules: [{ ...m1.aplus.modules[0], images, ...extra }] }).modules[0];
+    const unknownPath = withImages([imgRaw, { ...imgRaw, imageSlotId: 'is-x', fieldPath: 'background' }]);
+    const inU = aplusPublicRenderInput(unknownPath);
+    check('이미지 칸이 아닌 fieldPath → 그리지 않는 칸으로 무시(모듈은 그림)', inU.ok && inU.skippedImages.some((x) => x.startsWith('background')) && unknownPath.issues.some((x) => x.includes('background')));
+    const extraItem = withImages([imgRaw, { ...imgRaw, imageSlotId: 'is-y', fieldPath: 'items[7].image' }]);
+    const inE = aplusPublicRenderInput(extraItem);
+    check('이 모듈에 없는 항목의 이미지 → 무시(새 항목을 만들지 않음)', inE.ok && inE.value.module.items.length === 4 && inE.skippedImages.some((x) => x.startsWith('items[7].image')));
+    check('width · height 는 파일 픽셀 그대로(슬롯 크기로 바꾸지 않음)', g2.module.image.bbox.w === 1200 && g2.module.image.bbox.h === 800);
+    const excluded = withImages([imgRaw], { bucket: 'exclude' });
+    check('제외 모듈의 이미지도 그대로 읽음', excluded.bucket === 'exclude' && excluded.images.length === 1 && excluded.images[0].url === imgRaw.url);
+    check('cutout 모르는 값 → null · 문제로 알림', withImages([{ ...imgRaw, cutout: 'maybe' }]).images[0].cutout === null && withImages([{ ...imgRaw, cutout: 'maybe' }]).issues.some((x) => x.includes('cutout')));
+  }
+  check('check null · signals [] = 검사 미연결 — 통과로 보지 않음(signalsCurrent false)', g2.fields[4].server.check === null && g2.fields[4].server.signalsCurrent === false);
   // 선택 이미지(4A 인증 마크)에 appliedFit 이 없으면 그리지 않는다(정상 이미지·placeholder 로 그리지 않음 · 칸만 비고 모듈은 정상)
   const gs4aPub = {
     moduleId: 'm-4a', position: 4, displayOrder: 1, state: null, template: '4A', layout: 'default', mode: null, mirror: false, render: null, issues: [],
     texts: [{ textSlotId: 't1', field: 'headline', itemIndex: null, fieldPath: null, order: 1, text: mod('GS-01', 4).headline.text, textOrigin: null, sourceBlockIds: [], revision: 1, edited: false, layoutAdjust: null, check: null, signals: [] }],
-    images: ['image', 'mark'].map((field) => ({ imageSlotId: `i-${field}`, field, itemIndex: null, fieldPath: field, url: 'data:image/png;base64,AA', sha256: null, width: 100, height: 100, aiFit: 'contain', appliedFit: field === 'mark' ? null : 'contain', cutout: { requested: false, status: 'not_requested' } })),
+    items: null,
+    images: ['image', 'mark'].map((field) => ({ imageSlotId: `i-${field}`, field, itemIndex: null, fieldPath: field, url: field === 'mark' ? null : 'data:image/png;base64,AA', sha256: null, width: 100, height: 100, aiFit: 'contain', appliedFit: null, cutout: 'none' })),
   };
   const in4a = aplusPublicRenderInput(gs4aPub);
   const b4a = in4a.ok && buildAplusModule(spec, in4a.value.module, in4a.value.resolve);
-  check('appliedFit 없는 선택 이미지(4A mark) → 그리지 않음 · 건너뛴 칸으로 알림 · 모듈은 정상', in4a.ok && in4a.skippedImages[0].startsWith('mark') && b4a.status === 'ok' && !b4a.model.elements.some((e) => e.kind === 'image' && e.field === 'mark'), JSON.stringify(in4a.ok ? in4a.skippedImages : in4a));
-  check('appliedFit 없는 필수 이미지 → aiFit 로 대체하지 않고 규격 오류(7A)', v1.invalidSlots.length === 1 && v1.invalidSlots[0].slot === 7 && v1.invalidSlots[0].reasons.some((x) => x.includes('image')));
+  check('url 없는 선택 이미지(4A mark) → 그리지 않음 · 건너뛴 칸으로 알림 · 모듈은 정상', in4a.ok && in4a.skippedImages[0].startsWith('mark') && b4a.status === 'ok' && !b4a.model.elements.some((e) => e.kind === 'image' && e.field === 'mark'), JSON.stringify(in4a.ok ? in4a.skippedImages : in4a));
+  check('url 없는 필수 이미지 → 규격 오류(7A · 개발 화면)', v1.invalidSlots.length === 1 && v1.invalidSlots[0].slot === 7 && v1.invalidSlots[0].reasons.some((x) => x.includes('image')));
   check('omittedPositions 사유 그대로', v1.omittedPositions.length === 1 && v1.omittedPositions[0].position === 5 && v1.omittedPositions[0].reason === 'no_material');
   // 로컬 수정은 서버 ID 키로
   const keyOf = aplusReviewKeyOf(g2);
@@ -682,7 +756,25 @@ console.log('\n[26] A+ 공개 조회 응답 adapter(BE 제안 구조 · Mock) �
   // 미확정 계약
   const adj = aplusPublicRenderInput({ ...r1.modules[0], texts: r1.modules[0].texts.map((t, i) => (i === 0 ? { ...t, layoutAdjust: { fontScale: 0.9 } } : t)) });
   check('layoutAdjust 값이 있으면 그리지 않음(미확정 계약)', !adj.ok && adj.reason.includes('layoutAdjust'));
-  check('5A 는 그리지 않음(color 운영 계약 미확정)', !aplusPublicRenderInput({ ...r1.modules[0], template: '5A' }).ok);
+  check('5A 인데 items 없음 → 그리지 않음(서버 최종 필드 대기)', !aplusPublicRenderInput({ ...r1.modules[0], template: '5A' }).ok);
+  {
+    // 5A 공개 모듈(DEV-2 chips 9개 문구 · 이미지 1개) — items 로 색 · 순서
+    const five = dmod('DEV-2', 5);
+    const raw5 = {
+      moduleId: 'mod-5a', position: 5, displayOrder: 1, state: 'ok', bucket: 'include', revision: 0, template: '5A', layout: five.layout, mode: null, mirror: false, render: null,
+      texts: five.items.map((it, i) => ({ textSlotId: `t5-${i}`, field: 'title', itemIndex: i, fieldPath: `items[${i}].title`, order: i + 1, text: it.title.text, sourceBlockIds: [], layoutAdjust: null, check: null, signals: [] })),
+      images: [{ imageSlotId: 'i5-8', fieldPath: 'items[8].image', url: 'data:image/png;base64,AA', width: 64, height: 64, aiFit: 'cover', cutout: 'none' }],
+      items: five.items.map((it, i) => ({ itemIndex: i, color: it.color })),
+    };
+    const p5 = parseAplusPublicResult({ resultId: 'r5', omittedPositions: [], modules: [raw5] }).modules[0];
+    const in5 = aplusPublicRenderInput(p5);
+    const b5 = in5.ok && buildAplusModule(spec, in5.value.module, in5.value.resolve);
+    const sw5 = b5 && b5.status === 'ok' ? b5.model.elements.filter((e) => e.kind === 'swatch') : [];
+    check('5A 공개 items → 그림 · 색 · 이미지만 있는 항목 · 순서 유지', p5.items.length === 9 && sw5.length === 9 && sw5[0].color === five.items[0].color && sw5[8].color === null && sw5[8].image !== null, JSON.stringify(in5.ok ? b5.status : in5));
+    const bad5 = parseAplusPublicResult({ resultId: 'r5', omittedPositions: [], modules: [{ ...raw5, items: [{ itemIndex: 0, color: 'red' }] }] }).modules[0];
+    check('5A items color 형식 오류 → 그리지 않음 · 문제로 알림', !aplusPublicRenderInput(bad5).ok && bad5.issues.some((x) => x.includes('color')));
+    check('items 생략은 null · [] 와 구분', parseAplusPublicResult({ resultId: 'r5', omittedPositions: [], modules: [{ ...raw5, items: undefined }] }).modules[0].items === null && parseAplusPublicResult({ resultId: 'r5', omittedPositions: [], modules: [{ ...raw5, items: [] }] }).modules[0].items.length === 0);
+  }
   const dup = parseAplusPublicResult({ ...m1.aplus, modules: [m1.aplus.modules[0], { ...m1.aplus.modules[0], displayOrder: 9 }] });
   check('moduleId·position 중복은 문제로 알림', dup.issues.some((x) => x.includes('moduleId')) && dup.issues.some((x) => x.includes('position')));
   // 모듈 유형명(N5 우측 검수 UI) — slots[position].name_ko 그대로 · position 은 구성 자리 · Module 번호와 별개 · 규격 판이 다르면 이름 없음

@@ -1,9 +1,10 @@
 import { http, HttpResponse } from 'msw';
 
 import { APLUS_AUTO_ADJUST_MOCK_FLAG_KEY, APLUS_LIVE_MOCK_FLAG_KEY, APLUS_SLOT_C1_MOCK_FLAG_KEY } from '@/lib/aplus/live-release';
-import { MOCK_APLUS_CHANNEL_SPEC_ID, MOCK_APLUS_JOB_PINS, createMockAplusResult } from '@/lib/mock-api/aplus-live-fixtures';
+import { MOCK_APLUS_CHANNEL_SPEC_ID, MOCK_APLUS_JOB_PINS, createMockAplus5AModule, createMockAplusResult } from '@/lib/mock-api/aplus-live-fixtures';
 import { createMockIdempotencyStore, mockRequestFingerprint } from '@/lib/mock-api/idempotency-store';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
+import type { ApiDeliverable } from '@/lib/api/n6-schema';
 
 // ─────────────────────────────────────────────────────────────────
 // A+ 실사용 연결 Mock — BE openapi(7b009f2) aplusGet · aplusTextSlotPatch · aplusModulePatch 의 처리 순서를 흉내 낸다.
@@ -14,6 +15,9 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 // 보조 키 pixlate:test:aplus-live-confirm = invalid-state 이면 다음 확정 한 번을 409 INVALID_STATE(details 없음)로 거절한다.
 //   = required-empty:<textSlotId> 이면 다음 확정 한 번을 409 INVALID_STATE details { reason: aplus_required_slots_empty, textSlotIds: [id] }
 //   로 거절한다(BE 12-04 회신 A7 — 서버 구현 전 · 문구는 바꾸지 않는다: FE 가 못 본 서버 판단을 흉내).
+// 보조 키 pixlate:test:aplus-render = running 이면 모듈 render 를 채운다(A11 모양): 처음 두 번의 조회는 attempt.status=running ·
+//   result 는 이전 지문의 결과, 그 뒤에는 attempt 없음 · result 지문 = 지금 지문 · isCurrent true(재조회가 멈추는지 확인용).
+// 보조 키 pixlate:test:aplus-5a = on 이면 생략 자리 5 대신 5A 모듈(items 색 · 이미지만 있는 항목)을 싣는다(결과 판을 만들 때 한 번 읽는다).
 // 보조 키 pixlate:test:aplus-live-save = drop-<n> 이면 키가 있는 A+ PATCH 응답을 n 번 잃는다(서버에는 반영 · 기록된 뒤 — 결과 불명).
 //   drop-1 = 첫 전송만 유실(같은 키 재전송이 재생으로 확인) · drop-2 = 재전송까지 유실(재확인 실패).
 // ─────────────────────────────────────────────────────────────────
@@ -74,7 +78,39 @@ export function mockAplusJobOverride(): Record<string, unknown> | null {
   return mockAplusLiveMode() === 'enabled' ? { specType: 'site', channelSpecId: MOCK_APLUS_CHANNEL_SPEC_ID, aplus: MOCK_APLUS_JOB_PINS } : null;
 }
 
-type MockResult = ReturnType<typeof createMockAplusResult>;
+export const APLUS_RENDER_MOCK_FLAG_KEY = 'pixlate:test:aplus-render';
+export const APLUS_5A_MOCK_FLAG_KEY = 'pixlate:test:aplus-5a';
+
+type MockResult = Omit<ReturnType<typeof createMockAplusResult>, 'modules'> & {
+  modules: (ReturnType<typeof createMockAplusResult>['modules'][number] & { items?: { itemIndex: number; color: string | null }[] })[];
+};
+
+function createResult(): MockResult {
+  const r: MockResult = createMockAplusResult();
+  if (readKey(APLUS_5A_MOCK_FLAG_KEY) !== 'on') return r;
+  return { ...r, omittedPositions: [], modules: [...r.modules.slice(0, 2), createMockAplus5AModule() as unknown as MockResult['modules'][number], { ...r.modules[2], displayOrder: 4 }] };
+}
+
+let mockRenderGets = 0;
+/** render 스위치(running) — 모듈마다 지문 = moduleId · 글 칸 revision 합. 처음 두 번은 측정 중 */
+function withMockRender(r: MockResult): MockResult {
+  if (readKey(APLUS_RENDER_MOCK_FLAG_KEY) !== 'running') return r;
+  mockRenderGets += 1;
+  const measuring = mockRenderGets <= 2;
+  return {
+    ...r,
+    modules: r.modules.map((m) => {
+      const fp = `fp-mock-${m.moduleId}-${m.texts.reduce((n, t) => n + t.revision, 0)}`;
+      const overflow = Object.fromEntries(m.texts.map((t) => [String(t.textSlotId), false]));
+      return {
+        ...m,
+        render: measuring
+          ? { inputFingerprint: fp, attempt: { status: 'running', inputFingerprint: fp }, result: { inputFingerprint: `${fp}-old`, overflow }, isCurrent: false }
+          : { inputFingerprint: fp, attempt: null, result: { inputFingerprint: fp, overflow }, isCurrent: true },
+      } as unknown as MockResult['modules'][number];
+    }),
+  };
+}
 
 // 자동 조판값(autoAdjust) — 공개 계약 미게시. sessionStorage pixlate:test:aplus-auto = on 일 때만 응답 슬롯에 싣는다(BE 권장안 모양 {box?, fontScale, lineBreakApplied}).
 // 2A 제목은 자동 배율 0.9 · 첫 항목은 자동 상자(폭 줄임)+자동 줄바꿈. 문구를 저장하면 그 칸의 자동 줄바꿈만 해제한다(AI-16 — 서버 규칙을 흉내).
@@ -92,7 +128,7 @@ function withMockAuto<T extends { textSlotId: number }>(t: T): T {
 }
 const withMockAutoResult = (r: MockResult) => ({ ...r, modules: r.modules.map((m) => ({ ...m, texts: m.texts.map(withMockAuto) })) });
 let result: MockResult | null = null;
-const current = (): MockResult => (result ??= createMockAplusResult());
+const current = (): MockResult => (result ??= createResult());
 const idempotency = createMockIdempotencyStore();
 
 /** 확정 검사(Mock) — 포함 모듈 0개 = ALL_SECTIONS_EXCLUDED. invalid-state 스위치면 한 번 INVALID_STATE */
@@ -136,6 +172,31 @@ export function mockAplusConfirmRejection(): Response | null {
     );
   }
   return null;
+}
+
+/**
+ * A+ 최종 렌더 산출물(Mock) — 포함 모듈당 970×300 PNG 한 장을 표시 순서대로(BE #201 회신 ④의 모양만 흉내 낸다 · 실제 렌더 결과가 아니다).
+ * 원본 N6 Mock 의 렌더 완료 · 실패 흐름(/tasks)을 그대로 쓰고, 완료 뒤 /deliverables 의 deliverables 만 이 목록으로 바꾼다.
+ */
+export function mockAplusDeliverables(): ApiDeliverable[] | null {
+  if (mockAplusLiveMode() !== 'enabled') return null;
+  return current()
+    .modules.filter((m) => m.bucket === 'include')
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((m, i) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="970" height="300" viewBox="0 0 970 300"><rect width="970" height="300" fill="#f7f1e8"/><text x="40" y="60" font-family="sans-serif" font-size="22" fill="#707070">Mock A+ module ${i + 1} · ${m.template} · 970×300</text></svg>`;
+      return {
+        id: 9900 + i,
+        sourceImageId: null,
+        usageType: 'detail',
+        imageUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+        format: 'PNG',
+        colorSpace: 'RGB',
+        fileSize: null,
+        renderStatus: 'done',
+        validationResult: null,
+      } satisfies ApiDeliverable;
+    });
 }
 
 const err = (status: number, code: string, message: string, details: unknown = null) =>
@@ -195,7 +256,7 @@ export const aplusLiveHandlers = [
   http.get('/jobs/:jobId/aplus', ({ params }) => {
     if (params.jobId !== MOCK_JOB_ID) return err(404, 'NOT_FOUND', 'job not found');
     if (mockAplusLiveMode() !== 'enabled') return HttpResponse.json({ resultId: null, omittedPositions: [], modules: [] });
-    return HttpResponse.json(withMockAutoResult(current()));
+    return HttpResponse.json(withMockRender(withMockAutoResult(current())));
   }),
 
   http.patch('/jobs/:jobId/aplus/text-slots/:textSlotId', async ({ params, request }) => {
