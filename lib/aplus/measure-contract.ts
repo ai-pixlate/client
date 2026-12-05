@@ -11,6 +11,9 @@
  *   판정 상자가 없으면 overflow 를 만들지 않는다(넘침 없음으로 채우지 않는다) — 잰 ink · 줄은 unjudged 에 진단으로만 싣는다.
  * - 측정 실패(glyph-missing · 높이를 못 잼 등)는 status failed 다. 판정 상자 없음(excluded)과 구분한다.
  * - flow · pill 칸의 상자 · 배율 시험은 적용 의미가 미합의라 적용하지 않고 excluded(trial-unsupported)로 돌려준다. 렌더 문구 시험은 잰다.
+ *   단 pill(4B 전후 라벨)은 시험 상자가 고정 슬롯 상자와 정확히 같고 배율이 1 이면 실제 조정이 없는 시험으로 보고 잰다(BE #201 ③ 최소안 —
+ *   내부 렌더 applyAplusSellerLayouts 와 같은 기준 · 허용 오차 없음). flow 는 칸별 기본 상자가 없어(글 요소 상자 = 묶음 전체) 그대로다.
+ * - 5A 는 items([{itemIndex, color}] — 공개 조회 · 내부 렌더와 같은 목록)가 있어야 잰다. 없으면 unsupported-variant.
  *
  * React · 브라우저 API 없음(scripts/verify-aplus-typeset-apply.mjs).
  */
@@ -70,6 +73,8 @@ export interface AplusMeasureRequest {
    * 측정은 이미지 바이트를 받지 않지만, 사진 장애물(graphics photo)은 이미지가 있는 칸만 그려진다. 생략하면 이미지 칸이 없는 것으로 잰다.
    */
   images?: { fieldPath: string }[];
+  /** 항목 목록(5A 색 — BE #201 회신). 5A 는 필수 */
+  items?: { itemIndex: number; color: string | null }[];
 }
 
 export interface AplusMeasureBundle {
@@ -211,6 +216,7 @@ export function prepareAplusMeasure(raw: unknown, bundle: AplusMeasureBundle): {
   if (typeof raw.mirror !== 'boolean') return fail('invalid-input', 'mirror 는 boolean');
   if (!Array.isArray(raw.texts)) return fail('invalid-input', 'texts 는 배열');
   if (raw.images !== undefined && !Array.isArray(raw.images)) return fail('invalid-input', 'images 는 배열(생략 가능)');
+  if (raw.items !== undefined && !Array.isArray(raw.items)) return fail('invalid-input', 'items 는 배열(생략 가능)');
 
   const req = raw as unknown as AplusMeasureRequest;
   if (req.canvas.width !== bundle.canvas.width || req.canvas.height !== bundle.canvas.height) return fail('version-mismatch', `canvas ${req.canvas.width}×${req.canvas.height}`);
@@ -219,7 +225,14 @@ export function prepareAplusMeasure(raw: unknown, bundle: AplusMeasureBundle): {
   if (!bundle.compatibleSpecVersions.includes(req.specVersion)) return fail('version-mismatch', `디자인 판이 ${req.specVersion} 과 호환되지 않는다`);
   if (req.rendererVersion !== bundle.rendererVersion) return fail('version-mismatch', `renderer ${req.rendererVersion} ≠ ${bundle.rendererVersion}`);
   if (req.bundleId !== bundle.bundleId) return fail('version-mismatch', `bundleId ${String(req.bundleId)} ≠ 이 페이지 ${String(bundle.bundleId)}`);
-  if (req.template === '5A') return fail('unsupported-variant', '5A 스와치 color 전달 구조 미확정(BE 계약)');
+  if (req.template === '5A' && raw.items === undefined) return fail('unsupported-variant', '5A 항목 색(items) 미전달');
+  const items: { itemIndex: number; color: string | null }[] = [];
+  for (const [i, it] of ((raw.items as unknown[] | undefined) ?? []).entries()) {
+    if (!isObj(it) || Object.keys(it).some((k) => k !== 'itemIndex' && k !== 'color')) return fail('invalid-input', `items[${i}] 는 {itemIndex, color}`);
+    if (!(typeof it.itemIndex === 'number' && Number.isSafeInteger(it.itemIndex) && it.itemIndex >= 0)) return fail('invalid-input', `items[${i}].itemIndex=${String(it.itemIndex)}`);
+    if (!(it.color === null || (typeof it.color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(it.color)))) return fail('invalid-input', `items[${i}].color 는 #RRGGBB 또는 null`);
+    items.push({ itemIndex: it.itemIndex, color: it.color as string | null });
+  }
 
   const texts: AplusAssemblyText[] = [];
   const inputs: AplusMeasureTextInput[] = [];
@@ -266,7 +279,7 @@ export function prepareAplusMeasure(raw: unknown, bundle: AplusMeasureBundle): {
     // 측정은 이미지를 그리지 않는다 — 자리(장애물)만 쓰므로 바이트 · 크기 · 맞춤은 의미 없는 고정값이다
     images.push({ slotId: im.fieldPath, field: m[1] ?? 'image', itemIndex: m[1] ? null : Number(m[2]), url: 'about:blank', width: 1, height: 1, appliedFit: 'cover', cutoutRequested: false, cutoutDone: false });
   }
-  const assembled = assembleAplusModule({ template: req.template, layout: req.layout, mode: req.mode, mirror: req.mirror }, texts, images);
+  const assembled = assembleAplusModule({ template: req.template, layout: req.layout, mode: req.mode, mirror: req.mirror }, texts, images, items);
   if (!assembled.ok) return fail('invalid-input', assembled.detail);
   return { ok: true, prepared: { request: req, module: assembled.value.module, texts: inputs, trials } };
 }
@@ -304,7 +317,9 @@ export function applyAplusMeasureTrials(model: AplusRenderModel, trials: Readonl
     const trial = trials.get(t.field);
     if (!trial || t.fromSpec) return t;
     const scale = trial.style?.fontScale ?? 1;
-    const geometry = trial.box !== undefined || scale !== 1;
+    // pill 은 고정 슬롯 상자 그대로 · 배율 1 이면 조정 없는 시험이다(허용 오차 없음). flow 는 칸별 기본 상자가 없어 비교하지 않는다
+    const sameAsPill = placement === 'pill' && scale === 1 && (trial.box === undefined || sameAplusBox(trial.box, t.box));
+    const geometry = !sameAsPill && (trial.box !== undefined || scale !== 1);
     if (geometry && (placement === 'flow' || placement === 'pill')) {
       unsupported.set(t.field, placement === 'flow' ? '1A·3A 쌓는 글 칸의 상자 · 배율 조정 의미 미합의(AI 결정 — flow trial.box)' : '4B 전후 라벨(알약)의 상자 · 배율 조정 허용 미합의(AI 결정)');
       return trial.renderText !== undefined ? { ...t, text: trial.renderText } : t;

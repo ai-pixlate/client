@@ -10,9 +10,13 @@
  *   (공개 /aplus 응답의 cutout 객체와 다르다). 누끼 성공 PNG 의 투명 여백은 그대로 둔다(CSS 맞춤만).
  * - 필수 칸(이미지 포함) 누락은 규격 검사(checkAplusModuleAgainstSpec)가 spec_error 로 막는다. 선택 칸이 없으면 그리지 않을 뿐 실패가 아니다.
  * - layoutAdjust 는 저장된 셀러 조정({box, fontScale} — 공개 AplusLayoutAdjust 와 같은 모양)만 받아 실제 렌더에 적용한다.
- *   쌓는 글 칸(1A·3A)과 알약 라벨(4B 전후)은 적용 의미 · 판정 상자가 미합의라 거절한다(받아서 무시하지 않는다).
+ *   box null · fontScale null 또는 정확히 1 은 조정 없음이다(모든 칸).
+ *   알약 라벨(4B 전후 — BE #201 회신 ③ 최소안): 상자가 고정 슬롯 상자와 정확히 같고(허용 오차 · 반올림 없음) 배율이 null 또는 정확히 1 이면
+ *   실제 배치 조정이 없는 것으로 그린다(문구는 text 그대로 — BE 가 반영한 줄바꿈 변경 문구 포함). 그 밖의 상자 · 배율은 거절한다.
+ *   쌓는 글 칸(1A·3A)은 글 요소 상자가 묶음 전체 자리라 칸별 기본 상자가 없다 — 상자가 오면 비교하지 않고 거절한다(허용 범위를 넓히지 않음).
  *   AI 자동 조정값(system · autoAdjust)과 그 밖의 키는 미합의(README 7.9 ③ M4)라 거절한다.
- * - 5A 는 color 전달 구조 미확정이라 실패. 4A·7A vcenter 는 개발 전용이라 실패.
+ * - 5A 는 항목 색 목록 items([{itemIndex, color}] — BE #201 회신)가 있어야 그린다. 없으면 unsupported-variant(빈 색으로 그리지 않음).
+ *   색 · 이미지가 모두 없는 항목은 규격 검사(spec-error)가 막는다. 4A·7A vcenter 는 개발 전용이라 실패.
  *
  * React·브라우저 API 없음(scripts/verify-aplus-renderer.mjs).
  */
@@ -64,6 +68,13 @@ export interface AplusInternalRenderImage {
   cutout: AplusInternalRenderCutout;
 }
 
+export interface AplusInternalRenderItem {
+  /** 0부터 · AI 항목 순서 */
+  itemIndex: number;
+  /** #RRGGBB 또는 null */
+  color: string | null;
+}
+
 export interface AplusInternalRenderRequest {
   moduleId: AplusSlotId;
   canvas: { width: number; height: number };
@@ -78,6 +89,8 @@ export interface AplusInternalRenderRequest {
   mirror: boolean;
   texts: AplusInternalRenderText[];
   images: AplusInternalRenderImage[];
+  /** 항목 목록(5A 색). 5A 는 필수 · 다른 템플릿은 생략하거나 color null */
+  items?: AplusInternalRenderItem[];
 }
 
 /** 이 번들이 그릴 수 있는 판(호출자가 spec-source · design-source 값을 넘긴다 — 순수 검증에서 바꿔 끼울 수 있게) */
@@ -117,8 +130,7 @@ export type AplusPrepareResult = { ok: true; prepared: AplusPreparedRender } | A
 
 const FITS = new Set(['contain', 'cover']);
 const CUTOUTS = new Set(['none', 'done', 'failed']);
-/** 5A 스와치 color 전달 구조가 미확정이라 내부 렌더에서 그리지 않는다(빈 색으로 그리면 틀린 결과물이 된다) */
-const UNSUPPORTED_TEMPLATES: Record<string, string> = { '5A': '5A 스와치 color 전달 구조 미확정(BE 계약)' };
+const COLOR = /^#[0-9A-Fa-f]{6}$/;
 
 type Raw = Record<string, unknown>;
 const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -140,11 +152,21 @@ export function aplusSpecIssueField(issues: readonly string[]): string | null {
   return paths.size === 1 ? [...paths][0] : null;
 }
 
-/** 셀러 조정을 그릴 수 없는 칸의 이유. 그릴 수 있으면 null */
+/** 셀러 조정을 그릴 수 없는 칸의 이유. 그릴 수 있으면 null(조정 도구 표시 기준 — 실제 조정이 없는 값의 허용은 aplusNoopLayoutForPill) */
 export function aplusLayoutAdjustUnsupported(template: string, mode: string | null, fieldPath: string): string | null {
   if (template === '1A' || template === '3A') return '1A·3A 쌓는 글 칸의 배치 조정 의미 · 판정 상자 미합의';
   if (template === '4B' && mode === 'before_after' && fieldPath !== 'headline') return '4B 전후 라벨(알약)의 배치 조정 의미 미합의';
   return null;
+}
+
+const sameBox = (a: AplusBox, b: AplusBox) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
+/**
+ * 알약 라벨에 온 조정이 실제 배치 조정이 없는 값인가(BE #201 ③ 최소안) — 상자 null 또는 고정 슬롯 상자와 정확히 같음(허용 오차 없음) +
+ * 배율 null 또는 정확히 1. pillBox 는 렌더 모델의 그 라벨 상자다.
+ */
+export function aplusNoopLayoutForPill(layout: AplusSlotLayout, pillBox: AplusBox): boolean {
+  return (layout.box === null || sameBox(layout.box, pillBox)) && (layout.fontScale === null || layout.fontScale === 1);
 }
 
 function readLayoutAdjust(v: unknown, at: string, fieldPath: string): { ok: true; layout: AplusSlotLayout | null } | AplusInternalRenderFailure {
@@ -163,7 +185,8 @@ function readLayoutAdjust(v: unknown, at: string, fieldPath: string): { ok: true
   if (v.fontScale !== null && !(typeof v.fontScale === 'number' && Number.isFinite(v.fontScale) && v.fontScale > 0)) {
     return fail('invalid-input', `${at}.fontScale=${String(v.fontScale)}`, fieldPath);
   }
-  return { ok: true, layout: box === null && v.fontScale === null ? null : { box, fontScale: v.fontScale as number | null } };
+  // 상자 없음 + 배율 null · 정확히 1 = 조정 없음
+  return { ok: true, layout: box === null && (v.fontScale === null || v.fontScale === 1) ? null : { box, fontScale: v.fontScale as number | null } };
 }
 
 /** 입력 형식 → 판 대조 → 미확정 입력 거절 → 렌더러 모듈 값 */
@@ -178,6 +201,7 @@ export function prepareAplusInternalRender(raw: unknown, bundle: AplusInternalRe
   if (!(r.mode === null || typeof r.mode === 'string')) return fail('invalid-input', 'mode 는 문자열 또는 null');
   if (typeof r.mirror !== 'boolean') return fail('invalid-input', 'mirror 는 boolean');
   if (!Array.isArray(r.texts) || !Array.isArray(r.images)) return fail('invalid-input', 'texts·images 는 배열');
+  if (r.items !== undefined && !Array.isArray(r.items)) return fail('invalid-input', 'items 는 배열(생략 가능)');
 
   // 판 — 하나라도 다르면 그리지 않는다(대체 없음)
   const req = r as unknown as AplusInternalRenderRequest;
@@ -191,8 +215,15 @@ export function prepareAplusInternalRender(raw: unknown, bundle: AplusInternalRe
   if (!bundle.compatibleSpecVersions.includes(req.specVersion)) return fail('version-mismatch', `디자인 판이 ${req.specVersion} 과 호환되지 않는다`);
   if (req.rendererVersion !== bundle.rendererVersion) return fail('version-mismatch', `renderer ${req.rendererVersion} ≠ ${bundle.rendererVersion}`);
 
-  const unsupported = UNSUPPORTED_TEMPLATES[req.template];
-  if (unsupported) return fail('unsupported-variant', unsupported);
+  // 5A 는 항목 색 목록이 있어야 한다(서버 최종 필드 전에는 그리지 않는다)
+  if (req.template === '5A' && r.items === undefined) return fail('unsupported-variant', '5A 항목 색(items) 미전달');
+  const items: AplusInternalRenderItem[] = [];
+  for (const [i, it] of ((r.items as unknown[] | undefined) ?? []).entries()) {
+    if (!isObj(it) || Object.keys(it).some((k) => k !== 'itemIndex' && k !== 'color')) return fail('invalid-input', `items[${i}] 는 {itemIndex, color}`);
+    if (!(typeof it.itemIndex === 'number' && Number.isSafeInteger(it.itemIndex) && it.itemIndex >= 0)) return fail('invalid-input', `items[${i}].itemIndex=${String(it.itemIndex)}`);
+    if (!(it.color === null || (typeof it.color === 'string' && COLOR.test(it.color)))) return fail('invalid-input', `items[${i}].color 는 #RRGGBB 또는 null`, `items[${it.itemIndex}]`);
+    items.push({ itemIndex: it.itemIndex, color: it.color as string | null });
+  }
 
   // 글 칸 · 이미지 칸 — 형식만 여기서 보고, 칸 자리 채우기는 공개 /aplus adapter 와 같은 assembleAplusModule 이 한다
   const slotIds = new Set<string>();
@@ -223,7 +254,9 @@ export function prepareAplusInternalRender(raw: unknown, bundle: AplusInternalRe
     if (!layout.ok) return layout;
     if (layout.layout) {
       const why = aplusLayoutAdjustUnsupported(req.template, req.mode, path);
-      if (why) return fail('unsupported-input', `texts[${i}].layoutAdjust — ${why}`, path);
+      // 알약 라벨은 고정 슬롯 상자와 비교해야 하므로 여기서 거절하지 않고 applyAplusSellerLayouts 가 정한다(조정 없는 값만 통과)
+      const pill = req.template === '4B' && req.mode === 'before_after' && path !== 'headline';
+      if (why && !pill) return fail('unsupported-input', `texts[${i}].layoutAdjust — ${why}`, path);
       layouts.set(path, layout.layout);
     }
     texts.push({ slotId: t.textSlotId, field: t.field, itemIndex: t.itemIndex, text: t.text });
@@ -256,7 +289,7 @@ export function prepareAplusInternalRender(raw: unknown, bundle: AplusInternalRe
     images.push(slot);
     inputs.set(slot, image);
   }
-  const assembled = assembleAplusModule({ template: req.template, layout: req.layout, mode: req.mode, mirror: req.mirror }, texts, images);
+  const assembled = assembleAplusModule({ template: req.template, layout: req.layout, mode: req.mode, mirror: req.mirror }, texts, images, items);
   if (!assembled.ok) return fail('invalid-input', assembled.detail);
   const { module: mod, resolve, textSlots } = assembled.value;
   const imageSlots = new Map([...assembled.value.imageSlots].map(([path, slot]) => [path, inputs.get(slot)!]));
@@ -358,14 +391,23 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 export function applyAplusSellerLayouts(prepared: Pick<AplusPreparedRender, 'layouts' | 'emptyTexts'>, model: AplusRenderModel): { ok: true; model: AplusRenderModel } | AplusInternalRenderFailure {
   if (prepared.layouts.size === 0) return { ok: true, model };
   const applied = new Set<string>();
+  const rejected = new Map<string, string>();
   const adjust = (t: AplusTextElement): AplusTextElement => {
     const a = prepared.layouts.get(t.field);
     if (!a || t.fromSpec) return t;
+    if (t.style.tone === 'pill') {
+      // 알약 라벨 — 고정 슬롯 상자 그대로 · 배율 1 이면 조정 없음으로 그린다(BE #201 ③). 실제 상자 · 배율 변경은 거절
+      if (aplusNoopLayoutForPill(a, t.box)) applied.add(t.field);
+      else rejected.set(t.field, '4B 전후 라벨(알약)의 상자 · 배율 변경은 적용 의미 미합의');
+      return t;
+    }
     applied.add(t.field);
     return { ...t, box: a.box ? { ...a.box } : t.box, style: { ...t.style, fontSize: effectiveFontSize(t.style.fontSize, a.fontScale ?? 1) } };
   };
-  const next = { ...model, elements: model.elements.map((e) => (e.kind === 'text' && e.style.tone !== 'pill' ? adjust(e) : e)) };
+  const next = { ...model, elements: model.elements.map((e) => (e.kind === 'text' ? adjust(e) : e)) };
   for (const path of prepared.layouts.keys()) {
+    const why = rejected.get(path);
+    if (why) return fail('unsupported-input', `${path} — ${why}`, path);
     if (!applied.has(path) && !prepared.emptyTexts.has(path)) return fail('unsupported-input', `${path} 의 배치 조정을 이 배치에 적용하지 못한다`, path);
   }
   return { ok: true, model: next };

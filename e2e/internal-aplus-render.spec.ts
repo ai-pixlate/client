@@ -205,3 +205,40 @@ test('GS-01~03·FE 개발 fixture 의 지원 모듈 전부(mirror 양쪽) — �
   expect(failed).toEqual([]);
   expect(ok).toBeGreaterThan(20);
 });
+
+test('4B 전후 라벨 · 5A 항목(BE #201 회신 ③ · 5A items) — 조정 없는 알약 값은 기본 렌더와 PNG 가 같고, 5A 는 items 가 있을 때만 그린다', async ({ page }) => {
+  await openRenderer(page);
+  const shot = async (name: string) => {
+    const png = await page.locator('[data-render-module]').screenshot();
+    await test.info().attach(name, { body: png, contentType: 'image/png' });
+    return png;
+  };
+  // 4B before_after(GS-03 4번 자리)
+  const GS03 = plan('lib/aplus/fixtures/gs-03-aplus-plan.json');
+  const base4b = toRequest(moduleOf(GS03, 4));
+  const r0 = await render(page, base4b);
+  expect(r0.ok, JSON.stringify(r0)).toBe(true);
+  const png0 = await shot('4b-base.png');
+  const label = base4b.texts.findIndex((t) => t.field === 'title' && t.itemIndex === 0);
+  const pill = { x: 72, y: 228, w: 376, h: 28 };
+  const withLabel = (layoutAdjust: AplusInternalRenderRequest['texts'][number]['layoutAdjust']) => ({ ...base4b, texts: base4b.texts.map((t, i) => (i === label ? { ...t, layoutAdjust } : t)) });
+  for (const [name, adj] of [['4b-noop-null.png', { box: pill, fontScale: null }], ['4b-noop-1.png', { box: pill, fontScale: 1 }]] as const) {
+    const r = await render(page, withLabel(adj));
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect((await shot(name)).equals(png0)).toBe(true);
+  }
+  for (const adj of [{ box: { ...pill, x: 73 }, fontScale: null }, { box: pill, fontScale: 0.9 }]) {
+    const r = await render(page, withLabel(adj));
+    expect(!r.ok && r.reason === 'unsupported-input' && r.fieldPath === 'items[0].title', JSON.stringify(r)).toBe(true);
+  }
+  // 5A(DEV-2 chips 9개 · 8번은 이미지만)
+  const five = moduleOf(plan('lib/aplus/fixtures/dev/dev-2.json'), 5);
+  const req5 = toRequest(five);
+  const none = await render(page, req5);
+  expect(!none.ok && none.reason === 'unsupported-variant', JSON.stringify(none)).toBe(true);
+  const r5 = await render(page, { ...req5, items: five.items.map((it, i) => ({ itemIndex: i, color: it.color })) });
+  expect(r5.ok, JSON.stringify(r5)).toBe(true);
+  await expect(page.locator('[data-render-module] [data-aplus-el="swatch:0"]')).toHaveAttribute('data-swatch-color', five.items[0].color!);
+  await expect(page.locator('[data-render-module] img[data-aplus-image="items[8].image"]')).toHaveCount(1);
+  await shot('5a-items.png');
+});

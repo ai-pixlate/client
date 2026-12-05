@@ -181,7 +181,7 @@ check('requestKey 없음 → invalid-input', reasonOf(prepareAplusMeasure(REQ({ 
 check('specSha256 다름 → version-mismatch', reasonOf(prepareAplusMeasure(REQ({ specSha256: 'x' }), BUNDLE)) === 'version-mismatch');
 check('rendererVersion 다름 → version-mismatch', reasonOf(prepareAplusMeasure(REQ({ rendererVersion: 'aplus-renderer@x' }), BUNDLE)) === 'version-mismatch');
 check('bundleId 다름 → version-mismatch', reasonOf(prepareAplusMeasure(REQ({ bundleId: 'fe-abc' }), BUNDLE)) === 'version-mismatch');
-check('5A → unsupported-variant', reasonOf(prepareAplusMeasure(REQ({ template: '5A' }), BUNDLE)) === 'unsupported-variant');
+check('5A(items 없음) → unsupported-variant', reasonOf(prepareAplusMeasure(REQ({ template: '5A' }), BUNDLE)) === 'unsupported-variant');
 check('글 칸이 아닌 경로 · 중복 경로 → invalid-input', reasonOf(prepareAplusMeasure(REQ({ texts: [{ textSlotId: 1, fieldPath: 'image', text: 'x', trial: null }] }), BUNDLE)) === 'invalid-input' && reasonOf(prepareAplusMeasure(REQ({ texts: [REQ().texts[0], REQ().texts[0]] }), BUNDLE)) === 'invalid-input');
 check('trial 모르는 키 · 캔버스 밖 상자 · 7키 아닌 style → invalid-input', ['x', { box: { x: 900, y: 0, w: 200, h: 10 } }, { style: { fontScale: 1 } }].every((trial) => reasonOf(prepareAplusMeasure(REQ({ texts: [{ textSlotId: 1, fieldPath: 'headline', text: 'x', trial: trial === 'x' ? { foo: 1 } : trial }] }), BUNDLE)) === 'invalid-input'));
 check('경로 해석', JSON.stringify(parseAplusTextPath('items[3].body')) === '{"field":"body","itemIndex":3}' && parseAplusTextPath('items[0].image') === null);
@@ -218,6 +218,34 @@ check('failed: 측정 실패 — measure null · 사유 코드(넘침 없음으�
 const flow = byPath.get('items[1].title');
 check('flow: 판정 상자 없음 → excluded no-judge-box · measure null · unjudged 진단만', flow.status === 'excluded' && flow.reason === 'no-judge-box' && flow.measure === null && flow.judgeBox === null && flow.unjudged.fontPx === 14);
 check('그리지 않은 칸 → excluded(빈 글 아님 = not-drawn)', byPath.get('items[2].title').status === 'excluded' && byPath.get('items[2].title').reason === 'not-drawn');
+
+console.log('\n[6b] 4B 전후 라벨(알약) 시험 · 5A 항목(BE #201 회신)');
+{
+  const BA = REQ({ slot: 4, template: '4B', layout: 'default', mode: 'before_after', texts: [
+    { textSlotId: 21, fieldPath: 'headline', text: 'Visible change', trial: null },
+    { textSlotId: 22, fieldPath: 'items[0].title', text: 'Before', trial: null },
+    { textSlotId: 23, fieldPath: 'items[1].title', text: 'After', trial: null },
+  ], images: [{ fieldPath: 'items[0].image' }, { fieldPath: 'items[1].image' }] });
+  const pBA = prepareAplusMeasure(BA, BUNDLE);
+  const mBA = buildAplusModule(spec, pBA.prepared.module, () => ({ kind: 'missing' }), { tolerateEmptyRequired: true }).model;
+  const pill = mBA.elements.find((e) => e.kind === 'text' && e.field === 'items[0].title');
+  const baseStyle = aplusMeasureBaseStyles(mBA, (e) => aplusTypesetStyle(e, 'Pretendard')).get('items[0].title');
+  const run = (trial) => applyAplusMeasureTrials(mBA, new Map([['items[0].title', trial]]));
+  const same = run({ box: { ...pill.box }, style: { ...baseStyle, fontScale: 1 }, renderText: 'BEFORE\nUSE' });
+  const label = same.model.elements.find((e) => e.kind === 'text' && e.field === 'items[0].title');
+  check('알약 — 고정 슬롯 상자 그대로 + 배율 1 → 조정 없는 시험(잰다) · 렌더 문구 적용', !same.unsupported.has('items[0].title') && same.appliedScale.get('items[0].title') === 1 && label.text === 'BEFORE\nUSE' && JSON.stringify(label.box) === JSON.stringify(pill.box));
+  check('알약 — 상자 0.0001 다름 → trial-unsupported(허용 오차 없음)', run({ box: { ...pill.box, w: pill.box.w + 0.0001 } }).unsupported.has('items[0].title'));
+  check('알약 — 배율 0.9 → trial-unsupported', run({ style: { ...baseStyle, fontScale: 0.9 } }).unsupported.has('items[0].title'));
+  check('알약 — 문구만 시험 → 잰다(기존과 같음)', !run({ renderText: 'B' }).unsupported.has('items[0].title'));
+  const FIVE = (items) => REQ({ slot: 5, template: '5A', layout: 'default', texts: [
+    { textSlotId: 31, fieldPath: 'items[0].title', text: 'Rose', trial: null },
+    { textSlotId: 32, fieldPath: 'items[1].title', text: 'Ivory', trial: null },
+  ], ...(items === undefined ? {} : { items }) });
+  check('5A items 생략 → unsupported-variant', reasonOf(prepareAplusMeasure(FIVE(undefined), BUNDLE)) === 'unsupported-variant');
+  const p5 = prepareAplusMeasure(FIVE([{ itemIndex: 0, color: '#AA3344' }, { itemIndex: 1, color: '#F3E5D0' }]), BUNDLE);
+  check('5A items → 같은 항목 목록으로 잰다(색 보존 · 순서)', p5.ok && p5.prepared.module.items.map((it) => it.color).join() === '#AA3344,#F3E5D0');
+  check('5A items color 형식 오류 → invalid-input', reasonOf(prepareAplusMeasure(FIVE([{ itemIndex: 0, color: 'rose' }]), BUNDLE)) === 'invalid-input');
+}
 
 console.log('\n[7] 실행 취소 이력 — 셀러 값 그대로(C-1: null · 1.0 · 1.1 · 상자 null · 기본 상자 명시 · 셀러 상자 구분)');
 {
