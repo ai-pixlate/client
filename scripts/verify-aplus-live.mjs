@@ -38,7 +38,7 @@ function check(name, ok, detail = '') {
 const j = (v) => JSON.stringify(v);
 
 console.log('\n[릴리스 범위]');
-check('운영 상수 false(서버 A+ 채널 비활성 · 결과 판 생성 경로 없음)', APLUS_LIVE_SERVER_RELEASED === false);
+check('dev QA 후보: 실사용 상수 true(integration/aplus-dev-qa 전용 — 기능 브랜치는 false)', APLUS_LIVE_SERVER_RELEASED === true);
 
 console.log('\n[채널 판정 — code 로만]');
 const active = { id: 42, code: APLUS_CHANNEL_CODE, specType: 'site', isActive: true };

@@ -1,5 +1,6 @@
 import { type Page, type Request, expect, test } from '@playwright/test';
 
+import { APLUS_SLOT_C1_RELEASED } from '@/lib/aplus/live-release';
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
 import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
@@ -332,13 +333,16 @@ test('6. 자동 조판값(Mock) — 셀러 → 자동 → 템플릿 적용 · �
 
   // 자동값 켬 · 현행 저장 의미 — 제목은 자동 0.9 로 그린다. [+] 로 1.0 이 되어도 현행 정규화(1.0 = null)라 저장값(null)과 같아
   // fontScale 은 보내지 않는다(상자만) → 저장 뒤 다시 자동 0.9 로 그린다. 셀러가 1.0 으로 고정할 수 없는 현행 한계(C-1 이 푼다)
-  const auto = await page.context().newPage();
-  await openLiveN5(auto, { [AUTO_KEY]: 'on' });
-  expect(await headlineFontPx(auto)).toBeCloseTo(basePx * 0.9, 1);
-  const legacy = await stepHeadlineUp(auto);
-  expect('fontScale' in legacy.layoutAdjust).toBe(false);
-  await expect.poll(() => headlineFontPx(auto)).toBeCloseTo(basePx * 0.9, 1);
-  await auto.close();
+  // dev QA 후보(integration/aplus-dev-qa)는 C-1 상수가 true 라 현행 의미 경로가 없다 — 그 경우 이 단계만 건너뛴다
+  if (!APLUS_SLOT_C1_RELEASED) {
+    const auto = await page.context().newPage();
+    await openLiveN5(auto, { [AUTO_KEY]: 'on' });
+    expect(await headlineFontPx(auto)).toBeCloseTo(basePx * 0.9, 1);
+    const legacy = await stepHeadlineUp(auto);
+    expect('fontScale' in legacy.layoutAdjust).toBe(false);
+    await expect.poll(() => headlineFontPx(auto)).toBeCloseTo(basePx * 0.9, 1);
+    await auto.close();
+  }
 
   // 자동값 + C-1 — 같은 조작이 fontScale 1.0(셀러 고정값)으로 간다. null(해제 = 자동 0.9 로 돌아감)과 다르다
   const c1 = await page.context().newPage();

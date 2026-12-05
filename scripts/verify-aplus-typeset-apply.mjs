@@ -146,7 +146,7 @@ check('저장 본문: C-1 1.0 은 그대로 1.0', planC1.kind === 'send' && plan
 const planClear = planAplusSlotSave({ savedText: 'x', savedLayout: { box: null, fontScale: 1 }, draftLayout: { fontScale: null }, autoBox: null, defaultBox: DEF });
 check('저장 본문: 셀러 1.0 → 해제는 null 로 보낸다(1.0 과 다름)', planClear.kind === 'send' && planClear.change.layoutAdjust.fontScale === null && !('box' in planClear.change.layoutAdjust));
 check('항목별 null = 그 항목만 해제 · 생략 = 유지', JSON.stringify(mergeAplusSlotLayout({ box: SELLER_BOX, fontScale: 1.1 }, { fontScale: null })) === JSON.stringify({ box: SELLER_BOX, fontScale: null }));
-check('릴리스 범위: 실사용 · 자동 조판 · C-1 모두 false', APLUS_LIVE_SERVER_RELEASED === false && APLUS_AUTO_ADJUST_RELEASED === false && APLUS_SLOT_C1_RELEASED === false);
+check('dev QA 후보: 실사용 · 자동 조판 · C-1 모두 true(integration/aplus-dev-qa 전용 — 기능 브랜치는 false)', APLUS_LIVE_SERVER_RELEASED === true && APLUS_AUTO_ADJUST_RELEASED === true && APLUS_SLOT_C1_RELEASED === true);
 
 console.log('\n[5] 측정 요청 검증(12/1 §3.3)');
 const BUNDLE = { specVersion: 'aplus-spec@2026-11-24.3', specSha256: 's'.repeat(64), designVersion: 'd1', designSha256: 'd'.repeat(64), compatibleSpecVersions: ['aplus-spec@2026-11-24.3'], rendererVersion: 'aplus-renderer@fe-2026-12-05.1', canvas: { width: 970, height: 300 }, bundleId: null };
