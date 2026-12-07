@@ -1,7 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { ApiJobTaskStatus } from '@/lib/api/job-schema';
-import { n4DisplayedProgressKey } from '@/lib/processing/displayed-progress-storage';
+import { n4DisplayedProgressKey, readDisplayedProgress } from '@/lib/processing/displayed-progress-storage';
 import { describeJobRetryBlocking, parseJobRetry, type JobRetryBlockingItem } from '@/lib/processing/job-retry';
 import { isN4JobResumeEnabled } from '@/lib/processing/release-scope';
 import { useSectionsQuery } from '@/lib/queries/pixlate';
@@ -35,8 +35,13 @@ import { hasProcessingFailure, useDisplayedProgress } from './processing/use-dis
 // 상한만 열고 현재 값에서 tick 마다 조금씩 오른다(lib/processing/displayed-progress.ts). 2초 polling 사이에 지나간 단계는
 // 관측하지 못할 수 있다 — 그 단계를 화면에 재생하지 않는다.
 //
-// 상세 단계를 관측하지 못한 동안(네 stage 모두 pending · stages 빈 배열 · 모르는 key 만)에는 모든 묶음이 대기이고 LOG 는 전체
-// 처리 안내만 말한다(BE 12/3 확정). progress·items·taskId·errorCode 로 특정 단계나 제품 라벨 판단을 추정하지 않는다.
+// 상세 단계를 관측하지 못한 동안(네 stage 모두 pending · stages 빈 배열 · 모르는 key 만)에는 모든 묶음이 대기다(BE 12/3 확정).
+// progress·items·taskId·errorCode 로 특정 단계나 제품 라벨 판단을 추정하지 않는다.
+//
+// 작업 시작 전(PM 12-07 — 원본 규격 · A+ 규격 공통): 서버 stages 에서 실제 시작(running · done · failed)을 한 번도 관측하지 못했으면
+// 표시 %·막대는 0 에 머물고 LOG 는 「작업 준비 중」이다(예전처럼 미관측 동안 39 까지 먼저 오르지 않는다). 시작을 관측한 뒤에는
+// 기존 표시 그대로다. 그 뒤 응답 지연 · 일시 조회 실패(이전 data 유지) · 다시 미관측인 응답이 와도 준비 중 · 0% 로 돌아가지 않는다 —
+// 숫자는 원래 내려가지 않고, 묶음 · LOG 는 마지막으로 관측한 시작 상태를 유지한다. 새로고침 뒤에는 저장된 표시 %(0 초과)로 시작을 이어받는다.
 // ─────────────────────────────────────────────────────────────────
 
 const N4_AUTO_ADVANCE_NOTICE = '완료되면 검수 화면으로 자동 이동합니다.';
@@ -71,8 +76,8 @@ const GROUP_BY_N4_STAGE: Record<N4ObservedStage, GroupIndex> = { inpaint: 0, tra
  * 01 은 inpaint·translate 를 함께 담아 39 까지, render(03·04)는 나누지 않는 한 구간이고 N4 처리 중 최대 99 다.
  */
 const DISPLAY_CEILING_BY_GROUP: Record<GroupIndex, number> = { 0: 39, 1: 59, 2: 99 };
-/** 상세 단계 미관측 — 기존 첫 구간 상한을 그대로 쓴다(단계 시작을 뜻하지 않는다) */
-const DISPLAY_CEILING_UNOBSERVED = DISPLAY_CEILING_BY_GROUP[0];
+/** 작업 시작 전(시작 미관측) — 숫자를 먼저 올리지 않는다(PM 12-07, 예전 39 선행 증가 제거) */
+const DISPLAY_CEILING_NOT_STARTED = 0;
 
 /**
  * TRANSLATION LOG 현재 상태(설명 줄 앞)와 세부 설명 — 진행 중 묶음의 지금 단계를 말한다(01 묶음은 그 안에서 아직 끝나지
@@ -85,8 +90,10 @@ const LOG_STATUS_BY_N4_STAGE: Record<N4ObservedStage, { status: string; descript
   render: { status: '번역 결과 이미지 적용 중', description: '번역문을 디자인에 맞게 조정하고 이미지에 반영합니다.' },
 };
 
-/** 진행 중이라고 말할 상세 단계를 서버가 알려 주지 않은 동안의 LOG */
+/** 작업은 시작됐지만 진행 중이라고 말할 상세 단계를 서버가 알려 주지 않은 동안의 LOG */
 const LOG_STATUS_UNOBSERVED = { status: '번역 처리 중', description: '번역 작업을 처리하고 있습니다.' };
+/** 서버에서 실제 작업 시작을 아직 관측하지 못한 동안의 LOG(PM 12-07) */
+const LOG_STATUS_NOT_STARTED = { status: '작업 준비 중', description: '번역 작업을 시작할 준비를 하고 있습니다.' };
 
 /**
  * 실제 완료(currentStep=N5) 응답 뒤 완료 표시 동안의 문구 — Figma 에 별도 완료 상태가 없어 기존 슬롯(LOG·progress 안내) 안에서만 최소한으로 바꾼다. 완료 표시 동안 "진행중"·"…하고 있습니다"·
@@ -244,11 +251,18 @@ export function N4ProcessingView({
 }) {
   // 묶음·caption·표시 % 상한은 이번 poll 의 stages 로만 정한다. status.progress 로 단계를 추정하지 않는다 —
   // 숫자는 hook 이 상한 안에서 따로 올린다.
-  const { rows, activeGroup, captionStage } = resolveN4Presentation(status.stages);
-  const logStatus = captionStage ? LOG_STATUS_BY_N4_STAGE[captionStage] : LOG_STATUS_UNOBSERVED;
+  const observed = resolveN4Presentation(status.stages);
+  // 마지막으로 관측한 시작 상태 — 시작 뒤 다시 미관측인 응답이 와도 준비 중 · 모든 묶음 대기로 돌아가지 않는다(렌더 중 state 조정 패턴)
+  const [lastStarted, setLastStarted] = useState<ReturnType<typeof resolveN4Presentation> | null>(null);
+  if (observed.activeGroup !== null && observed !== lastStarted && JSON.stringify(observed) !== JSON.stringify(lastStarted)) setLastStarted(observed);
+  // 새로고침 전에 이미 시작해 표시 % 가 오른 실행 — 준비 중 · 0% 로 되돌리지 않는다(시작 전에는 0 에서 오르지 않으므로 0 초과는 시작 뒤 값이다)
+  const [resumedStarted] = useState(() => (readDisplayedProgress(n4DisplayedProgressKey(jobId), Date.now())?.value ?? 0) > 0);
+  const { rows, activeGroup, captionStage } = observed.activeGroup === null && lastStarted ? lastStarted : observed;
+  const started = activeGroup !== null || resumedStarted;
+  const logStatus = captionStage ? LOG_STATUS_BY_N4_STAGE[captionStage] : started ? LOG_STATUS_UNOBSERVED : LOG_STATUS_NOT_STARTED;
   const displayedProgress = useDisplayedProgress({
     persistKey: n4DisplayedProgressKey(jobId),
-    ceiling: activeGroup === null ? DISPLAY_CEILING_UNOBSERVED : DISPLAY_CEILING_BY_GROUP[activeGroup],
+    ceiling: activeGroup === null ? DISPLAY_CEILING_NOT_STARTED : DISPLAY_CEILING_BY_GROUP[activeGroup],
     isFrozen: !isCompleted && hasProcessingFailure(status),
     isCompleted,
   });
