@@ -1450,7 +1450,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                       id="n1-image-type-tooltip"
                       role="tooltip"
                       data-testid="n1-image-type-tooltip"
-                      className="invisible absolute bottom-[calc(100%+8px)] left-1/2 z-10 flex w-[220px] -translate-x-1/2 flex-col items-center gap-1 rounded-[8px] break-keep border border-[#ff6a38] bg-white px-4 py-2.5 text-center text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#ff6a38] group-focus-within:visible group-hover:visible"
+                      className="invisible absolute bottom-[calc(100%+8px)] left-1/2 z-10 flex w-max -translate-x-1/2 flex-col items-center gap-1 rounded-[8px] whitespace-nowrap border border-[#ff6a38] bg-white px-4 py-2.5 text-center text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#ff6a38] group-focus-within:visible group-hover:visible"
                     >
                       <p>아직 지원하지 않는 기능입니다.</p>
                       <p>지금은 여러 내용이 이어진 이미지로 분석합니다.</p>
