@@ -1,3 +1,5 @@
+import { isApiMockingEnabled } from '../api/session.ts';
+
 /**
  * N5 릴리스 범위.
  *
@@ -15,4 +17,30 @@ export const N5_GENERAL_HISTORY_RELEASED = true;
 
 export function isN5GeneralHistoryEnabled(): boolean {
   return N5_GENERAL_HISTORY_RELEASED;
+}
+
+/**
+ * N5 이미지 경계 이탈 판정(「글자가 이미지 밖으로 잘립니다」 · [저장하러 가기] 차단) 릴리스 범위.
+ *
+ * 12-08 — 이미지 안에 있는 글자도 가끔 경계 이탈로 판정돼 확정이 막히는 오탐이 있어 원인을 고치기 전까지 끈다.
+ * 꺼진 동안 FE 판정 결과에서 image-boundary 만 뺀다(판정 함수 lib/n5/fit-judgement.ts 는 그대로 · 넘침 · 겹침 판정도 그대로).
+ * 실제로 이미지 밖으로 나간 글자는 N5 에서 막지 않는다 — 서버 최종 렌더의 IMAGE_BOUNDARY_EXCEEDED(N6 경계 이탈 화면)는 별개로 그대로다.
+ * - 실제 API 모드: 상수만 따른다.
+ * - Mock 모드: 검증용 sessionStorage 스위치('enabled' 켬 · 'disabled' 끔)가 있으면 그 값을, 없으면 상수를 따른다(기존 경계 이탈 E2E 는 'enabled' 로 계속 검증한다).
+ * 오탐을 고친 뒤 N5_IMAGE_BOUNDARY_RELEASED 만 true 로 바꾼다.
+ */
+export const N5_IMAGE_BOUNDARY_RELEASED = false;
+export const N5_IMAGE_BOUNDARY_MOCK_FLAG_KEY = 'pixlate:test:n5-image-boundary';
+
+export function isN5ImageBoundaryEnabled(): boolean {
+  if (isApiMockingEnabled() && typeof window !== 'undefined') {
+    try {
+      const forced = window.sessionStorage.getItem(N5_IMAGE_BOUNDARY_MOCK_FLAG_KEY);
+      if (forced === 'enabled') return true;
+      if (forced === 'disabled') return false;
+    } catch {
+      // sessionStorage 를 못 읽으면 상수를 따른다
+    }
+  }
+  return N5_IMAGE_BOUNDARY_RELEASED;
 }
