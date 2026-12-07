@@ -48,6 +48,25 @@ const ordered = parseTranslationBasis({ state: 'available', items: [dup, { kind:
 check('서버 순서 유지 · 같은 항목도 합치지 않는다', ordered.items.map((i) => i.kind).join() === 'glossary_term,dictionary_alternative,glossary_term');
 check('알 수 없는 kind 만 있으면 available · 0개(화면 「근거 없음」)', parseTranslationBasis({ state: 'available', items: [{ kind: 'x' }] })?.items.length === 0);
 
+console.log('\n[2-1] BE 로컬 시험 응답(12-08 · dev 응답 아님) 모양');
+const rg777 = {
+  kind: 'dictionary_alternative',
+  itemKey: 'RG-777',
+  sourceText: '가짜완화',
+  alternatives: ['the look of calm', 'calming look'],
+  reason: '완화 표방 금지',
+  basisArticle: '21 CFR 700.3 (시험값)',
+  evidenceUrl: 'https://example.test/wl-777',
+};
+const be = parseTranslationBasis({ state: 'available', items: [rg777, { kind: 'glossary_term', termKo: '크림', termTarget: 'cream', enforcement: 'enforced' }] });
+check('available — 사전 지시 → 강제 용어 순서 그대로', be?.state === 'available' && be.items.map((i) => i.kind).join() === 'dictionary_alternative,glossary_term');
+check('사전 지시 — 필드 그대로', JSON.stringify(be.items[0]) === JSON.stringify(rg777), JSON.stringify(be.items[0]));
+const ref = parseTranslationBasis({ state: 'available', items: [{ kind: 'glossary_term', termKo: 'Moisture', termTarget: 'moisture', enforcement: 'reference' }] });
+check('참고 용어만 — available 1개', ref?.items.length === 1 && ref.items[0].enforcement === 'reference');
+check('none + 빈 items', parseTranslationBasis({ state: 'none', items: [] })?.state === 'none');
+check('not_applicable + 빈 items(none 으로 바꾸지 않음)', parseTranslationBasis({ state: 'not_applicable', items: [] })?.state === 'not_applicable');
+check('옛 작업 — 확인된 사전 지시만(1개)', parseTranslationBasis({ state: 'available', items: [rg777] })?.items.length === 1);
+
 console.log('\n[3] 규제 신호 — 규칙 사유와 LLM 판단 이유를 따로');
 const both = toSignalBadges([
   { code: 'prohibited_expression', reason: '규칙 사유', basisArticle: '화장품법 제13조', evidenceUrl: null, regulationVerdict: 'regulated', judgment: 'risk', undeterminedReason: null, judgmentReason: 'LLM 이유', unverifiedConditions: [] },

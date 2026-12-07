@@ -565,7 +565,7 @@ export function isN5VisibleBlock(block: Pick<ApiTextBlock, 'isExcluded'>): boole
 /**
  * 최초 번역근거 — 처음 그렇게 번역한 이유(읽기 전용 · 사용자가 번역문을 고쳐도 바뀌지 않는다, PM 11-30 N5 9차 14번).
  * 원본 규격 N5(toBlockViewModel)와 A+ 원문 카드(lib/aplus/public-review.ts — 출처 TextBlock)가 이 함수 하나로 읽는다.
- * TextBlock.translationBasis(BE 계약안 12-08 · 최종 OpenAPI 대기) — 실제 API 연결은 lib/n5/translation-basis.ts 스위치로 꺼져 있다.
+ * TextBlock.translationBasis(생성 타입 · BE 수정본 미병합) — 실제 API 연결은 lib/n5/translation-basis.ts 스위치로 꺼져 있다.
  * signals[](reason · judgmentReason · basisArticle · evidenceUrl)는 규제 검사 근거라 여기에 넣지 않는다 — 번호 아래 규제 행(SignalRows)이 보인다.
  */
 export function translationEvidenceOf(dto: ApiTextBlock): TranslationBasisView {
