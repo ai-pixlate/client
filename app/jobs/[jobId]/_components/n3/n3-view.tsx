@@ -32,6 +32,7 @@ import {
   N3_COLUMNS,
   N3_DETAIL_BOTTOM_GAP,
   N3_INNER_GAP,
+  N3_LEFT_GROUP_BOTTOM,
   N3_LEFT_GROUP_TOP,
   N3_LEFT_INSET,
   N3_OUTER_GAP,
@@ -264,14 +265,14 @@ export function N3View({ jobId }: { jobId: string }) {
               className="mx-auto grid h-full min-h-0 w-full"
               style={{ maxWidth: N3_WORK_AREA_MAX_WIDTH, gridTemplateColumns: N3_COLUMNS, columnGap: N3_OUTER_GAP }}
             >
-              {/* 왼쪽 묶음 — 목록 패널보다 24 아래(y96, 진행 단계 top 과 같은 줄)에서 CTA 아래 끝(y1020)까지 */}
-              <div className="flex min-h-0 min-w-0" style={{ paddingTop: N3_LEFT_GROUP_TOP }}>
+              {/* 왼쪽 묶음 — 최종 Figma Frame 951: 목록 패널과 같은 y72 에서 y963(CTA 아래 끝보다 57 위)까지 */}
+              <div className="flex min-h-0 min-w-0" style={{ paddingTop: N3_LEFT_GROUP_TOP, paddingBottom: N3_LEFT_GROUP_BOTTOM }}>
                 <div
                   data-testid="n3-left-group"
                   className="grid h-full w-full min-w-0 grid-cols-2 items-start"
                   style={{ columnGap: N3_INNER_GAP }}
                 >
-                  {/* Figma 1759:11592 — 이미지 칸 404×924(가운데 정렬 · 넘치면 자름). 섹션 crop 은 원본 비율 그대로 폭에 맞추고,
+                  {/* Figma 1759:11592 — 이미지 칸 404×891(가운데 정렬 · 넘치면 자름). 섹션 crop 은 원본 비율 그대로 폭에 맞추고,
                       칸보다 길면 이 칸만 세로로 스크롤한다(짧으면 세로 가운데) */}
                   <div
                     data-testid="n3-section-image"

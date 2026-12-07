@@ -6,8 +6,8 @@ import { reachN3 } from './helpers/reach-n3';
 
 // ─────────────────────────────────────────────────────────────────
 // N3 섹션 확인 — Figma 1759:11529(공통 작업 헤더 도입 뒤) 좌표 · 반응형.
-// 1920×1080: 헤더 0/0/1920/72 · 진행 단계 48/96/44/924 · 왼쪽 묶음 262/96/832/924(이미지 404×924 · gap 24 · 상세 690/96/404/863,
-// 상세 버튼 698/902/384/45) · 목록 1112/72/688/891(작업 정보 x28 · y24 · h28, 첫 카드 y136) · [이대로 진행] 1112/975/688/45.
+// 1920×1080: 헤더 0/0/1920/72 · 진행 단계 48/96/44/924 · 왼쪽 묶음 262/72/832/891(최종 Figma · 이미지 404×891 · gap 24 · 상세 690/72/404/863,
+// 상세 버튼 698/878/384/45) · 목록 1112/72/688/891(작업 정보 x28 · y24 · h28, 첫 카드 y136) · [이대로 진행] 1112/975/688/45.
 // 1728·1512·1440·1280: [이미지 | 상세] [목록 + CTA] 가로 구조 · 가로 넘침 없음 · CTA·상세 버튼이 창 안 · 이미지 원본 비율 ·
 // 목록과 상세는 각자 세로 스크롤. 서버 응답 모양은 Mock 응답을 브라우저 fetch 에서 바꿔 만든다(Mock 자체는 그대로).
 // ─────────────────────────────────────────────────────────────────
@@ -106,11 +106,12 @@ test('1920×1080 — 최신 Figma 좌표와 같다(±1px)', async ({ page }) => 
   nearBox(await box(page, 'job-header'), [0, 0, 1920, 72], 'header');
   const rail = (await page.getByRole('navigation', { name: '작업 진행 단계' }).boundingBox())!;
   nearBox(rail, [48, 96, 44, 924], 'rail');
-  nearBox(await box(page, 'n3-left-group'), [262, 96, 832, 924], 'left group');
-  nearBox(await box(page, 'n3-section-image'), [262, 96, 404, 924], 'image');
-  nearBox(await box(page, 'n3-detail-panel'), [690, 96, 404, 863], 'detail');
-  nearBox(await box(page, 'n3-detail-title'), [690, 96, 404, 24], 'detail title');
-  nearBox(await box(page, 'n3-detail-action'), [698, 902, 384, 45], 'detail action');
+  // 최종 Figma(Frame 951 · 948) — 왼쪽 묶음은 목록 패널과 같은 y72 에서 시작한다(PM 12-07, 이전 y96 폐기)
+  nearBox(await box(page, 'n3-left-group'), [262, 72, 832, 891], 'left group');
+  nearBox(await box(page, 'n3-section-image'), [262, 72, 404, 891], 'image');
+  nearBox(await box(page, 'n3-detail-panel'), [690, 72, 404, 863], 'detail');
+  nearBox(await box(page, 'n3-detail-title'), [690, 72, 404, 24], 'detail title');
+  nearBox(await box(page, 'n3-detail-action'), [698, 878, 384, 45], 'detail action');
   nearBox(await box(page, 'n3-section-list'), [1112, 72, 688, 891], 'list');
   const meta = await box(page, 'n3-job-meta');
   near(meta.x, 1140, 'meta x');
