@@ -22,6 +22,7 @@ import {
   reduceN5FitStates,
 } from '@/lib/n5/fit-judgement';
 import { isLayoutRenderTarget } from '@/lib/n5/layout-adjust';
+import { isN5OverlapJudgementEnabled } from '@/lib/n5/overlap-release';
 import { adoptionPendingKey } from '@/lib/n5/preview-state';
 import { buildFinalSectionOffsets } from '@/lib/n5/typeset-final-output';
 
@@ -126,6 +127,7 @@ export function useN5FitJudgement({
           { width: section.width, height: section.height },
           frames.get(section.id)?.offset,
           frames.get(section.id)?.image ?? { width: 0, height: 0 },
+          { overlap: isN5OverlapJudgementEnabled() },
         );
         events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
         for (const [blockId, judgement] of judgements) {

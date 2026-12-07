@@ -43,6 +43,7 @@ import {
   replaceAplusTextSlot,
 } from '@/lib/aplus/live-review';
 import { aplusTextOverlaps } from '@/lib/aplus/overlap';
+import { isN5OverlapJudgementEnabled } from '@/lib/n5/overlap-release';
 import { type AplusPublicModule, aplusCheckBlocksConfirm, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
 import { type AplusLayoutAdjust, type AplusReviewField, type AplusReviewKey, type AplusReviewModule, aplusRequiredEmptyFields, applyAplusTextEdits } from '@/lib/aplus/review';
@@ -377,9 +378,9 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           ]
         : [],
     );
-  // 화면 칸 표시(미리보기 = 초안 반영) · 확정 판단(확정 기준)
-  const textOverlaps = useMemo(() => aplusTextOverlaps(overlapModules((r) => measuredBySlot[r.review.slot], false)), [renders, measuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
-  const confirmOverlaps = useMemo(() => aplusTextOverlaps(overlapModules(confirmMeasuredOf, true)), [renders, measuredBySlot, confirmMeasuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 화면 칸 표시(미리보기 = 초안 반영) · 확정 판단(확정 기준). 겹침 판정이 꺼져 있으면(lib/n5/overlap-release.ts) 계산하지 않는다
+  const textOverlaps = useMemo(() => (isN5OverlapJudgementEnabled() ? aplusTextOverlaps(overlapModules((r) => measuredBySlot[r.review.slot], false)) : new Map<string, string[]>()), [renders, measuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
+  const confirmOverlaps = useMemo(() => (isN5OverlapJudgementEnabled() ? aplusTextOverlaps(overlapModules(confirmMeasuredOf, true)) : new Map<string, string[]>()), [renders, measuredBySlot, confirmMeasuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 이미지(모듈 970×300) 경계 이탈 — FE 미리보기 측정(module_boundary). 공개 render 의 overflow 로 추정하지 않는다
   const boundaryOf = (useConfirm: boolean) => {

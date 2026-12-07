@@ -199,6 +199,8 @@ export function judgeN5FitSection(
   section: { width: number; height: number } | null,
   offset: FinalOutputOffset | undefined,
   image: { width: number; height: number },
+  /** overlap=false 면 겹침을 계산하지 않는다(lib/n5/overlap-release.ts — 문제 없음 · unknown 어느 쪽에도 넣지 않는다) */
+  options: { overlap?: boolean } = {},
 ): Map<number, N5FitJudgement> {
   const sectionOk = section !== null && section.width > 0 && section.height > 0 && Number.isFinite(section.width) && Number.isFinite(section.height);
   const out = new Map<number, N5FitJudgement>();
@@ -208,7 +210,7 @@ export function judgeN5FitSection(
     const unknown: N5FitIssueKind[] = [];
     if (b.overflow === true) issues.push('overflow');
     else if (b.overflow === null) unknown.push('overflow');
-    const overlapWith = computeJudgeBoxOverlaps(b.id, boxes).overlaps.map((o) => o.blockId);
+    const overlapWith = options.overlap === false ? [] : computeJudgeBoxOverlaps(b.id, boxes).overlaps.map((o) => o.blockId);
     if (overlapWith.length > 0) issues.push('overlap');
     if (b.ink === 'unmeasured' || offset === undefined || !sectionOk) unknown.push('image-boundary');
     else if (b.ink) {
