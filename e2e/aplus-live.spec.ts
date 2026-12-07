@@ -667,3 +667,106 @@ test('19. A+ N6 최종 렌더 실패(retryable=false) — 부분 산출물 · [�
   await expect(page.getByTestId('aplus-live-review')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('n6-render-error')).toHaveCount(0);
 });
+
+// ─────────────────────────────────────────────────────────────────
+// Release 1.2.0 — 필수 칸 행 누락 오류 모듈(dev 작업 101 모양 · Mock 스위치 pixlate:test:aplus-missing-slot).
+// 1A · state=error · bucket=include · 규격 필수 headline 의 textSlot 행이 없다. 실서버 동작을 보증하지 않는다.
+// ─────────────────────────────────────────────────────────────────
+const MISSING_SLOT_KEY = 'pixlate:test:aplus-missing-slot';
+
+function recordConfirms(page: Page) {
+  const sent: Request[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === confirmUrl) sent.push(r);
+  });
+  return sent;
+}
+
+test('20. 필수 칸 행 누락 오류 모듈 — 그리지 못해도 헤더 · 사유 · 제외가 남고, 포함이면 확정 요청을 보내지 않는다 · 제외하면 확정 · 되돌리면 다시 막힌다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  const confirms = recordConfirms(page);
+  await openLiveN5(page, { [MISSING_SLOT_KEY]: 'on' });
+  // 표시 — 모듈 헤더 · 번호 · 기존 오류 안내 · 누락 사유 · 오른쪽 패널 묶음
+  await expect(page.getByTestId('aplus-review-module-tag-1')).toHaveText('Module1');
+  await expect(page.getByTestId('aplus-review-unrendered-1')).toBeVisible();
+  await expect(page.getByTestId('aplus-review-unrenderable-1')).toContainText('그리지 않는 모듈');
+  await expect(page.getByTestId('aplus-live-module-required-missing-1')).toHaveAttribute('data-field', 'headline');
+  await expect(page.getByTestId('aplus-review-group-1')).toBeVisible();
+  await expect(page.getByTestId('aplus-review-block-row-missing-1')).toBeVisible();
+  await expect(page.getByTestId('aplus-review-invalid-1')).toHaveCount(0);
+  // 정상 모듈은 그대로 그린다
+  await expect(page.getByTestId('aplus-review-canvas-2').locator('[data-aplus-render-root]')).toBeVisible();
+  await expect(page.getByTestId('aplus-review-canvas-3').locator('[data-aplus-render-root]')).toBeVisible();
+
+  // 행이 있는 빈 필수 칸(7A)은 채운다 — 남는 막힘은 오류 모듈 하나
+  await fillRequired(page);
+  const save = page.getByTestId('aplus-review-save');
+  await expect(save).toHaveAttribute('data-blocked', /required-missing/);
+  await save.click({ force: true });
+  await expect(page.getByTestId('aplus-live-block-required-missing')).toBeVisible();
+  await expect(page.getByTestId('aplus-live-block-not-drawn')).toBeVisible();
+  expect(confirms).toHaveLength(0);
+
+  // 제외 — 기존 모듈 ID · revision 으로 bucket 만 바꾼다. 없는 슬롯을 PATCH 하지 않는다
+  const slotPatches: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && r.url().includes('/aplus/text-slots/')) slotPatches.push(r.url());
+  });
+  let patch = modulePatch(page, 7105);
+  await page.getByTestId('aplus-review-module-1').hover();
+  await page.getByTestId('aplus-live-module-exclude-1').click();
+  expect((await patch).postDataJSON()).toEqual({ action: 'exclude', revision: 0 });
+  await expect(page.getByTestId('aplus-live-module-excluded-1')).toBeVisible();
+  await expect(page.getByTestId('aplus-review-group-1')).toHaveAttribute('data-excluded', 'true');
+  await expect(page.getByTestId('aplus-review-block-row-missing-1')).toHaveCount(0);
+  await expect(save).not.toHaveAttribute('data-blocked', /.+/);
+
+  // 되돌리기 — 다시 검사해 막힌다
+  patch = modulePatch(page, 7105);
+  await page.getByTestId('aplus-live-module-restore-1').click();
+  expect((await patch).postDataJSON()).toMatchObject({ action: 'restore' });
+  await expect(page.getByTestId('aplus-live-module-required-missing-1')).toBeVisible();
+  await expect(save).toHaveAttribute('data-blocked', /required-missing/);
+  await save.click({ force: true });
+  expect(confirms).toHaveLength(0);
+
+  // 다시 제외 → 정상 모듈만으로 확정
+  patch = modulePatch(page, 7105);
+  await page.getByTestId('aplus-review-module-1').hover();
+  await page.getByTestId('aplus-live-module-exclude-1').click();
+  await patch;
+  await expect(save).not.toHaveAttribute('data-blocked', /.+/);
+  await pressConfirm(page);
+  await expect(page.getByTestId('aplus-live-result')).toBeVisible({ timeout: 30_000 });
+  expect(confirms).toHaveLength(1);
+  expect(slotPatches.filter((u) => /\/aplus\/text-slots\/(7241|7242)$/.test(u))).toHaveLength(0);
+});
+
+test('21. 필수 칸 행 누락 — N6 최종 렌더 실패 [중단] 뒤 A+ N5 에서 오류 모듈을 되돌리고 다시 제외할 수 있다', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await page.addInitScript(() => {
+    (globalThis as Record<string, unknown>).__pixlateMockN6RenderScript = ['input-invalid'];
+  });
+  await openLiveN5(page, { [MISSING_SLOT_KEY]: 'on' });
+  await fillRequired(page);
+  let patch = modulePatch(page, 7105);
+  await page.getByTestId('aplus-review-module-1').hover();
+  await page.getByTestId('aplus-live-module-exclude-1').click();
+  await patch;
+  await pressConfirm(page);
+  await expect(page.getByTestId('n6-render-error')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('n6-render-abort').click();
+  await expect(page.getByTestId('aplus-live-review')).toBeVisible({ timeout: 15_000 });
+  // 복귀 뒤에도 오류 모듈이 남아 있고(제외 상태 그대로) 조작할 수 있다
+  await expect(page.getByTestId('aplus-live-module-excluded-1')).toBeVisible();
+  patch = modulePatch(page, 7105);
+  await page.getByTestId('aplus-live-module-restore-1').click();
+  await patch;
+  const save = page.getByTestId('aplus-review-save');
+  await expect(save).toHaveAttribute('data-blocked', /required-missing/);
+  patch = modulePatch(page, 7105);
+  await page.getByTestId('aplus-review-module-1').hover();
+  await page.getByTestId('aplus-live-module-exclude-1').click();
+  await patch;
+  await expect(save).not.toHaveAttribute('data-blocked', /.+/);
+});

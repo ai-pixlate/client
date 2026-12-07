@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw';
 
 import { APLUS_AUTO_ADJUST_MOCK_FLAG_KEY, APLUS_LIVE_MOCK_FLAG_KEY, APLUS_SLOT_C1_MOCK_FLAG_KEY } from '@/lib/aplus/live-release';
-import { MOCK_APLUS_CHANNEL_SPEC_ID, MOCK_APLUS_JOB_PINS, createMockAplus5AModule, createMockAplusResult } from '@/lib/mock-api/aplus-live-fixtures';
+import { MOCK_APLUS_CHANNEL_SPEC_ID, MOCK_APLUS_JOB_PINS, createMockAplus1AMissingSlotModule, createMockAplus5AModule, createMockAplusResult } from '@/lib/mock-api/aplus-live-fixtures';
 import { createMockIdempotencyStore, mockRequestFingerprint } from '@/lib/mock-api/idempotency-store';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import type { ApiDeliverable } from '@/lib/api/n6-schema';
@@ -18,6 +18,7 @@ import type { ApiDeliverable } from '@/lib/api/n6-schema';
 // 보조 키 pixlate:test:aplus-render = running 이면 모듈 render 를 채운다(A11 모양): 처음 두 번의 조회는 attempt.status=running ·
 //   result 는 이전 지문의 결과, 그 뒤에는 attempt 없음 · result 지문 = 지금 지문 · isCurrent true(재조회가 멈추는지 확인용).
 // 보조 키 pixlate:test:aplus-5a = on 이면 생략 자리 5 대신 5A 모듈(items 색 · 이미지만 있는 항목)을 싣는다(결과 판을 만들 때 한 번 읽는다).
+// 보조 키 pixlate:test:aplus-missing-slot = on 이면 맨 앞에 1A 모듈(state=error · include · 필수 headline 슬롯 행 없음)을 싣는다(dev 작업 101 모양).
 // 보조 키 pixlate:test:aplus-check(Q-S-1 칸 규칙 검사):
 //   missing = 모든 칸 check {state:missing} → 첫 확정 409 INVALID_STATE check_not_settled(blocks · registeredBlockIds 있음) →
 //             두 번의 조회 동안 in_progress → 그 뒤 settled(inputKey 있음) · 다음 확정은 통과
@@ -92,10 +93,22 @@ type MockResult = Omit<ReturnType<typeof createMockAplusResult>, 'modules'> & {
   modules: (ReturnType<typeof createMockAplusResult>['modules'][number] & { items?: { itemIndex: number; color: string | null }[] })[];
 };
 
+export const APLUS_MISSING_SLOT_MOCK_FLAG_KEY = 'pixlate:test:aplus-missing-slot';
+
 function createResult(): MockResult {
-  const r: MockResult = createMockAplusResult();
+  const r = withMockMissingSlot(createMockAplusResult());
   if (readKey(APLUS_5A_MOCK_FLAG_KEY) !== 'on') return r;
-  return { ...r, omittedPositions: [], modules: [...r.modules.slice(0, 2), createMockAplus5AModule() as unknown as MockResult['modules'][number], { ...r.modules[2], displayOrder: 4 }] };
+  const [head, ...rest] = r.modules;
+  const kept = r.modules.length === 4 ? [head, rest[0], rest[1]] : [head, rest[0]];
+  const last = r.modules[r.modules.length - 1];
+  return { ...r, omittedPositions: [], modules: [...kept, { ...(createMockAplus5AModule() as unknown as MockResult['modules'][number]), displayOrder: kept.length + 1 }, { ...last, displayOrder: kept.length + 2 }] };
+}
+
+/** 1A 필수 칸 행 누락 스위치 — 맨 앞에 넣고 뒤 모듈의 displayOrder 를 하나씩 민다 */
+function withMockMissingSlot(r: MockResult): MockResult {
+  if (readKey(APLUS_MISSING_SLOT_MOCK_FLAG_KEY) !== 'on') return r;
+  const missing = createMockAplus1AMissingSlotModule() as unknown as MockResult['modules'][number];
+  return { ...r, modules: [missing, ...r.modules.map((m) => ({ ...m, displayOrder: m.displayOrder + 1 }))] };
 }
 
 export const APLUS_CHECK_MOCK_FLAG_KEY = 'pixlate:test:aplus-check';
