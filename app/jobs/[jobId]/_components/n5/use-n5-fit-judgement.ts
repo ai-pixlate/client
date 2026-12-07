@@ -11,9 +11,11 @@ import {
   type N5FitView,
   type N5SectionFitSignal,
   buildN5FinalImageFrames,
+  isN5FitAwaitingRenderBinding,
   isN5FitSignalUnsettled,
   judgeN5FitSection,
   n5FitAbsenceOf,
+  n5FitInputKey,
   n5FitSignalKey,
   n5FitView,
   n5SectionFitSignal,
@@ -100,9 +102,10 @@ export function useN5FitJudgement({
     for (const section of included) {
       const signal = sectionSignal(section, settledAdoptionKeys);
       if (signal.kind === 'none') continue;
-      const key = n5FitSignalKey(signal, measureGen);
-      if (processed.get(section.id) === key) continue;
       const targets = blocks.filter((b) => b.sectionId === section.id && isLayoutRenderTarget(b));
+      // 같은 시도라도 판정 입력(저장 입력 연결 · 문장 · 박스 · 배율)이 바뀌면 다시 판정한다 — 처음 잰 값이 최신 입력을 가리지 않게
+      const key = `${n5FitSignalKey(signal, measureGen)}#${signal.kind === 'completed' ? n5FitInputKey(targets) : ''}`;
+      if (processed.get(section.id) === key) continue;
       const ids = targets.map((b) => b.id);
       if (signal.kind === 'judging') events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
       else if (signal.kind === 'failed') events.push({ type: 'failure', attempt: signal.attempt, blockIds: ids });
@@ -116,7 +119,8 @@ export function useN5FitJudgement({
               overflow: block.serverOverflow === 'legacy' ? null : block.serverOverflow,
               savedBox: fit.savedBox,
               judgeBox: fit.judgeBox,
-              ink: fit.ink,
+              // 저장 입력에 연결되지 않은 블록은 서버가 그린 글자를 잰 값이 아니다 — 경계 이탈을 판정하지 않는다(unknown, 연결되면 위 key 로 다시 판정)
+              ink: isN5FitAwaitingRenderBinding(section, block) ? 'unmeasured' : fit.ink,
             };
           }),
           { width: section.width, height: section.height },
@@ -124,7 +128,15 @@ export function useN5FitJudgement({
           frames.get(section.id)?.image ?? { width: 0, height: 0 },
         );
         events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
-        for (const [blockId, judgement] of judgements) events.push({ type: 'success', attempt: signal.attempt, blockId, judgement });
+        for (const [blockId, judgement] of judgements) {
+          // 마지막 완료 판정이 경계 이탈인 블록이 아직 새 저장 입력에 연결되지 않았으면(A ≠ B) 「판정 불가」로 끝내지 않고 판정 중으로 둔다 —
+          // 배치를 고쳐 저장한 뒤 이전 입력의 판정이나 잴 수 없는 값으로 확정이 열리지 않게(12-07 Job 107). 연결되면 입력 key 가 바뀌어 다시 판정한다.
+          // 경계 이탈 기록이 없던 블록의 판정 불가 처리는 그대로다
+          const target = targets.find((b) => b.id === blockId);
+          const wasBoundary = base.states.get(blockId)?.last?.issues.includes('image-boundary') === true;
+          if (target && wasBoundary && isN5FitAwaitingRenderBinding(section, target)) continue;
+          events.push({ type: 'success', attempt: signal.attempt, blockId, judgement });
+        }
       }
       processed.set(section.id, key);
     }

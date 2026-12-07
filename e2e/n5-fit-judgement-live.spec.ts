@@ -164,3 +164,99 @@ for (const outcome of ['success', 'rejected'] as const) {
     expect((await page.evaluate(() => (window as unknown as { __confirmLog: boolean[] }).__confirmLog)).filter((d) => !d)).toHaveLength(1);
   });
 }
+
+// ── 12-07 dev QA — 이미지 안 글자가 「이미지 밖으로 잘림」 · 확정 차단 ─────────────────────────────
+// /preview 는 최신 채택 결과(isCurrent)인데 /blocks 지문 A 가 다르면(A ≠ B) 블록이 저장 입력(renderInput)에 연결되지 않는다.
+// 이전에는 그때 역할 기본 style · 이전 박스로 재서 서버 자동 조판 배율(0.5)로 섹션 안에 그려진 글자를 섹션 밖으로 판정했다.
+async function wrapPreviewAndBlocks(page: Page, opts: { staleBlocksFetches: number }) {
+  await page.addInitScript((opts) => {
+    const w = window as unknown as { __blocks501: number };
+    w.__blocks501 = 0;
+    const o = window.fetch.bind(window);
+    window.fetch = async (i, n) => {
+      const r = await o(i, n);
+      const u = new URL(typeof i === 'string' ? i : i instanceof URL ? i.href : i.url, location.href);
+      const method = (n?.method ?? (i instanceof Request ? i.method : 'GET')).toUpperCase();
+      if (!r.ok || method !== 'GET') return r;
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (/\/preview$/.test(u.pathname)) {
+        const body = await r.clone().json();
+        // 저장 입력 — 섹션 501(높이 900) 아래쪽 박스 + 서버 자동 조판 배율 0.5. 서버 렌더에서는 섹션 안에 들어온다
+        for (const s of body.sections ?? []) for (const b of s.renderInput?.blocks ?? []) if (b.blockId === 9111) {
+          b.box = { ...b.box, y: 860, h: 40, w: 300 };
+          b.style = { ...b.style, fontScale: 0.5 };
+        }
+        return json(body);
+      }
+      if (/\/blocks$/.test(u.pathname)) {
+        const body = await r.clone().json();
+        const list: { sectionId: number; id: number; sectionInputFingerprint?: string; bbox?: object }[] = Array.isArray(body) ? body : (body.blocks ?? []);
+        if (!list.some((b) => b.sectionId === 501)) return r;
+        w.__blocks501 += 1;
+        for (const b of list) if (b.sectionId === 501) {
+          if (b.id === 9111) b.bbox = { ...b.bbox, y: 860, h: 40 };
+          if (w.__blocks501 <= opts.staleBlocksFetches) b.sectionInputFingerprint = 'stale-fingerprint-a';
+        }
+        return json(body);
+      }
+      return r;
+    };
+  }, opts);
+}
+
+test('표와 뷰어 입력 지문이 다르면(A ≠ B) 저장 입력이 아닌 값으로 경계 이탈을 판정하지 않는다 — 이미지 안 글자는 정상 · 확정 가능', async ({ page }) => {
+  await wrapPreviewAndBlocks(page, { staleBlocksFetches: 1_000_000 });
+  await reachN5(page, { mockScenario: 'n5-clean' });
+  const confirm = page.getByTestId('n5-confirm-button');
+  await expect(confirm).toBeEnabled({ timeout: 20_000 });
+  // 측정기 준비(폰트) 뒤의 판정까지 기다린다 — 그동안 한 번도 이탈 줄이 생기지 않아야 한다
+  const rows = page.locator('[data-testid^="n5-confirm-boundary-row-"]');
+  for (let i = 0; i < 16; i++) {
+    expect(await rows.count(), `${i * 0.5}s`).toBe(0);
+    await page.waitForTimeout(500);
+  }
+  await expect(confirm).toBeEnabled();
+});
+
+test('저장 입력이 연결되면 다시 판정한다 — 같은 입력은 확대율 · 스크롤과 상관없이 같은 결과', async ({ page }) => {
+  // 첫 /blocks 만 지문이 다르고, 다시 받으면 맞는다 — 연결된 뒤 판정(배율 0.5 · 섹션 안)이 남아야 한다
+  await wrapPreviewAndBlocks(page, { staleBlocksFetches: 1 });
+  await reachN5(page, { mockScenario: 'n5-clean' });
+  const confirm = page.getByTestId('n5-confirm-button');
+  await expect(confirm).toBeEnabled({ timeout: 20_000 });
+  const rows = page.locator('[data-testid^="n5-confirm-boundary-row-"]');
+  for (const zoom of ['182', '50', '100']) {
+    await page.getByTestId('n5-zoom-value').fill(zoom);
+    await page.getByTestId('n5-zoom-value').press('Enter');
+    await expect(page.getByTestId('n5-zoom-value')).toHaveValue(zoom);
+    // 뷰어 스크롤(휠 pan) — 화면 위치만 바뀐다
+    const vp = (await page.getByTestId('n5-viewport').boundingBox())!;
+    await page.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
+    await page.mouse.wheel(0, 600);
+    await page.waitForTimeout(500);
+    await expect(rows, `zoom ${zoom}`).toHaveCount(0);
+    await expect(confirm).toBeEnabled();
+  }
+});
+
+test('실제 경계 이탈은 확대율 · 스크롤과 상관없이 확정을 막는다', async ({ page }) => {
+  await reachN5(page, { mockScenario: 'n5-clean' });
+  const confirm = page.getByTestId('n5-confirm-button');
+  await expect(confirm).toBeEnabled({ timeout: 20_000 });
+  await page.getByTestId('n5-block-editor-9102').fill(Array.from({ length: 40 }, () => 'A long translated sentence that keeps going down the section.').join(' '));
+  await page.getByTestId('n5-block-save-9102').click();
+  const row = page.getByTestId('n5-confirm-boundary-row-9102');
+  await expect(row).toBeVisible({ timeout: 40_000 });
+  for (const zoom of ['182', '50', '100']) {
+    await page.getByTestId('n5-zoom-value').fill(zoom);
+    await page.getByTestId('n5-zoom-value').press('Enter');
+    await expect(page.getByTestId('n5-zoom-value')).toHaveValue(zoom);
+    // 뷰어 스크롤(휠 pan) — 화면 위치만 바뀐다
+    const vp = (await page.getByTestId('n5-viewport').boundingBox())!;
+    await page.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
+    await page.mouse.wheel(0, 600);
+    await page.waitForTimeout(500);
+    await expect(row, `zoom ${zoom}`).toBeVisible();
+    await expect(confirm).toBeDisabled();
+  }
+});

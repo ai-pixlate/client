@@ -465,21 +465,30 @@ function TranslationEditor({
     translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || imageBoundary || overlapping;
   const isReadOnly = editSession.isFinalizing || isSectionExcluded || recognitionFailed;
 
+  // 배치(위치 · 폭 · 글자 크기)만 바꾼 경우에도 [확인]으로 저장한다(12-07 Job 107 — 경계 이탈로 [저장하러 가기]가 꺼져 있으면
+  // 배치를 저장할 길이 없어 고칠 수 없었다). 번역문 저장 의미는 그대로이고, 배치만 저장할 때 번역문 초안은 보내지 않는다
+  const hasLayoutDraft = editSession.unsavedLayoutBlockIds.has(block.id);
+
   async function handleSave() {
     if (isSaving) return; // 저장 중 중복 PATCH 방지(다른 서버 저장 중이면 saveTranslation 이 시작하지 않는다)
     setSaveError(null);
     setSaveConflict(null);
     const sentText = draft;
+    const saveText = isDirty;
     setIsSaving(true);
-    // 저장 경로는 [저장하러 가기]의 미저장 초안 저장과 같다(use-n5-edit-session.ts saveTranslation)
-    const result = await editSession.saveTranslation(block.id, sentText);
-    setIsSaving(false);
-    if (!result.started) return;
-    if (result.ok) {
+    // 번역문: [저장하러 가기]의 미저장 초안 저장과 같은 경로(use-n5-edit-session.ts saveTranslation).
+    // 배치: [저장하러 가기]의 배치 저장과 같은 경로(saveLayout = saveBlockForConfirm — trans1 은 서버 현재 값). 둘 다면 번역문 → 배치 차례로
+    let result = saveText ? await editSession.saveTranslation(block.id, sentText) : null;
+    if (result?.started && result.ok) {
       setSyncedText(sentText);
       setSyncedRevision(result.revision ?? block.revision);
-      return;
     }
+    if ((!result || (result.started && result.ok)) && editSession.unsavedLayoutBlockIds.has(block.id)) {
+      result = await editSession.saveLayout(block.id);
+    }
+    setIsSaving(false);
+    if (!result?.started) return;
+    if (result.ok) return;
     // 초안은 그대로 두고 실패 표시만 켠다(PM: 번역문 저장 실패는 입력 유지) — 409 포함
     if (result.conflict) {
       setSaveConflict(result.conflict);
@@ -644,7 +653,7 @@ function TranslationEditor({
               e.stopPropagation();
               handleSave();
             }}
-            disabled={!isDirty || isSaving || editSession.isEditLocked || isSectionExcluded || recognitionFailed}
+            disabled={(!isDirty && !hasLayoutDraft) || isSaving || editSession.isEditLocked || isSectionExcluded || recognitionFailed}
             // Figma Button Tertiary · XS — 흰 바탕 · 12 Regular. 비활성은 글자만 #999(57:1582)
             className="flex h-6 items-center justify-center rounded-[4px] bg-white px-2.5 text-[12px] leading-[normal] tracking-[-0.02em] text-[#171717] disabled:cursor-not-allowed disabled:text-[#999]"
           >

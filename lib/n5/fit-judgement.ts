@@ -221,6 +221,44 @@ export function judgeN5FitSection(
   return out;
 }
 
+/** 판정에 쓰는 섹션 저장 입력(/preview renderInput)의 최소 모양 */
+export interface N5FitInputSection {
+  input: { kind: string };
+  renderBlocks: readonly { blockId: number }[];
+}
+
+/** 판정에 쓰는 블록 입력의 최소 모양 — renderBinding 은 /blocks 지문 A 와 /preview 지문 B 가 같을 때만 붙는다(syncPreviewWithBlocks) */
+export interface N5FitInputBlock {
+  id: number;
+  revision: number;
+  translatedText: string;
+  renderBinding: { revision: number; text: string; box: BoundingBox; style: { fontScale?: number | null } } | null;
+}
+
+/**
+ * 서버 채택 결과의 저장 입력에 아직 연결되지 않은 블록 — 섹션 renderInput 에는 이 블록이 있는데 /blocks 와 /preview 지문이 달라
+ * (A ≠ B, 계약상 「미리보기는 최신이지만 표가 다른 입력을 봤다」) renderBinding 이 없다. 이때 측정기는 서버 style(자동 조판 배율)·저장 박스 대신
+ * 역할 기본값 · 이전 박스로 재게 되어 서버 렌더와 다른 글자를 잰다(12-07 dev QA — 이미지 안 글자가 「이미지 밖으로 잘림」 · 확정 차단).
+ * 그 값으로 경계 이탈을 판정하지 않는다(잴 수 없음 = unknown). renderInput 이 없는 섹션(준비 중 · 이전 계약)은 기존대로 블록 값으로 잰다.
+ */
+export function isN5FitAwaitingRenderBinding(section: N5FitInputSection, block: Pick<N5FitInputBlock, 'id' | 'renderBinding'>): boolean {
+  return section.input.kind === 'ready' && !block.renderBinding && section.renderBlocks.some((b) => b.blockId === block.id);
+}
+
+/**
+ * 판정 입력 지문 — 같은 렌더 시도라도 판정에 쓰는 블록 입력(연결 여부 · revision · 문장 · 저장 박스 · 배율)이 바뀌면 다시 판정한다.
+ * 섹션 신호만으로 기억하면, 지문 A 가 늦게 맞춰지거나 섹션 블록이 나중에 도착(lazy-load · 확대 · 스크롤 시점 차이)했을 때 처음 잰 값이 남는다.
+ */
+export function n5FitInputKey(targets: readonly N5FitInputBlock[]): string {
+  return targets
+    .map((b) => {
+      const rb = b.renderBinding;
+      if (!rb) return `${b.id}:u:${b.revision}:${b.translatedText.length}:${b.translatedText}`;
+      return `${b.id}:b:${rb.revision}:${rb.box.x},${rb.box.y},${rb.box.width},${rb.box.height}:${rb.style.fontScale ?? ''}:${rb.text.length}:${rb.text}`;
+    })
+    .join('|');
+}
+
 /** 판정 기록이 없는 블록의 이유 — 「처음부터 없음」과 「서버에 이전 결과는 있으나 최신 입력과 맞지 않아 쓸 수 없음」을 나눈다 */
 export type N5FitAbsence = 'never' | 'previous-not-current';
 

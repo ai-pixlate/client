@@ -410,7 +410,14 @@ function BlockOverlay({
                 transform: `scale(${1 / zoom})`,
                 transformOrigin: '0 0',
               }
-            : { left: Math.round(visualRect.left - UNSELECTED_BADGE_OFFSET), top: Math.round(visualRect.top - UNSELECTED_BADGE_OFFSET) }
+            : {
+                // 선택 여부로 크기가 바뀌지 않게 선택 안 된 배지도 화면 20px 로 고정한다(12-07 dev QA — 182% 에서 선택한 번호가 더 작아 보였다).
+                // 위치는 화면 px 정수로 스냅한다(배율 1 이면 이전 Math.round 와 같은 값)
+                left: Math.round((visualRect.left - UNSELECTED_BADGE_OFFSET / zoom) * zoom) / zoom,
+                top: Math.round((visualRect.top - UNSELECTED_BADGE_OFFSET / zoom) * zoom) / zoom,
+                transform: `scale(${1 / zoom})`,
+                transformOrigin: '0 0',
+              }
         }
       >
         <BlockPinBadge index={index} isSelected={isSelected} />
@@ -437,7 +444,7 @@ const BLOCK_DRAG_START_DISTANCE_PX = 3;
 const SELECTION_CHROME_PADDING_PX = 12;
 const SELECTED_BADGE_OFFSET_PX = { left: 20, top: 28 };
 const FONT_TOOLBAR_OFFSET_PX = { left: 4, top: 46 };
-/** 선택 안 된 번호 배지 — 글자 왼쪽 위 바깥(배지 오른쪽 아래 모서리가 글자 왼쪽 위에 닿는다, Figma 544:3168). canvas px라 배지와 함께 확대된다 */
+/** 선택 안 된 번호 배지 — 글자 왼쪽 위 바깥(배지 오른쪽 아래 모서리가 글자 왼쪽 위에 닿는다, Figma 544:3168). 화면 px — 선택 배지처럼 확대율과 상관없이 20px 이다 */
 const UNSELECTED_BADGE_OFFSET = 20;
 /** 툴바 꼬리(Figma Group 11) — 툴바 왼쪽에서 22~30, 아래로 테두리를 가리킨다 */
 const FONT_TOOLBAR_TAIL_CENTER_PX = 26;

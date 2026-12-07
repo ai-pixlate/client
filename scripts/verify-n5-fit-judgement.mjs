@@ -3,7 +3,7 @@
  * 실행: npm run verify:n5-fit-judgement
  */
 
-import { N5_FIT_DEV_SCENARIOS, buildN5FinalImageFrames, isN5FitSignalUnsettled, judgeN5FitSection, n5FitAbsenceOf, n5FitDisplay, n5FitSignalKey, n5FitView, n5SectionFitSignal, reduceN5FitStates, runN5FitScenario } from '../lib/n5/fit-judgement.ts';
+import { N5_FIT_DEV_SCENARIOS, buildN5FinalImageFrames, isN5FitAwaitingRenderBinding, isN5FitSignalUnsettled, judgeN5FitSection, n5FitAbsenceOf, n5FitDisplay, n5FitInputKey, n5FitSignalKey, n5FitView, n5SectionFitSignal, reduceN5FitStates, runN5FitScenario } from '../lib/n5/fit-judgement.ts';
 import { adoptionPendingKey } from '../lib/n5/preview-state.ts';
 import { buildFinalSectionOffsets } from '../lib/n5/typeset-final-output.ts';
 
@@ -199,6 +199,22 @@ console.log('\n[PM 12-01] 겹침 상대 · 원본별 최종 이미지 · 판정 
   check('다른 원본(2)은 따로 — offset 0 · 높이 600 · 폭 1000(원본 1 과 합치지 않는다)', frames.get(21).offset === 0 && frames.get(21).image.height === 600 && frames.get(21).image.width === 1000);
   check('판정 없음 이유 — 서버 result 없음 = 처음부터 없음', n5FitAbsenceOf({ kind: 'failed', attempt: { taskId: 3 }, result: null }) === 'never');
   check('판정 없음 이유 — 서버 이전 result 는 있으나 최신 아님(새로고침 뒤 렌더 실패 등)', n5FitAbsenceOf({ kind: 'failed', attempt: { taskId: 3 }, result: { taskId: 2 } }) === 'previous-not-current');
+}
+
+console.log('\n[12-07] 저장 입력 연결 · 판정 입력 지문');
+{
+  const ready = { input: { kind: 'ready' }, renderBlocks: [{ blockId: 7 }] };
+  const bound = { id: 7, revision: 2, translatedText: 'A', renderBinding: { revision: 2, text: 'A', box: { x: 0, y: 860, width: 300, height: 40 }, style: { fontScale: 0.5 } } };
+  const unbound = { ...bound, renderBinding: null };
+  check('renderInput 에 있는데 연결 안 됨(A ≠ B) → 저장 입력 대기(경계 판정 안 함)', isN5FitAwaitingRenderBinding(ready, unbound) === true);
+  check('연결됨 → 대기 아님', isN5FitAwaitingRenderBinding(ready, bound) === false);
+  check('renderInput 준비 중(이전 계약 · preparing) → 기존대로 블록 값으로 잰다', isN5FitAwaitingRenderBinding({ input: { kind: 'preparing' }, renderBlocks: [] }, unbound) === false);
+  check('renderInput 에 없는 블록 → 대기 아님', isN5FitAwaitingRenderBinding({ input: { kind: 'ready' }, renderBlocks: [{ blockId: 8 }] }, unbound) === false);
+  check('연결 전 · 후 판정 입력 지문이 다르다(같은 시도라도 다시 판정)', n5FitInputKey([unbound]) !== n5FitInputKey([bound]));
+  check('같은 입력 → 같은 지문(확대 · 스크롤로 다시 판정하지 않는다)', n5FitInputKey([bound]) === n5FitInputKey([{ ...bound, renderBinding: { ...bound.renderBinding, box: { ...bound.renderBinding.box } } }]));
+  check('저장 박스 · 배율이 바뀌면 지문이 바뀐다', n5FitInputKey([bound]) !== n5FitInputKey([{ ...bound, renderBinding: { ...bound.renderBinding, style: { fontScale: 1 } } }]) && n5FitInputKey([bound]) !== n5FitInputKey([{ ...bound, renderBinding: { ...bound.renderBinding, box: { x: 0, y: 900, width: 300, height: 40 } } }]));
+  const sig = n5FitSignalKey({ kind: 'completed', attempt: 9 }, 1);
+  check('입력 지문을 붙인 key 도 같은 시도로 본다(판정 중으로 되돌리지 않는다)', !isN5FitSignalUnsettled({ kind: 'completed', attempt: 9 }, `${sig}#${n5FitInputKey([bound])}`));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
