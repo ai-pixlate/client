@@ -17,7 +17,7 @@ const j = (v) => JSON.stringify(v);
 console.log('\n[경계 이탈 — 정확한 errorCode 로만]');
 check('코드 값', N6_BOUNDARY_ERROR_CODE === 'IMAGE_BOUNDARY_EXCEEDED');
 check('켜짐 + 경계 코드 → boundary · 다시 시도 없음', j(resolveN6RenderErrorView({ errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: false }, true)) === j({ variant: 'boundary', showRetry: false }));
-check('켜짐 + 경계 코드 + retryable=true 여도 다시 시도 없음', j(resolveN6RenderErrorView({ errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: true }, true)) === j({ variant: 'boundary', showRetry: false }));
+check('켜짐 + 경계 코드 + retryable=true → boundary · 다시 시도(서버 재시도 가능 여부를 따른다)', j(resolveN6RenderErrorView({ errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: true }, true)) === j({ variant: 'boundary', showRetry: true }));
 check('꺼짐(실서버) + 경계 코드 → 일반 실패', j(resolveN6RenderErrorView({ errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: false }, false)) === j({ variant: 'general', showRetry: false }));
 
 console.log('\n[retryable=false 만으로 경계 이탈이라고 보지 않는다]');
