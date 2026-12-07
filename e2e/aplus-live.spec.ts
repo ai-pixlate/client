@@ -770,3 +770,62 @@ test('21. 필수 칸 행 누락 — N6 최종 렌더 실패 [중단] 뒤 A+ N5 �
   await patch;
   await expect(save).not.toHaveAttribute('data-blocked', /.+/);
 });
+
+// ─────────────────────────────────────────────────────────────────
+// Release 1.2.0 — N3 · N5 검사 기준: 출력 규격(specType=site 채널)과 판매 사이트 규칙 검사 안내를 구분한다(BE 요청).
+// 판매 사이트 안내는 서버가 salesSite 를 명시적으로 null 로 줄 때만(Mock 판매 사이트 스위치) — 키가 없으면 표시하지 않는다.
+// ─────────────────────────────────────────────────────────────────
+const SALES_SITE_KEY = 'pixlate:test:n1-sales-site';
+
+/** 한 줄 · 잘림 없음 · 화면 안 */
+async function expectMetaFits(page: Page, testId: string) {
+  const meta = page.getByTestId(testId);
+  const fit = await meta.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const clipped = [...el.querySelectorAll('p, span')].some((c) => (c as HTMLElement).scrollWidth > (c as HTMLElement).clientWidth + 1);
+    return { h: r.height, right: r.right, vw: window.innerWidth, clipped };
+  });
+  expect(fit.h).toBeLessThanOrEqual(29);
+  expect(fit.clipped).toBe(false);
+  expect(fit.right).toBeLessThan(fit.vw);
+}
+
+test('22. N3 · N5 검사 기준 — 「출력 규격: 아마존 A+」 · 판매 사이트 null 이면 「판매 사이트 규칙 검사 미적용」(한 줄 · 잘림 없음)', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await withKeys(page, { [LIVE_KEY]: 'enabled', [SALES_SITE_KEY]: 'enabled' });
+  // Mock 은 N1 뒤 작업 응답에 salesSite 를 싣지 않는다 — 실서버(BE c81bf2f)처럼 판매 사이트 미선택을 명시적 null 로 준다(키가 이미 있으면 그대로)
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const response = await original(input, init);
+      if (/^\/jobs\/\d+$/.test(new URL(url, location.href).pathname) && (init?.method ?? 'GET') === 'GET' && response.ok && (response.headers.get('content-type') ?? '').includes('application/json')) {
+        const body = await response.json();
+        return new Response(JSON.stringify('salesSite' in body ? body : { ...body, salesSite: null }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return response;
+    };
+  });
+  await fillN1WithAplus(page);
+  await submitN1WithoutSalesSite(page);
+  await expect(page.getByRole('button', { name: '이대로 진행' })).toBeVisible({ timeout: 30_000 });
+  for (const testId of ['n3-job-meta', 'aplus-live-job-meta']) {
+    if (testId === 'aplus-live-job-meta') {
+      await page.getByRole('button', { name: '이대로 진행' }).click();
+      await expect(page.getByTestId('aplus-live-review')).toBeVisible({ timeout: 30_000 });
+    }
+    const meta = page.getByTestId(testId);
+    await expect(meta).toContainText('출력 규격: 아마존 A+');
+    await expect(page.getByTestId(`${testId}-sales-site-unset`)).toHaveText('판매 사이트 규칙 검사 미적용');
+    await expect(meta).not.toContainText('사이트 규칙 미검사');
+    await expectMetaFits(page, testId);
+    await page.screenshot({ path: test.info().outputPath(`${testId}.png`) });
+  }
+});
+
+test('23. N3 · N5 검사 기준 — 응답에 salesSite 키가 없으면 판매 사이트 안내를 내지 않는다(출력 규격은 그대로)', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 60_000);
+  await openLiveN5(page, {});
+  await expect(page.getByTestId('aplus-live-job-meta')).toContainText('출력 규격: 아마존 A+');
+  await expect(page.getByTestId('aplus-live-job-meta-sales-site-unset')).toHaveCount(0);
+});
