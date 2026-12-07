@@ -16,7 +16,7 @@ export const TRANSLATION_BASIS_COPY = {
   recognitionFailed: '원문을 읽지 못해 번역 근거가 없습니다.',
 } as const;
 
-/** 번역 실패 · 인식 실패 블록 — 서버 근거보다 이 안내가 먼저다(not_applicable 의 안내 문구) */
+/** 번역 실패 · 인식 실패 블록(검사 신호로 판단) — 서버 근거 값이 없을 때만 안내 문구를 정하는 데 쓴다 */
 export type TranslationBasisFailure = 'translation' | 'recognition' | null;
 
 const LABEL_CLASS = 'mr-1 text-[12px] text-[#707070]';
@@ -74,9 +74,10 @@ function GlossaryItem({ item, testId }: { item: Extract<TranslationBasisItem, { 
 }
 
 /**
- * failure(번역 실패 · 인식 실패)가 있으면 그 안내가 먼저다. 그 밖에는
- * available(항목 1개 이상) → 항목 · available(0개) · none → 「근거 없음」 · null → 「—」.
- * not_applicable 인데 화면이 실패를 모르면 실패라고 단정하지 않고 「근거 없음」.
+ * 서버 상태(basis)가 먼저다.
+ * - not_applicable → 검사 신호와 관계없이 항상 「번역문이 생성되지 않아 번역 근거가 없습니다.」(실패 뒤 셀러가 직접 입력해도 같다)
+ * - available(항목 1개 이상) → 항목 · available(0개) · none → 「근거 없음」
+ * - 서버 값이 없을 때(null · undefined · 연결 꺼짐)만 failure(검사 신호)로 정한다 — 번역 실패 · 인식 실패 안내, 그 밖에는 「—」
  */
 export function TranslationBasisContent({
   basis,
@@ -89,9 +90,17 @@ export function TranslationBasisContent({
   failure?: TranslationBasisFailure;
   muted?: boolean;
 }) {
-  if (failure) {
+  const noticeClass = `text-[14px] tracking-[-0.01em] ${muted ? 'text-[#999]' : 'text-[#707070]'}`;
+  if (basis?.state === 'not_applicable') {
     return (
-      <p data-testid={testId} data-basis-state="failure" className={`text-[14px] tracking-[-0.01em] ${muted ? 'text-[#999]' : 'text-[#707070]'}`}>
+      <p data-testid={testId} data-basis-state="not_applicable" className={noticeClass}>
+        {TRANSLATION_BASIS_COPY.translationFailed}
+      </p>
+    );
+  }
+  if (!basis && failure) {
+    return (
+      <p data-testid={testId} data-basis-state="failure" className={noticeClass}>
         {failure === 'translation' ? TRANSLATION_BASIS_COPY.translationFailed : TRANSLATION_BASIS_COPY.recognitionFailed}
       </p>
     );

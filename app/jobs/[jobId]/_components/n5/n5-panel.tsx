@@ -227,10 +227,11 @@ function SourceField({ text, isDisabled = false }: { text: string; isDisabled?: 
 
 /**
  * 번역근거 — Figma(903:7265/7274-7276): 제목과 내용 박스는 번역문 모드에서 항상 보인다. 근거가 없으면 지어낸 문구를 넣지 않고
- * "—"로 둔다. 번역이 생성되지 않은 block · 원문을 읽지 못한 block 은 Figma 1244:8238 안내를 먼저 보인다(not_applicable 포함).
+ * "—"로 둔다. 서버 상태가 not_applicable 이면 검사 신호와 관계없이 번역 실패 안내(Figma 1244:8238)를 보인다.
+ * 서버 근거 값이 없을 때만 번역 실패 · 인식 실패 신호로 안내 문구를 정한다(translation-basis-content.tsx).
  * 번역근거는 처음 그렇게 번역한 이유(읽기 전용)다 — 사용자가 번역문을 고쳐도 바꾸지 않는다(PM 11-30 N5 9차 14번).
  * 사용자 수정 여부는 번호 행 오른쪽 「사용자 수정」으로 따로 보인다(Figma 1898:36696).
- * evidence 는 BlockViewModel.translationEvidence(lib/n5/translation-basis.ts — 최종 OpenAPI 전에는 실제 API 연결이 꺼져 있다).
+ * evidence 는 BlockViewModel.translationEvidence(lib/n5/translation-basis.ts — 실제 API 연결은 배포 후보 브랜치에서 켠다).
  * 규제 검사 근거(signals[])는 번호 아래 규제 행(SignalRows)이 보이므로 여기에 넣지 않는다.
  */
 function EvidenceSection({
