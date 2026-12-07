@@ -543,13 +543,19 @@ test('1920×1080에서 동의 체크·다음이 한 화면에 보인다', async 
     type: 'measure',
     description: `consent x=${consent.x} y=${consent.y} w=${consent.width} h=${consent.height} · next x=${next.x} y=${next.y} w=${next.width} h=${next.height}`,
   });
-  // Figma 525:3023 — 우측 패널 x1344·폭 516, 카테고리 입력 323 + 버튼 108 한 줄, 규제 분류 474×39
+  // Figma 525:3023 · 1170:7877 — 우측 패널 x1344·폭 516, 카테고리 입력 350 + gap 16 + 버튼 108 = 안쪽 폭 474 한 줄(PM 12-07), 규제 분류 474×39
   const panel = (await page.getByTestId('n1-category-field').locator('xpath=ancestor::div[contains(@class,"w-[516px]")]').boundingBox())!;
   expect(Math.round(panel.width)).toBe(516);
   const categoryField = (await page.getByTestId('n1-category-field').boundingBox())!;
   const categoryButton = (await page.getByRole('button', { name: '선택하기' }).boundingBox())!;
-  expect(Math.round(categoryField.width)).toBe(323);
+  expect(Math.round(categoryField.width)).toBe(350);
   expect(Math.round(categoryButton.width)).toBe(108);
+  // 버튼 오른쪽 끝이 규제 분류·상품명 입력칸 오른쪽 끝과 같다
+  const productName = (await page.getByRole('textbox', { name: '상품명' }).boundingBox())!;
+  expect(Math.round(categoryButton.x + categoryButton.width)).toBe(Math.round(productName.x + productName.width));
+  expect(Math.round(categoryButton.x - (categoryField.x + categoryField.width))).toBe(16);
+  // 동의 필수 * 은 Figma y903(체크박스 줄 위 4)
+  expect(Math.round((await page.getByTestId('n1-consent-required-mark').boundingBox())!.y - consent.y)).toBe(-4);
   expect(Math.round(categoryButton.y + categoryButton.height / 2)).toBe(Math.round(categoryField.y + categoryField.height / 2));
   const regulatory = (await page.getByTestId('n1-regulatory-class').boundingBox())!;
   expect([Math.round(regulatory.width), Math.round(regulatory.height)]).toEqual([474, 39]);
