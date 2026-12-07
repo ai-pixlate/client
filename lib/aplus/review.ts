@@ -90,6 +90,11 @@ export interface AplusReviewServerModule {
    * 파일 없음) 그 칸을 비운 채 그리고 모듈에 따로 알린다. 개발 화면은 지금처럼 규격 오류로 그리지 않는다(빈 배열)
    */
   missingRequiredImages: string[];
+  /**
+   * 규격상 필수인데 서버 슬롯 행 자체가 없는 글 칸(fieldPath) — 실제 작업 N5(keepInvalidModules)에서만 채운다. 셀러가 입력할 textSlotId 가 없어
+   * 제외해야만 확정할 수 있다(F-CH-10 · F-CFM-09). 작업 규격이 FE 사본과 다르면 판단하지 않는다(빈 배열). 서버 render · 측정 실패와 무관하다
+   */
+  missingRequiredTexts: string[];
   issues: string[];
 }
 

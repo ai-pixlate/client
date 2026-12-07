@@ -4,7 +4,7 @@
  * - 캐시는 서버 응답(JSON) 그대로다. 슬롯 · 모듈 PATCH 성공 응답은 같은 id 항목만 바꿔 끼운다(다른 모듈 · 순서 · omittedPositions 는 그대로).
  * - 셀러 제외는 bucket 이다. state(ok · error)로 제외를 표현하지 않고, error 모듈을 자동으로 빼지 않는다.
  * - 확정 정책 = 원본 규격 N5 와 같다(PRD F-CFM-09 · PM 12-02 — A+ 별도 확정 정책 없음):
- *   막는 것 — 저장 중 · 포함 모듈 0개 · 포함 모듈의 빈 필수 칸(서버 저장값 기준 + 서버가 확정에서 알린 칸) · 판정 중 · 이미지 경계 이탈 ·
+ *   막는 것 — 저장 중 · 포함 모듈 0개 · 포함 모듈의 빈 필수 칸(서버 저장값 기준 + 서버가 확정에서 알린 칸) · 슬롯 행 자체가 없는 필수 칸 · 판정 중 · 이미지 경계 이탈 ·
  *   포함 모듈을 그리지 못함 · 확정 기준 미리보기 측정 전.
  *   「판정 중」은 칸 규칙 검사(check.state=in_progress — 원본 규격 check_not_settled 와 같은 계약)다. 서버 A+ 측정 · 자동 조판 상태가 아니다.
  *   「그리지 못함」 · 「측정 전」은 FE 미리보기 상태다 — 서버 render(null · isCurrent) · 서버 측정 실패 · 최신 판정값 없음 · 자동 조판 호출 실패는
@@ -20,12 +20,14 @@ import type { AplusBox, AplusRenderModel } from './layout.ts';
 import { type AplusSlotLayout, type AplusSlotLayoutPatch, NO_SELLER_LAYOUT, checkAplusSlotBox } from './slot-save.ts';
 import { type N5ReviewIssue, N5_OVERLAP_ISSUE_MESSAGE, N5_UNSAVED_TRANSLATION_ISSUE_MESSAGE } from '../n5/review-issues.ts';
 
-export type AplusLiveBlockReason = 'saving' | 'all-excluded' | 'required-empty' | 'judging' | 'image-boundary' | 'not-drawn' | 'measuring';
+export type AplusLiveBlockReason = 'saving' | 'all-excluded' | 'required-empty' | 'required-missing' | 'judging' | 'image-boundary' | 'not-drawn' | 'measuring';
 
 export interface AplusLiveBlockInput {
   includedCount: number;
   /** 서버 저장값 기준 빈 필수 칸 수(미저장 초안이 채웠어도 센다) */
   requiredEmptyCount: number;
+  /** 포함 모듈 중 규격상 필수 글 칸의 슬롯 행 자체가 없는 칸 수(입력할 칸이 없어 제외만 가능) */
+  requiredMissingCount?: number;
   judgingCount: number;
   /** 확정 기준 미리보기의 경계 이탈 칸 수 */
   boundaryCount: number;
@@ -42,6 +44,7 @@ export function aplusLiveConfirmBlocks(i: AplusLiveBlockInput): AplusLiveBlockRe
   if (i.saving) out.push('saving');
   if (i.includedCount === 0) out.push('all-excluded');
   if (i.requiredEmptyCount > 0) out.push('required-empty');
+  if ((i.requiredMissingCount ?? 0) > 0) out.push('required-missing');
   if (i.judgingCount > 0) out.push('judging');
   if (i.boundaryCount > 0) out.push('image-boundary');
   if (i.undrawnIncludedCount > 0) out.push('not-drawn');
@@ -53,6 +56,7 @@ export const APLUS_LIVE_BLOCK_MESSAGES: Record<AplusLiveBlockReason, string> = {
   saving: '저장하고 있습니다. 끝나면 다시 눌러 주세요.',
   'all-excluded': '모든 모듈이 제외되어 저장할 수 없습니다. 모듈을 하나 이상 되돌려 주세요.',
   'required-empty': '비어 있는 필수 칸을 채우거나 그 모듈을 제외해 주세요.',
+  'required-missing': '필수 칸이 없는 모듈이 있습니다. 그 모듈을 제외해 주세요.',
   judging: '판정 중인 칸이 있습니다. 판정이 끝나면 저장할 수 있습니다.',
   'image-boundary': '이미지 밖으로 잘리는 글자가 있습니다. 번역문이나 위치를 고쳐 주세요.',
   'not-drawn': '그리지 못한 모듈이 있어 저장할 수 없습니다.',
@@ -90,6 +94,19 @@ export function aplusServerRequiredEmpty<F extends { key: string; server?: { tex
         })
         .map((f) => ({ key: f.key, slot: m.slot, moduleNumber: m.moduleNumber, number: f.number, source: 'saved' as const })),
     );
+}
+
+/**
+ * 포함 모듈의 「슬롯 행 자체가 없는 필수 글 칸」(review 모델 server.missingRequiredTexts) — 칸마다 한 항목. 제외 모듈은 빼고, 되돌리면 다시 센다.
+ * textSlotId 가 없으므로 PATCH 대상이 아니다(없는 슬롯을 만들지 않는다). 서버 render · 측정 실패는 여기에 들어오지 않는다.
+ */
+export function aplusRequiredMissingFields(
+  modules: readonly { slot: number; moduleNumber: number; server?: { missingRequiredTexts: readonly string[] } | undefined }[],
+  excludedSlots: ReadonlySet<number>,
+): { key: string; slot: number; moduleNumber: number; fieldPath: string }[] {
+  return modules
+    .filter((m) => !excludedSlots.has(m.slot))
+    .flatMap((m) => (m.server?.missingRequiredTexts ?? []).map((fieldPath) => ({ key: `aplus:missing/${m.slot}/${fieldPath}`, slot: m.slot, moduleNumber: m.moduleNumber, fieldPath })));
 }
 
 /** 칸 하나의 표시 — 경계 이탈이 겹침보다 먼저다(PM 12월 정책). 넘침 자체는 표시하지 않는다 */
