@@ -9,6 +9,7 @@ import { AuthRecoveryError, AuthSessionChangedError } from '@/lib/auth/authorize
 import {
   createJob,
   analyzeJob,
+  retryAnalyzeJob,
   uploadSourceImages,
   deleteSourceImage,
   reorderSourceImages,
@@ -88,6 +89,19 @@ function retryTasksQuery(failureCount: number, error: unknown): boolean {
 import type { ApiSection } from '@/lib/api/n3-schema';
 import { isN6RenderStatusUnknown, resetN6RenderStatusTracking, resolveN6RenderPhase } from './n6-render-task';
 import { isCancelledJob } from '@/lib/api/job-status';
+import {
+  ANALYZE_RETRY_NOTICE,
+  ANALYZE_RETRY_RECHECK_INTERVAL_MS,
+  ANALYZE_RETRY_RECHECK_MAX,
+  analysisAttemptKey,
+  analyzeRetryRequestResultOf,
+  analyzeRetryStayedNotice,
+  mayHaveStartedAnalysis,
+  resolveAnalyzeRetryOutcome,
+  type AnalyzeRetryOutcome,
+  type AnalyzeRetryRecheck,
+  type AnalyzeRetryRequestResult,
+} from '@/lib/processing/analyze-retry';
 import {
   artifactKeyOf,
   canReuseArtifact,
@@ -475,6 +489,98 @@ export function useJobResume(jobId: string) {
   }, [jobId, queryClient]);
 
   return { resume, pending, notice, rejectedBlocking, runKey };
+}
+
+// ─────────────────────────────────────────────
+// N2 전체 분석 실패 [다시 시도] — 분석 시작(API-ANL-01 POST /analyze · 요청 본문 없음 · lib/processing/analyze-retry.ts).
+// useJobResume 과 같은 잠금: 처리기 안 ref 로 겹친 호출을 막고, 요청·재조회가 끝날 때까지 pending 을 유지한다(page 는 그동안 polling 을 멈춘다).
+// - 202 뒤 JOB-05 를 다시 받는다. 아직 이전 실패(같은 분석 시도)가 보이면 잠금을 풀지 않고 2초 간격으로 몇 번 더 받는다 —
+//   새 시도가 진행 중 · 다시 실패 · 다른 단계 · 취소 중 하나가 보이면 그 상태로 풀고, 끝내 같으면 안내와 함께 푼다(영구 잠금 없음).
+// - 응답 유실 · 5xx 도 같다(접수 여부를 모르므로 ANL-01 을 다시 보내지 않고 상태부터 본다). 400 · 409 는 한 번 재조회 뒤 안내와 함께 푼다.
+// - 재조회가 실패하면 tasks query 를 무효화해 기존 조회 재시도에 맡기고, 안내와 함께 푼다.
+// failed 상태를 받았다고 ANL-01 을 스스로 다시 보내지 않는다 — 요청은 사용자가 누를 때 한 번뿐이다.
+// ─────────────────────────────────────────────
+
+export function useJobAnalyzeRetry(jobId: string) {
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** N2 새 실행마다 1 씩 오른다 — N2 화면 key 로 써서 이전 실행의 표시 상태를 이어받지 않는다 */
+  const [runKey, setRunKey] = useState(0);
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const retry = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setPending(true);
+    setNotice(null);
+    const tasksKey = pixlateKeys.tasks(jobId);
+    // 지금 보이는 실패의 분석 시도 — 다시 받은 응답이 새 시도인지 이것과 비교한다
+    const baselineAttemptKey = analysisAttemptKey(queryClient.getQueryData<ApiJobTaskStatus>(tasksKey));
+    try {
+      await queryClient.cancelQueries({ queryKey: tasksKey });
+      let request: AnalyzeRetryRequestResult;
+      try {
+        await retryAnalyzeJob(jobId);
+        request = 'accepted';
+      } catch (error) {
+        if (error instanceof AuthSessionChangedError) return;
+        request = error instanceof AuthRecoveryError ? 'auth' : analyzeRetryRequestResultOf(httpStatusOf(error));
+      }
+
+      let outcome: AnalyzeRetryOutcome = { kind: 'unverified' };
+      for (let attempt = 0; ; attempt += 1) {
+        if (!mountedRef.current) return;
+        await queryClient.cancelQueries({ queryKey: tasksKey });
+        let recheck: AnalyzeRetryRecheck;
+        try {
+          const data = await getJobTasks(jobId);
+          recheck = {
+            kind: 'status',
+            currentStep: data.currentStep,
+            jobStatus: data.jobStatus,
+            isCancelled: isCancelledJob(data),
+            attemptKey: analysisAttemptKey(data),
+          };
+          outcome = resolveAnalyzeRetryOutcome(baselineAttemptKey, recheck);
+          // 새 N2 실행 — tasks 를 넣어 화면이 다시 그려지기 전에 이전 실행의 표시 % 를 지우고 화면 key 를 바꾼다
+          if (outcome.kind === 'restarted' || outcome.kind === 'failed-again') {
+            clearDisplayedProgress(n2DisplayedProgressKey(jobId));
+            setRunKey((k) => k + 1);
+          }
+          queryClient.setQueryData(tasksKey, data);
+        } catch (error) {
+          if (error instanceof AuthSessionChangedError) return;
+          if (isJobNotFoundError(error)) {
+            await queryClient.invalidateQueries({ queryKey: tasksKey });
+            outcome = { kind: 'server-moved' };
+          } else {
+            // 기존 조회 재시도(retryTasksQuery)에 맡긴다 — 잠금은 안내와 함께 푼다
+            void queryClient.invalidateQueries({ queryKey: tasksKey });
+            outcome = { kind: 'unverified' };
+          }
+        }
+        if (outcome.kind !== 'previous-failure' || !mayHaveStartedAnalysis(request) || attempt >= ANALYZE_RETRY_RECHECK_MAX) break;
+        await new Promise((resolve) => setTimeout(resolve, ANALYZE_RETRY_RECHECK_INTERVAL_MS));
+      }
+
+      if (!mountedRef.current) return;
+      if (outcome.kind === 'previous-failure') setNotice(analyzeRetryStayedNotice(request));
+      else if (outcome.kind === 'unverified') setNotice(request === 'auth' ? ANALYZE_RETRY_NOTICE.auth : ANALYZE_RETRY_NOTICE.unverified);
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) setPending(false);
+    }
+  }, [jobId, queryClient]);
+
+  return { retry, pending, notice, runKey };
 }
 
 /**

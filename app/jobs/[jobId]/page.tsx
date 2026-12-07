@@ -10,7 +10,7 @@ import { S0Rail } from '@/app/jobs/_components/s0-rail';
 import type { StepNavStep } from '@/app/jobs/_components/step-nav';
 import { isJobNotFoundError } from '@/lib/api/pixlate';
 import { useIsMutating } from '@tanstack/react-query';
-import { n6DownloadMutationKey, useJobAbort, useJobCancellationRecheck, useJobQuery, useJobResume, useJobTasksQuery } from '@/lib/queries/pixlate';
+import { n6DownloadMutationKey, useJobAbort, useJobAnalyzeRetry, useJobCancellationRecheck, useJobQuery, useJobResume, useJobTasksQuery } from '@/lib/queries/pixlate';
 import { ARCHIVE_PATH, archivePath } from '@/lib/routes';
 import { cancelReasonOf, isCancelledJob, jobCancelledNotice } from '@/lib/api/job-status';
 import type { ApiJobTaskStatus } from '@/lib/api/job-schema';
@@ -75,7 +75,10 @@ export default function Page({
   // N4 전체 실패 [다시 시도](JOB-08 — BE PR #157 · lib/processing/release-scope.ts). 중단과 같은 방식으로 요청 중 polling 을 멈추고,
   // 재조회한 currentStep · jobStatus 가 화면을 정한다(N4 처리 중 → 진행 화면 · N5 → 검수 화면)
   const jobResume = useJobResume(jobId);
-  const requestPending = jobAbort.pending || jobResume.pending;
+  // N2 전체 분석 실패 [다시 시도](ANL-01 POST /analyze · lib/processing/analyze-retry.ts). 같은 방식으로 요청·재조회 중 polling 을 멈추고,
+  // 재조회한 currentStep · jobStatus · 분석 시도가 화면을 정한다(새 분석 진행 · 새 실패 · 다른 단계 · 취소)
+  const analyzeRetry = useJobAnalyzeRetry(jobId);
+  const requestPending = jobAbort.pending || jobResume.pending || analyzeRetry.pending;
   const tasksQuery = useJobTasksQuery(jobId, { polling: !requestPending });
   const currentStep = tasksQuery.data?.currentStep;
   const isJobFailed = tasksQuery.data?.jobStatus === 'failed';
@@ -226,11 +229,26 @@ export default function Page({
             <>
               {displayStep === 'N2' && (
                 <N2AnalysisView
+                  // [다시 시도]로 새 분석 실행이 보이면 화면을 새로 그린다 — 이전 실행의 표시 % · 멈춘 상태를 이어받지 않는다
+                  key={analyzeRetry.runKey}
                   jobId={jobId}
                   status={completion?.status ?? tasksQuery.data}
                   isCompleted={completion?.step === 'N2'}
                   isFailed={isN2Failed}
-                  abort={{ onAbort: () => void jobAbort.abort('N2'), abortPending: jobAbort.pending, abortNotice: jobAbort.notice }}
+                  abort={{
+                    onAbort: () => {
+                      if (!analyzeRetry.pending) void jobAbort.abort('N2');
+                    },
+                    abortPending: jobAbort.pending,
+                    abortNotice: jobAbort.notice,
+                  }}
+                  retry={{
+                    onRetry: () => {
+                      if (!jobAbort.pending) void analyzeRetry.retry();
+                    },
+                    retryPending: analyzeRetry.pending,
+                    retryNotice: analyzeRetry.notice,
+                  }}
                 />
               )}
               {displayStep === 'N3' && <N3View jobId={jobId} />}

@@ -263,6 +263,17 @@ export function analyzeJob(jobId: string): Promise<ApiAcceptedTask> {
   return apiFetch<ApiAcceptedTask>(`/jobs/${jobId}/analyze`, { method: 'POST' });
 }
 
+/**
+ * N2 전체 분석 실패 [다시 시도] — 같은 ANL-01(POST /analyze · 본문 없음)이지만 HTTP 상태를 보존한다(400 · 409 · 5xx 를 구분해 안내).
+ * N1 첫 분석 시작은 위 analyzeJob 그대로 둔다(그 화면의 오류 문구 처리를 바꾸지 않는다). 자동 재전송하지 않는다.
+ */
+export async function retryAnalyzeJob(jobId: string): Promise<ApiAcceptedTask> {
+  const res = await authorizedFetch(`/jobs/${jobId}/analyze`, { method: 'POST' });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiRequestError(res.status, body);
+  return (body ?? {}) as ApiAcceptedTask;
+}
+
 // ─────────────────────────────────────────────
 // N3 — 섹션 (3단계: N3 UI가 ApiSection을 직접 소비하도록 전환 — 2단계에서
 // 쓰던 legacy SectionsResponse 변환 adapter는 제거했다)
