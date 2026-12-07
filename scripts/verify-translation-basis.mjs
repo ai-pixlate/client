@@ -42,6 +42,11 @@ check('사전 대안 — 조문 · 주소 null 그대로', parsed.items[0].basis
 check('용어 — enforcement enforced', parsed.items[1].enforcement === 'enforced');
 check('용어 — 알 수 없는 enforcement 는 null', parsed.items[2].enforcement === null);
 check('items 가 배열이 아니면 빈 목록', parseTranslationBasis({ state: 'available', items: 'x' })?.items.length === 0);
+check('용어 — exampleSentence 는 읽지 않는다', !('exampleSentence' in parsed.items[1]));
+const dup = { kind: 'glossary_term', termKo: '토너', termTarget: 'toner', enforcement: 'reference' };
+const ordered = parseTranslationBasis({ state: 'available', items: [dup, { kind: 'dictionary_alternative', sourceText: 'a', alternatives: [] }, dup] });
+check('서버 순서 유지 · 같은 항목도 합치지 않는다', ordered.items.map((i) => i.kind).join() === 'glossary_term,dictionary_alternative,glossary_term');
+check('알 수 없는 kind 만 있으면 available · 0개(화면 「근거 없음」)', parseTranslationBasis({ state: 'available', items: [{ kind: 'x' }] })?.items.length === 0);
 
 console.log('\n[3] 규제 신호 — 규칙 사유와 LLM 판단 이유를 따로');
 const both = toSignalBadges([

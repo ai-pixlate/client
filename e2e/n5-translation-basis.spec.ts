@@ -18,9 +18,12 @@ test.use({ viewport: { width: 1920, height: 1080 } });
 const AVAILABLE = {
   state: 'available',
   items: [
-    { kind: 'dictionary_alternative', itemKey: 'd-1', sourceText: '즉시 효과', alternatives: ['visible results', 'noticeable care'], reason: '과장 표현 대안', basisArticle: null, evidenceUrl: null },
+    { kind: 'dictionary_alternative', itemKey: 'd-1', sourceText: '즉시 효과', alternatives: ['visible results', 'noticeable care'], reason: '과장 표현 대안', basisArticle: null, evidenceUrl: 'javascript:alert(1)' },
     { kind: 'future_kind', anything: 'x' },
     { kind: 'glossary_term', termKo: '선크림', termTarget: 'sunscreen', enforcement: 'enforced', exampleSentence: 'Apply sunscreen daily.' },
+    { kind: 'dictionary_alternative', itemKey: 'd-2', sourceText: '완벽 차단', alternatives: ['broad protection'], reason: '단정 표현', basisArticle: '표시광고법 제3조', evidenceUrl: 'https://example.com/basis/d-2' },
+    { kind: 'glossary_term', termKo: '선크림', termTarget: 'sunscreen', enforcement: 'enforced' },
+    { kind: 'glossary_term', termKo: '토너', termTarget: 'toner', enforcement: 'reference' },
   ],
 };
 
@@ -29,6 +32,8 @@ const PATCHES: Record<number, BlockPatch> = {
   9102: { fields: { translationBasis: { state: 'none', items: [] } } },
   9111: { fields: { translationBasis: null } },
   9103: { fields: { translationBasis: { state: 'not_applicable', items: [] } } },
+  // 표시할 항목이 0개인 available(알 수 없는 kind 만) — 「근거 없음」
+  9104: { fields: { translationBasis: { state: 'available', items: [{ kind: 'future_kind' }] } } },
   // 번역 실패 블록 — not_applicable 이어도 기존 번역 실패 안내
   9107: { fields: { translationBasis: { state: 'not_applicable', items: [] } } },
 };
@@ -43,20 +48,25 @@ test('원본 — 항목별 표시 · 알 수 없는 kind 건너뜀 · none · nu
 
   const basis = evidence(page, 9101);
   await expect(basis).toHaveAttribute('data-basis-state', 'available');
-  await expect(basis.locator('li')).toHaveCount(2);
-  await expect(basis.locator('li').nth(0)).toContainText('즉시 효과 → visible results / noticeable care');
-  await expect(basis.locator('li').nth(0)).toContainText('과장 표현 대안');
-  // 조문 · 주소 null — 괄호 · [보기] 없음
-  await expect(basis.locator('li').nth(0)).not.toContainText('(');
-  await expect(basis.getByRole('link')).toHaveCount(0);
-  await expect(basis.locator('li').nth(1)).toContainText('필수 용어선크림 → sunscreen');
-  await expect(basis.locator('li').nth(1)).toContainText('Apply sunscreen daily.');
-  await expect(basis).not.toContainText('적용');
+  // 서버 순서 그대로 · 같은 용어 항목도 합치지 않는다 · 알 수 없는 kind 만 건너뛴다 · 「일부」 표시 없음
+  const items = basis.locator('li');
+  await expect(items).toHaveCount(5);
+  await expect(items.nth(0)).toHaveText('대체 표현 지시즉시 효과 → visible results / noticeable care과장 표현 대안');
+  // 조문 null — 괄호 없음 · http(s) 가 아닌 주소 — 링크 없음
+  await expect(items.nth(0).getByRole('link')).toHaveCount(0);
+  await expect(items.nth(1)).toHaveText('필수 용어선크림 → sunscreen'); // 예문은 보이지 않는다
+  await expect(items.nth(2)).toContainText('대체 표현 지시완벽 차단 → broad protection단정 표현 (표시광고법 제3조) [보기]');
+  await expect(items.nth(2).getByRole('link', { name: '표시광고법 제3조 근거 보기(새 창)' })).toHaveAttribute('href', 'https://example.com/basis/d-2');
+  await expect(items.nth(3)).toHaveText('필수 용어선크림 → sunscreen');
+  await expect(items.nth(4)).toHaveText('참고 용어토너 → toner');
+  await expect(basis).not.toContainText(/적용|일부|Apply sunscreen/);
 
   await expect(evidence(page, 9102)).toHaveText('근거 없음');
   await expect(evidence(page, 9111)).toHaveText('—');
-  await expect(evidence(page, 9103)).toHaveText('—');
-  await expect(evidence(page, 9104)).toHaveText('—'); // 필드 없음(undefined)
+  // not_applicable 인데 실패 블록이 아님 — 실패라고 단정하지 않고 「근거 없음」
+  await expect(evidence(page, 9103)).toHaveText('근거 없음');
+  await expect(evidence(page, 9104)).toHaveText('근거 없음');
+  await expect(evidence(page, 9106)).toHaveText('—'); // 필드 없음(undefined)
   await expect(evidence(page, 9107)).toHaveText('번역문이 생성되지 않아 번역 근거가 없습니다.');
 
   // 사용자 번역문 수정 · 저장 뒤에도 최초 근거는 그대로
@@ -108,6 +118,8 @@ test('A+ — 원문 카드는 출처 TextBlock 의 최초 번역근거를 원본
   await page.getByTestId(`aplus-review-source-toggle-${key}-0`).click();
   const basis = page.getByTestId(`aplus-review-evidence-${key}-0`);
   await expect(basis).toHaveAttribute('data-basis-state', 'available');
-  await expect(basis.locator('li')).toHaveCount(2);
-  await expect(basis.locator('li').nth(1)).toContainText('선크림 → sunscreen');
+  await expect(basis.locator('li')).toHaveCount(5);
+  await expect(basis.locator('li').nth(0)).toContainText('대체 표현 지시즉시 효과');
+  await expect(basis.locator('li').nth(4)).toHaveText('참고 용어토너 → toner');
+  await expect(basis).not.toContainText('Apply sunscreen');
 });

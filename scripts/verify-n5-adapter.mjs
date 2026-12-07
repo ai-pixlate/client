@@ -286,7 +286,7 @@ console.log('\n[11] buildAcknowledgedWarnings — 현재 badge를 {blockId, code
       ],
     },
     { id: 9109, badges: [] },
-    { id: 9110, badges: [{ code: 'mandatory_term_unapplied', label: '필수 문구 누락' }] },
+    { id: 9110, badges: [{ code: 'mandatory_term_unapplied', label: '필수 용어 누락' }] },
   ];
   const warnings = buildAcknowledgedWarnings(blocks);
   check('badge 없는 block은 항목을 만들지 않는다', warnings.length === 3, `got ${warnings.length}`);

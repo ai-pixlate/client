@@ -37,9 +37,9 @@ test('서버 overflow=true 여도 일반 넘침 셀 상태는 없고, 수정 →
   await expect(page.getByTestId('n5-block-row-9104').getByTestId('n5-cell-failure-overflow')).toHaveCount(0);
   await expect(panel).not.toContainText('짧은 표현이 필요합니다');
   await expect(panel).not.toContainText('영역 초과');
-  // 다른 확인 신호는 그대로 — 9112 규제 경고(판정 유형 없는 기존 응답), 9110 필수 문구 누락
+  // 다른 확인 신호는 그대로 — 9112 규제 경고(판정 유형 없는 기존 응답), 9110 필수 용어 누락
   await expect(page.getByTestId('n5-block-row-9112').getByText('규제 경고').first()).toBeVisible();
-  await expect(page.getByTestId('n5-block-row-9110').getByText('필수 문구 누락').first()).toBeVisible();
+  await expect(page.getByTestId('n5-block-row-9110').getByText('필수 용어 누락').first()).toBeVisible();
 
   // 수정 → PATCH → 재렌더 완료 → 재조회: 서버 넘침 값은 바뀌어도 안내는 끝까지 없다
   const editor = page.getByTestId(`n5-block-editor-${BLOCK}`);
