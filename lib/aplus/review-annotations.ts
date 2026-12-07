@@ -28,8 +28,11 @@ export interface AplusDevSourceDetail {
    * undefined = 개발 fixture 원문 카드(evidence 그대로)
    */
   translationBasis?: TranslationBasisView;
-  /** 실제 출처 블록의 번역 실패(signals translation_failed) — 번역근거 자리에 실패 안내를 먼저 보인다 */
-  translationFailed?: boolean;
+  /**
+   * 실제 출처 블록의 실패(원본 규격 N5 와 같은 기준) — translation = signals translation_failed · recognition = empty_block + 원문 없음.
+   * 서버 근거 값이 없을 때만 번역근거 자리에 실패 안내를 보인다(not_applicable 은 항상 번역 실패 안내)
+   */
+  basisFailure?: 'translation' | 'recognition' | null;
   sourceSignals: AplusDevSignal[];
 }
 

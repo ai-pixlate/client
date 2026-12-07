@@ -99,8 +99,13 @@ export function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources
     firstTranslation: linked.trans1,
     evidence: null,
     translationBasis: linked.translationEvidence,
-    // 출처 블록 번역 실패(signals translation_failed) — 원본 규격 N5 와 같은 안내가 근거보다 먼저다
-    translationFailed: linked.signals.some((sg) => sg.code === 'translation_failed'),
+    // 출처 블록 번역 실패 · 인식 실패(empty_block + 원문 없음 — lib/n5/adapter.ts getBlockSourceState 와 같은 기준).
+    // 원본 규격 N5 와 같이 서버 근거 값이 없을 때만 안내 문구를 정한다
+    basisFailure: linked.signals.some((sg) => sg.code === 'translation_failed')
+      ? 'translation'
+      : linked.signals.some((sg) => sg.code === 'empty_block') && (linked.sourceKo ?? '').trim() === ''
+        ? 'recognition'
+        : null,
     sourceSignals: linked.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason, regulationVerdict: null })),
   };
 }
@@ -489,7 +494,7 @@ export function SourceCard({
             <TranslationBasisContent
               basis={detail.translationBasis}
               testId={`aplus-review-evidence-${fieldKey}-${index}`}
-              failure={detail.translationFailed ? 'translation' : null}
+              failure={detail.basisFailure ?? null}
             />
           ) : detail?.evidence?.reason ? (
             <p className="text-[14px] tracking-[-0.01em] text-[#171717]">{detail.evidence.reason}</p>

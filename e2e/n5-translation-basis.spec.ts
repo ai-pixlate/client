@@ -265,3 +265,25 @@ test('A+ — 원문 카드: BE 시험 응답 근거 · not_applicable + 신호 �
   await expect(na).toHaveAttribute('data-basis-state', 'not_applicable');
   await expect(na).toHaveText(NOT_APPLICABLE_COPY);
 });
+
+test('A+ — 원문 카드: 서버 근거 값이 없으면 원본 규격 N5 와 같이 실패 신호로 안내(번역 실패 · 인식 실패)', async ({ page }) => {
+  test.setTimeout(120_000);
+  await switchOn(page);
+  await patchN5Blocks(page, {
+    9101: { addSignals: [TRANSLATION_FAILED] }, // 번역 실패 + 필드 없음
+    9102: { fields: { sourceKo: '' }, addSignals: [{ code: 'empty_block', reason: '원문이 비어 있습니다' }] }, // 인식 실패 + 필드 없음
+  });
+  await openAplusLiveN5(page);
+
+  const head = 'aplus:m7101/t7201';
+  await page.getByTestId(`aplus-review-source-toggle-${head}-0`).click();
+  const translate = page.getByTestId(`aplus-review-evidence-${head}-0`);
+  await expect(translate).toHaveAttribute('data-basis-state', 'failure');
+  await expect(translate).toHaveText(NOT_APPLICABLE_COPY);
+
+  const body = 'aplus:m7102/t7212';
+  await page.getByTestId(`aplus-review-source-toggle-${body}-0`).click();
+  const recognition = page.getByTestId(`aplus-review-evidence-${body}-0`);
+  await expect(recognition).toHaveAttribute('data-basis-state', 'failure');
+  await expect(recognition).toHaveText('원문을 읽지 못해 번역 근거가 없습니다.');
+});
