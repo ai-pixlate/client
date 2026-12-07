@@ -4,9 +4,11 @@ import { isApiMockingEnabled } from '../api/session.ts';
  * 최초 번역근거(translationBasis) 화면용 모델 · 파서 — 원본 규격 N5(TextBlock)와 A+ 원문 카드(출처 TextBlock)가 같이 쓴다.
  *
  * BE 전달 계약안(12-08): `translationBasis: null | { state, items }`
- * - state: available(항목 표시) · none(「근거 없음」) · not_applicable(번역 실패 · 인식 실패 안내 유지) · null/undefined(「—」)
+ * - state: available(항목 표시 — 표시할 항목이 0개면 「근거 없음」) · none(「근거 없음」) · not_applicable(번역 실패 · 인식 실패 안내) · null/undefined(「—」)
  * - items[].kind: dictionary_alternative(itemKey · sourceText · alternatives · reason · basisArticle · evidenceUrl)
- *                 · glossary_term(termKo · termTarget · enforcement(enforced/reference) · exampleSentence). 알 수 없는 kind 는 건너뛴다.
+ *                 · glossary_term(termKo · termTarget · enforcement(enforced/reference)). 알 수 없는 kind 는 건너뛴다.
+ * - 서버 항목과 순서를 그대로 둔다 — 알 수 없는 kind 외에는 빼거나 중복을 합치지 않는다. 일부만 와도 받은 항목만 보이고 「일부」 표시는 없다(PM 12-08).
+ * - exampleSentence 는 계약에서 빠질 수 있어 읽지 않는다(PM 12-08 — 화면 표시 제거).
  * 번역 때 모델에 준 지시 기록이다 — 실제 번역에 적용됐다고 단정하지 않는다.
  * A+ 칸 단위 합산 근거(AplusTextSlot.translationBasis)는 여기서 다루지 않는다(개별 원문 블록 근거와 섞지 않는다).
  *
@@ -33,7 +35,6 @@ export interface TranslationBasisGlossaryItem {
   termKo: string | null;
   termTarget: string | null;
   enforcement: 'enforced' | 'reference' | null;
-  exampleSentence: string | null;
 }
 
 export type TranslationBasisItem = TranslationBasisDictionaryItem | TranslationBasisGlossaryItem;
@@ -67,7 +68,6 @@ function parseItem(raw: unknown): TranslationBasisItem | null {
       termKo: str(o.termKo),
       termTarget: str(o.termTarget),
       enforcement: o.enforcement === 'enforced' || o.enforcement === 'reference' ? o.enforcement : null,
-      exampleSentence: str(o.exampleSentence),
     };
   }
   return null; // 알 수 없는 kind — 건너뛴다

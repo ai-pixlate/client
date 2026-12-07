@@ -28,6 +28,8 @@ export interface AplusDevSourceDetail {
    * undefined = 개발 fixture 원문 카드(evidence 그대로)
    */
   translationBasis?: TranslationBasisView;
+  /** 실제 출처 블록의 번역 실패(signals translation_failed) — 번역근거 자리에 실패 안내를 먼저 보인다 */
+  translationFailed?: boolean;
   sourceSignals: AplusDevSignal[];
 }
 

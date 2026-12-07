@@ -99,6 +99,8 @@ export function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources
     firstTranslation: linked.trans1,
     evidence: null,
     translationBasis: linked.translationEvidence,
+    // 출처 블록 번역 실패(signals translation_failed) — 원본 규격 N5 와 같은 안내가 근거보다 먼저다
+    translationFailed: linked.signals.some((sg) => sg.code === 'translation_failed'),
     sourceSignals: linked.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason, regulationVerdict: null })),
   };
 }
@@ -484,7 +486,11 @@ export function SourceCard({
           <p className="mt-2 text-[12px] font-light tracking-[-0.04em] text-[#999]">번역근거</p>
           {/* 실제 출처 블록 — 원본 규격 N5 번역근거와 같은 표시(lib/n5/translation-basis.ts). 근거가 없으면 「—」(지어내지 않는다) */}
           {detail?.translationBasis !== undefined ? (
-            <TranslationBasisContent basis={detail.translationBasis} testId={`aplus-review-evidence-${fieldKey}-${index}`} />
+            <TranslationBasisContent
+              basis={detail.translationBasis}
+              testId={`aplus-review-evidence-${fieldKey}-${index}`}
+              failure={detail.translationFailed ? 'translation' : null}
+            />
           ) : detail?.evidence?.reason ? (
             <p className="text-[14px] tracking-[-0.01em] text-[#171717]">{detail.evidence.reason}</p>
           ) : (

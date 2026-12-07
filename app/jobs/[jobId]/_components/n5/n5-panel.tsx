@@ -246,24 +246,18 @@ function EvidenceSection({
   recognitionFailed?: boolean;
   isDisabled?: boolean;
 }) {
-  const failureText = translationFailed
-    ? '번역문이 생성되지 않아 번역 근거가 없습니다.'
-    : recognitionFailed
-      ? '원문을 읽지 못해 번역 근거가 없습니다.'
-      : null;
   return (
     <div
       data-testid="n5-block-evidence-card"
       className={`flex flex-col gap-1 rounded-[6px] border border-[#eaeaea] px-5 py-4 leading-[normal] ${isDisabled ? 'bg-[#f5f5f5]' : 'bg-white'}`}
     >
       <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">번역근거</p>
-      {failureText ? (
-        <p data-testid="n5-block-evidence" className={`text-[14px] tracking-[-0.01em] ${isDisabled ? 'text-[#999]' : 'text-[#707070]'}`}>
-          {failureText}
-        </p>
-      ) : (
-        <TranslationBasisContent basis={evidence} testId="n5-block-evidence" muted={isDisabled} />
-      )}
+      <TranslationBasisContent
+        basis={evidence}
+        testId="n5-block-evidence"
+        failure={translationFailed ? 'translation' : recognitionFailed ? 'recognition' : null}
+        muted={isDisabled}
+      />
     </div>
   );
 }
