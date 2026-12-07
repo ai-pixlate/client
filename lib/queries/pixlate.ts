@@ -56,8 +56,8 @@ import type { ApiJobPatch } from '@/lib/api/job-schema';
 import type { ApiBrand, ApiBrandCreate } from '@/lib/api/brand-schema';
 import {
   clearDisplayedProgress,
+  clearN4ProcessingRecord,
   n2DisplayedProgressKey,
-  n4DisplayedProgressKey,
 } from '@/lib/processing/displayed-progress-storage';
 import type { ApiBlockPatch, ApiConfirmRequest, ApiJob, ApiJobTaskStatus, ApiTextBlock } from '@/lib/api/n5-schema';
 import { IDEMPOTENT_PATCH_TIMEOUT_MS, type IdempotentPatchRequest } from '@/lib/api/idempotent-patch';
@@ -463,7 +463,7 @@ export function useJobResume(jobId: string) {
         recheck = { kind: 'status', currentStep: data.currentStep, jobStatus: data.jobStatus, isCancelled: isCancelledJob(data) };
         // 새 N4 실행 — tasks 를 넣어 처리 화면이 다시 그려지기 전에 이전 실행의 표시 % 를 지우고 화면 key 를 바꾼다
         if (resolveResumeOutcome(request, recheck).kind === 'restarted') {
-          clearDisplayedProgress(n4DisplayedProgressKey(jobId));
+          clearN4ProcessingRecord(jobId);
           setRunKey((k) => k + 1);
         }
         queryClient.setQueryData(tasksKey, data);
@@ -618,7 +618,7 @@ export function useSectionProceedMutation(jobId: string) {
     mutationFn: () => proceedSections(jobId),
     onSuccess: () => {
       // 새 N4 실행 — 이전 실행이 남긴 표시 % 를 이어받지 않는다(displayed-progress-storage.ts)
-      clearDisplayedProgress(n4DisplayedProgressKey(jobId));
+      clearN4ProcessingRecord(jobId);
       queryClient.invalidateQueries({ queryKey: pixlateKeys.tasks(jobId) });
     },
   });

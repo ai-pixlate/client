@@ -57,3 +57,38 @@ export function clearDisplayedProgress(persistKey: string): void {
     // 위와 같은 이유로 무시한다.
   }
 }
+
+// ── N4 실제 시작 기록 ──
+// 서버 stages 에서 실제 시작(running · done · failed)을 관측했다는 기록. 표시 %(값 · 상한)와 따로 둔다 —
+// 시작을 관측한 직후 표시 % 가 아직 0 일 때 새로고침해도(연속 새로고침 포함) 시작 상태를 잃지 않게 한다.
+// 표시 % 를 올리는 근거로는 쓰지 않는다(상한은 이번 poll 의 stages 로만 정한다).
+const n4StartMarkKey = (jobId: string | number) => `n4:v3:started:${jobId}`;
+
+export function markN4Started(jobId: string | number): void {
+  try {
+    window.sessionStorage.setItem(storageKeyOf(n4StartMarkKey(jobId)), JSON.stringify({ savedAt: Date.now() }));
+  } catch {
+    // 저장소를 쓸 수 없어도 화면 표시는 그대로 동작한다.
+  }
+}
+
+export function hasN4StartMark(jobId: string | number, now: number): boolean {
+  try {
+    const raw = window.sessionStorage.getItem(storageKeyOf(n4StartMarkKey(jobId)));
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { savedAt?: unknown };
+    return typeof parsed.savedAt === 'number' && now - parsed.savedAt <= STORAGE_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+export function clearN4StartMark(jobId: string | number): void {
+  clearDisplayedProgress(n4StartMarkKey(jobId));
+}
+
+/** 새 N4 실행(sections/proceed 성공 · /resume 재시작) — 이전 실행의 표시 % 와 시작 기록을 함께 지운다 */
+export function clearN4ProcessingRecord(jobId: string | number): void {
+  clearDisplayedProgress(n4DisplayedProgressKey(jobId));
+  clearN4StartMark(jobId);
+}

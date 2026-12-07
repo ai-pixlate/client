@@ -1,7 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { ApiJobTaskStatus } from '@/lib/api/job-schema';
-import { n4DisplayedProgressKey, readDisplayedProgress } from '@/lib/processing/displayed-progress-storage';
+import {
+  clearN4StartMark,
+  hasN4StartMark,
+  markN4Started,
+  n4DisplayedProgressKey,
+  readDisplayedProgress,
+} from '@/lib/processing/displayed-progress-storage';
 import { describeJobRetryBlocking, parseJobRetry, type JobRetryBlockingItem } from '@/lib/processing/job-retry';
 import { isN4JobResumeEnabled } from '@/lib/processing/release-scope';
 import { useSectionsQuery } from '@/lib/queries/pixlate';
@@ -255,12 +261,20 @@ export function N4ProcessingView({
   // 마지막으로 관측한 시작 상태 — 시작 뒤 다시 미관측인 응답이 와도 준비 중 · 모든 묶음 대기로 돌아가지 않는다(렌더 중 state 조정 패턴)
   const [lastStarted, setLastStarted] = useState<ReturnType<typeof resolveN4Presentation> | null>(null);
   if (observed.activeGroup !== null && observed !== lastStarted && JSON.stringify(observed) !== JSON.stringify(lastStarted)) setLastStarted(observed);
-  // 새로고침 전에 이미 시작한 실행 — 준비 중 · 0% 로 되돌리지 않는다. 시작 전에는 값 0 · 상한 0 으로만 저장되므로
-  // 값이 0 초과이거나(시작 뒤 오른 값) 상한이 0 초과이면(시작을 관측했지만 아직 첫 tick 전) 시작 뒤 값이다.
+  // 새로고침 전에 이미 시작한 실행 — 준비 중 · 0% 로 되돌리지 않는다. 서버 시작을 관측한 기록(markN4Started)이 있거나,
+  // 표시 % 가 0 초과(시작 전에는 0 에서 오르지 않으므로 시작 뒤 값)이면 시작 뒤다. 표시 % 상한은 여기서 정하지 않는다.
   const [resumedStarted] = useState(() => {
-    const stored = readDisplayedProgress(n4DisplayedProgressKey(jobId), Date.now());
-    return stored !== null && (stored.value > 0 || stored.ceiling > DISPLAY_CEILING_NOT_STARTED);
+    const now = Date.now();
+    return hasN4StartMark(jobId, now) || (readDisplayedProgress(n4DisplayedProgressKey(jobId), now)?.value ?? 0) > 0;
   });
+  // 시작을 관측하면 기록한다. 이후 미관측(빈 stages · 모두 대기) 응답에서는 지우지 않는다. 새로고침으로 이어받은 시작도
+  // 다시 기록한다 — 개발 모드 재마운트의 정리(아래)가 지운 기록이 다음 새로고침에서 비지 않게
+  const observedStarted = observed.activeGroup !== null;
+  useEffect(() => {
+    if (observedStarted || resumedStarted) markN4Started(jobId);
+  }, [jobId, observedStarted, resumedStarted]);
+  // 화면이 다음 단계로 넘어가거나 새 실행으로 다시 그려지면 지운다(표시 % 의 unmount 정리와 같은 시점)
+  useEffect(() => () => clearN4StartMark(jobId), [jobId]);
   const { rows, activeGroup, captionStage } = observed.activeGroup === null && lastStarted ? lastStarted : observed;
   const started = activeGroup !== null || resumedStarted;
   const logStatus = captionStage ? LOG_STATUS_BY_N4_STAGE[captionStage] : started ? LOG_STATUS_UNOBSERVED : LOG_STATUS_NOT_STARTED;
