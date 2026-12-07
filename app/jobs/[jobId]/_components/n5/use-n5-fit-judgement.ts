@@ -128,7 +128,15 @@ export function useN5FitJudgement({
           frames.get(section.id)?.image ?? { width: 0, height: 0 },
         );
         events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
-        for (const [blockId, judgement] of judgements) events.push({ type: 'success', attempt: signal.attempt, blockId, judgement });
+        for (const [blockId, judgement] of judgements) {
+          // 마지막 완료 판정이 경계 이탈인 블록이 아직 새 저장 입력에 연결되지 않았으면(A ≠ B) 「판정 불가」로 끝내지 않고 판정 중으로 둔다 —
+          // 배치를 고쳐 저장한 뒤 이전 입력의 판정이나 잴 수 없는 값으로 확정이 열리지 않게(12-07 Job 107). 연결되면 입력 key 가 바뀌어 다시 판정한다.
+          // 경계 이탈 기록이 없던 블록의 판정 불가 처리는 그대로다
+          const target = targets.find((b) => b.id === blockId);
+          const wasBoundary = base.states.get(blockId)?.last?.issues.includes('image-boundary') === true;
+          if (target && wasBoundary && isN5FitAwaitingRenderBinding(section, target)) continue;
+          events.push({ type: 'success', attempt: signal.attempt, blockId, judgement });
+        }
       }
       processed.set(section.id, key);
     }
