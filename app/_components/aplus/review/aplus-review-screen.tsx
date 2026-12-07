@@ -87,13 +87,16 @@ const CHECK_LABEL: Record<string, string> = {
   outdated: '이전 입력 기준 결과 · 최신 아님',
 };
 
-/** /blocks 의 실제 블록 → 원문 카드 표시값(없는 값은 null 그대로 — 지어내지 않는다) */
+/**
+ * /blocks 의 실제 블록 → 원문 카드 표시값(없는 값은 null 그대로 — 지어내지 않는다).
+ * 번역근거(처음 그렇게 번역한 이유)는 /blocks TextBlock 에 필드가 없다(OpenAPI 3.5.10 · BE 계약 대기) — 비워 둔다.
+ * signals[] 의 reason · basisArticle · evidenceUrl 은 규제 검사 근거라 번역근거 자리에 넣지 않는다(번역문 칸 SignalRows 가 보인다).
+ */
 export function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources'][number]['linked']>): AplusDevSourceDetail {
-  const ev = linked.signals.find((sg) => sg.reason || sg.basisArticle || sg.evidenceUrl) ?? null;
   return {
     sourceText: linked.sourceKo,
     firstTranslation: linked.trans1,
-    evidence: ev ? { reason: ev.reason, basisArticle: ev.basisArticle, evidenceUrl: ev.evidenceUrl } : null,
+    evidence: null,
     sourceSignals: linked.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason, regulationVerdict: null })),
   };
 }
