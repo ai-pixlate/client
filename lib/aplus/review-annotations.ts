@@ -1,3 +1,5 @@
+import type { TranslationBasisView } from '../n5/translation-basis.ts';
+
 /**
  * N5 A+ 모듈 검수의 오류·규제·원문·근거 표시용 개발 데이터(review-annotations-*.json) 읽기.
  *
@@ -21,6 +23,11 @@ export interface AplusDevSourceDetail {
   sourceText: string | null;
   firstTranslation: string | null;
   evidence: { reason: string | null; basisArticle: string | null; evidenceUrl: string | null } | null;
+  /**
+   * 실제 /blocks 출처 블록의 최초 번역근거(lib/n5/translation-basis.ts). 있으면(null 포함) 원본 규격 N5 와 같은 표시를 쓰고 evidence 는 쓰지 않는다.
+   * undefined = 개발 fixture 원문 카드(evidence 그대로)
+   */
+  translationBasis?: TranslationBasisView;
   sourceSignals: AplusDevSignal[];
 }
 

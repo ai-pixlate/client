@@ -68,7 +68,7 @@ test('API-MOCK-1 — 서버 ID 모듈·칸 렌더 · 다중 출처 /blocks 연�
   await expect(detail1).not.toContainText('Mock 조문 표시');
   await expect(page.getByTestId(`aplus-review-evidence-link-${head}-1`)).toHaveCount(0);
   // 최초 번역근거가 없으면 원본 규격 N5 와 같이 「—」
-  await expect(page.getByTestId(`aplus-review-evidence-empty-${head}-1`)).toHaveText('—');
+  await expect(page.getByTestId(`aplus-review-evidence-${head}-1`)).toHaveText('—');
   // /blocks 에 없는 블록 — 원문을 지어내지 않는다
   const missing = page.getByTestId(`aplus-review-source-${KEY('mod-mock-201', 'ts-mock-2004')}-0`);
   await expect(missing).toHaveAttribute('data-source-status', 'missing');

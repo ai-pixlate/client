@@ -24,6 +24,7 @@ import {
 } from '@/lib/n5/adapter';
 import type { BlockTaskFailures, BlockViewModel, PreviewSectionViewModel, RetryTarget, SectionStatusViewModel } from '@/lib/n5/adapter';
 import { PanelSectionStatus, SignalRows } from './n5-section-status';
+import { TranslationBasisContent } from './translation-basis-content';
 import { TaskRetryButton } from './n5-task-retry';
 import {
   groupExpectedBySection,
@@ -34,6 +35,7 @@ import {
   type ConfirmSaveBarrierResult,
   type ExpectedSavedBlock,
 } from '@/lib/n5/confirm-preview-barrier';
+import type { TranslationBasisView } from '@/lib/n5/translation-basis';
 import { type N5FitView, n5FitDisplay } from '@/lib/n5/fit-judgement';
 import { buildN5ReviewIssues, formatN5ReviewIssueLocation, groupN5ReviewIssues, type N5ReviewIssue, type N5ReviewIssueKind } from '@/lib/n5/review-issues';
 
@@ -225,10 +227,10 @@ function SourceField({ text, isDisabled = false }: { text: string; isDisabled?: 
 
 /**
  * 번역근거 — Figma(903:7265/7274-7276): 제목과 내용 박스는 번역문 모드에서 항상 보인다. 근거가 없으면 지어낸 문구를 넣지 않고
- * "—"로 둔다. 번역이 생성되지 않은 block만 Figma 1244:8238 문구를 보여 준다(서버 근거보다 앞선다).
+ * "—"로 둔다. 번역이 생성되지 않은 block · 원문을 읽지 못한 block 은 Figma 1244:8238 안내를 먼저 보인다(not_applicable 포함).
  * 번역근거는 처음 그렇게 번역한 이유(읽기 전용)다 — 사용자가 번역문을 고쳐도 바꾸지 않는다(PM 11-30 N5 9차 14번).
  * 사용자 수정 여부는 번호 행 오른쪽 「사용자 수정」으로 따로 보인다(Figma 1898:36696).
- * evidence 는 BlockViewModel.translationEvidence(lib/n5/adapter.ts translationEvidenceOf — BE 계약 대기라 지금은 null)다.
+ * evidence 는 BlockViewModel.translationEvidence(lib/n5/translation-basis.ts — 최종 OpenAPI 전에는 실제 API 연결이 꺼져 있다).
  * 규제 검사 근거(signals[])는 번호 아래 규제 행(SignalRows)이 보이므로 여기에 넣지 않는다.
  */
 function EvidenceSection({
@@ -237,34 +239,30 @@ function EvidenceSection({
   recognitionFailed = false,
   isDisabled = false,
 }: {
-  /** 최초 번역근거 — 없으면 null("—") */
-  evidence: string | null;
+  /** 최초 번역근거 — null 이면 「—」 */
+  evidence: TranslationBasisView;
   translationFailed: boolean;
   /** 인식 실패 블록 — 번역 근거가 없다(PRD v3.6.4 「번역 실패 · 인식 실패 블록의 근거는 근거 없음만」) */
   recognitionFailed?: boolean;
   isDisabled?: boolean;
 }) {
-  const text = translationFailed
+  const failureText = translationFailed
     ? '번역문이 생성되지 않아 번역 근거가 없습니다.'
     : recognitionFailed
       ? '원문을 읽지 못해 번역 근거가 없습니다.'
-      : evidence?.trim()
-        ? evidence
-        : null;
+      : null;
   return (
     <div
       data-testid="n5-block-evidence-card"
       className={`flex flex-col gap-1 rounded-[6px] border border-[#eaeaea] px-5 py-4 leading-[normal] ${isDisabled ? 'bg-[#f5f5f5]' : 'bg-white'}`}
     >
       <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">번역근거</p>
-      {text ? (
+      {failureText ? (
         <p data-testid="n5-block-evidence" className={`text-[14px] tracking-[-0.01em] ${isDisabled ? 'text-[#999]' : 'text-[#707070]'}`}>
-          {text}
+          {failureText}
         </p>
       ) : (
-        <p data-testid="n5-block-evidence" className="text-[14px] tracking-[-0.01em] text-[#999]">
-          —
-        </p>
+        <TranslationBasisContent basis={evidence} testId="n5-block-evidence" muted={isDisabled} />
       )}
     </div>
   );

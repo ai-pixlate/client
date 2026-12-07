@@ -41,6 +41,7 @@ import {
   type SectionFingerprintA,
 } from './preview-state.ts';
 import { readStoredLayout, storedLayoutBox, storedLayoutFontScale, type N5StoredLayout } from './layout-adjust.ts';
+import { readTranslationBasis, type TranslationBasisView } from './translation-basis.ts';
 import type {
   ApiBbox,
   ApiBlockPatchResponse,
@@ -511,8 +512,8 @@ export interface BlockViewModel {
   roleLabel: string;
   sourceText: string;
   translatedText: string;
-  /** 최초 번역근거(translationEvidenceOf) — 없으면 null. 규제 검사 근거(badges)와 따로다 */
-  translationEvidence: string | null;
+  /** 최초 번역근거(translationEvidenceOf · lib/n5/translation-basis.ts) — 없으면 null(「—」). 규제 검사 근거(badges)와 따로다 */
+  translationEvidence: TranslationBasisView;
   /**
    * 글자 정렬([+][-] 기준점·조판). /preview renderInput style.align 에서 온다(syncPreviewWithBlocks, 지문 A=B 일 때만).
    * 없으면 left 로 본다. text 내용이나 bbox 위치로 추측하지 않는다.
@@ -563,14 +564,12 @@ export function isN5VisibleBlock(block: Pick<ApiTextBlock, 'isExcluded'>): boole
 
 /**
  * 최초 번역근거 — 처음 그렇게 번역한 이유(읽기 전용 · 사용자가 번역문을 고쳐도 바뀌지 않는다, PM 11-30 N5 9차 14번).
- * 원본 규격 N5(toBlockViewModel)와 A+ 원문 카드(lib/aplus/public-review.ts)가 이 함수 하나로 읽는다.
- * BE 계약 대기 — OpenAPI 3.5.10 TextBlock 에 필드가 없어 null 을 돌려준다(필드를 지어내거나 문구를 만들지 않는다).
- * 계약이 확정되면 생성 타입을 다시 만든 뒤 이 함수에서만 그 필드를 읽는다.
- * signals[](reason · basisArticle · evidenceUrl)는 규제 검사 근거라 여기에 넣지 않는다 — 번호 아래 규제 행(SignalRows)이 보인다.
+ * 원본 규격 N5(toBlockViewModel)와 A+ 원문 카드(lib/aplus/public-review.ts — 출처 TextBlock)가 이 함수 하나로 읽는다.
+ * TextBlock.translationBasis(BE 계약안 12-08 · 최종 OpenAPI 대기) — 실제 API 연결은 lib/n5/translation-basis.ts 스위치로 꺼져 있다.
+ * signals[](reason · judgmentReason · basisArticle · evidenceUrl)는 규제 검사 근거라 여기에 넣지 않는다 — 번호 아래 규제 행(SignalRows)이 보인다.
  */
-export function translationEvidenceOf(dto: ApiTextBlock): string | null {
-  void dto;
-  return null;
+export function translationEvidenceOf(dto: ApiTextBlock): TranslationBasisView {
+  return readTranslationBasis(dto);
 }
 
 /**
