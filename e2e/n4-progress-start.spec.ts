@@ -163,11 +163,42 @@ for (const spec of SPECS) {
     expect(await stepStatuses(page)).toEqual(['진행 중', '대기', '대기', '대기']);
   });
 
-  test(`${spec.name} — v3 에 시작 관측 직후(값 0 · 상한 39)로 저장된 실행은 새로고침 뒤 미관측이어도 「작업 준비 중」으로 돌아가지 않는다`, async ({ page }) => {
+  test(`${spec.name} — v3 에 상한만 저장되고 시작 기록이 없으면 시작으로 보지 않고 표시 % 도 올리지 않는다`, async ({ page }) => {
     test.setTimeout(40_000);
     await openN4(page, { ...spec.keys, ...storedProgress('v3', 0, 39) }, NOT_STARTED);
-    await expect(logStatus(page)).toHaveText('번역 처리 중');
+    await expect(logStatus(page)).toHaveText('작업 준비 중');
     await page.waitForTimeout(2_500);
-    await expect(logStatus(page)).not.toHaveText('작업 준비 중');
+    expect(await percent(page)).toBe(0);
+    expect(await barWidth(page)).toBe('0%');
+  });
+
+  test(`${spec.name} — 시작 관측 뒤 표시 % 가 0 인 채로 연속 새로고침해도 시작 기록이 남고(빈 stages 포함) 표시 % 를 임의로 올리지 않는다`, async ({ page }) => {
+    test.setTimeout(60_000);
+    const progressKey = `pixlate:displayed-progress:n4:v3:${MOCK_JOB_ID}`;
+    // 표시 % 가 아직 0 이던 순간의 새로고침을 재현한다 — 앱이 뜨기 전에 표시 % 저장값만 지우고 시작 기록은 그대로 둔다
+    // (새로고침 직전 tick 의 저장과 경합하지 않게 init script 에서 지운다)
+    await page.addInitScript((key) => {
+      if (window.sessionStorage.getItem('__dropN4Progress')) window.sessionStorage.removeItem(key);
+    }, progressKey);
+    await openN4(page, spec.keys, INPAINT_RUNNING);
+    await expect(logStatus(page)).toHaveText('원문 제거·배경 복원 중');
+    // 시작 기록이 남은 뒤 서버가 빈 stages 를 돌려준다 — 기록을 덮어쓰지 않는다
+    await setPatch(page, EMPTY_STAGES);
+    await page.waitForTimeout(2_500);
+    await page.evaluate(() => window.sessionStorage.setItem('__dropN4Progress', '1'));
+    for (let i = 0; i < 3; i += 1) {
+      await page.reload();
+      await expect(page.getByRole('heading', { name: '번역 진행 중', level: 1 })).toBeVisible({ timeout: 15_000 });
+      await expect(logStatus(page)).toHaveText('번역 처리 중');
+      // 미관측 동안 상한은 0 — 저장된 기록만으로 표시 % 가 오르지 않는다
+      await page.waitForTimeout(1_500);
+      expect(await percent(page)).toBe(0);
+      await expect(logStatus(page)).not.toHaveText('작업 준비 중');
+    }
+    // 다시 시작이 관측되면 정상적으로 오른다
+    await page.evaluate(() => window.sessionStorage.removeItem('__dropN4Progress'));
+    await setPatch(page, INPAINT_RUNNING);
+    await expect(logStatus(page)).toHaveText('원문 제거·배경 복원 중', { timeout: 6_000 });
+    await expect.poll(() => percent(page), { timeout: 10_000 }).toBeGreaterThan(3);
   });
 }
