@@ -89,14 +89,14 @@ const CHECK_LABEL: Record<string, string> = {
 
 /**
  * /blocks 의 실제 블록 → 원문 카드 표시값(없는 값은 null 그대로 — 지어내지 않는다).
- * 번역근거(처음 그렇게 번역한 이유)는 /blocks TextBlock 에 필드가 없다(OpenAPI 3.5.10 · BE 계약 대기) — 비워 둔다.
+ * 번역근거 = 최초 번역근거(lib/n5/adapter.ts translationEvidenceOf — BE 계약 대기라 지금은 null). 기존 evidence 표시 구조에 글만 싣는다.
  * signals[] 의 reason · basisArticle · evidenceUrl 은 규제 검사 근거라 번역근거 자리에 넣지 않는다(번역문 칸 SignalRows 가 보인다).
  */
 export function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources'][number]['linked']>): AplusDevSourceDetail {
   return {
     sourceText: linked.sourceKo,
     firstTranslation: linked.trans1,
-    evidence: null,
+    evidence: linked.translationEvidence ? { reason: linked.translationEvidence, basisArticle: null, evidenceUrl: null } : null,
     sourceSignals: linked.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason, regulationVerdict: null })),
   };
 }
@@ -480,7 +480,8 @@ export function SourceCard({
           <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">1차 번역</p>
           <p className={`text-[14px] tracking-[-0.01em] ${detail?.firstTranslation ? 'text-[#707070]' : 'text-[#999]'}`}>{detail?.firstTranslation ?? '데이터 미확보'}</p>
           <p className="mt-2 text-[12px] font-light tracking-[-0.04em] text-[#999]">번역근거</p>
-          {detail?.evidence?.reason ? <p className="text-[14px] tracking-[-0.01em] text-[#171717]">{detail.evidence.reason}</p> : <p className="text-[14px] text-[#999]">데이터 미확보</p>}
+          {/* 근거가 없으면 원본 규격 N5 번역근거와 같이 「—」(지어내지 않는다) */}
+          {detail?.evidence?.reason ? <p className="text-[14px] tracking-[-0.01em] text-[#171717]">{detail.evidence.reason}</p> : <p data-testid={`aplus-review-evidence-empty-${fieldKey}-${index}`} className="text-[14px] text-[#999]">—</p>}
           {(detail?.evidence?.basisArticle || href) && (
             <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">
               {detail?.evidence?.basisArticle}

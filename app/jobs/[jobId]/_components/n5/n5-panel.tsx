@@ -223,16 +223,21 @@ function SourceField({ text, isDisabled = false }: { text: string; isDisabled?: 
 }
 
 /**
- * 번역근거 — Figma(903:7265/7274-7276): 제목과 내용 박스는 번역문 모드에서 항상 보인다. 번역근거 전용 API 필드가
- * 없어 지어낸 문구를 넣지 않고 "—"로 둔다. 번역이 생성되지 않은 block만 Figma 1244:8238 문구를 보여 준다.
+ * 번역근거 — Figma(903:7265/7274-7276): 제목과 내용 박스는 번역문 모드에서 항상 보인다. 근거가 없으면 지어낸 문구를 넣지 않고
+ * "—"로 둔다. 번역이 생성되지 않은 block만 Figma 1244:8238 문구를 보여 준다(서버 근거보다 앞선다).
  * 번역근거는 처음 그렇게 번역한 이유(읽기 전용)다 — 사용자가 번역문을 고쳐도 바꾸지 않는다(PM 11-30 N5 9차 14번).
- * 사용자 수정 여부는 번호 행 오른쪽 「사용자 수정」으로 따로 보인다(Figma 1898:36696). 최초 번역근거 연결은 BE 계약 대기.
+ * 사용자 수정 여부는 번호 행 오른쪽 「사용자 수정」으로 따로 보인다(Figma 1898:36696).
+ * evidence 는 BlockViewModel.translationEvidence(lib/n5/adapter.ts translationEvidenceOf — BE 계약 대기라 지금은 null)다.
+ * 규제 검사 근거(signals[])는 번호 아래 규제 행(SignalRows)이 보이므로 여기에 넣지 않는다.
  */
 function EvidenceSection({
+  evidence,
   translationFailed,
   recognitionFailed = false,
   isDisabled = false,
 }: {
+  /** 최초 번역근거 — 없으면 null("—") */
+  evidence: string | null;
   translationFailed: boolean;
   /** 인식 실패 블록 — 번역 근거가 없다(PRD v3.6.4 「번역 실패 · 인식 실패 블록의 근거는 근거 없음만」) */
   recognitionFailed?: boolean;
@@ -242,7 +247,9 @@ function EvidenceSection({
     ? '번역문이 생성되지 않아 번역 근거가 없습니다.'
     : recognitionFailed
       ? '원문을 읽지 못해 번역 근거가 없습니다.'
-      : null;
+      : evidence?.trim()
+        ? evidence
+        : null;
   return (
     <div
       data-testid="n5-block-evidence-card"
@@ -862,6 +869,7 @@ function BlockRow({
               check={sourceState?.kind === 'check' ? { reason: sourceState.reason } : null}
             />
             <EvidenceSection
+              evidence={block.translationEvidence}
               translationFailed={getTranslationFailure(block.badges) != null}
               recognitionFailed={sourceState?.kind === 'recognition-failed'}
               isDisabled={isSectionExcluded}

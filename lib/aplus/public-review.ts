@@ -20,6 +20,7 @@ import { checkAplusModuleAgainstSpec } from './plan-adapter.ts';
 import { type AplusCompatibility, type AplusPublicId, type AplusPublicResult, type AplusPublicSignal, aplusCheckCurrent, aplusPublicRenderInput } from './public-response.ts';
 import type { AplusReviewField, AplusReviewKey, AplusReviewModel, AplusReviewModule, AplusReviewSource } from './review.ts';
 import { aplusFieldPath } from './slot-assembly.ts';
+import { translationEvidenceOf } from '../n5/adapter.ts';
 
 export const aplusPublicReviewKey = (moduleId: AplusPublicId, textSlotId: AplusPublicId): AplusReviewKey => `aplus:m${String(moduleId)}/t${String(textSlotId)}`;
 
@@ -111,7 +112,7 @@ export function buildAplusPublicReviewModel(
           if (!blocks) return { blockKey: String(id), blockId: id, sourceStatus: 'missing', missingReason: 'blocks-not-loaded' };
           const b = byId.get(String(id));
           if (!b) return { blockKey: String(id), blockId: id, sourceStatus: 'missing', missingReason: 'not-in-blocks' };
-          return { blockKey: String(id), blockId: id, sourceStatus: 'linked', linked: { sourceKo: b.sourceKo ?? null, trans1: b.trans1 ?? null, revision: b.revision ?? null, signals: blockSignals(b) } };
+          return { blockKey: String(id), blockId: id, sourceStatus: 'linked', linked: { sourceKo: b.sourceKo ?? null, trans1: b.trans1 ?? null, revision: b.revision ?? null, signals: blockSignals(b), translationEvidence: translationEvidenceOf(b) } };
         });
         return {
           key: aplusPublicReviewKey(m.moduleId, t.textSlotId),
