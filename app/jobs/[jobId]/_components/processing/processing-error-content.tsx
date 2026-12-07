@@ -7,8 +7,8 @@
 // 작업 취소는 S0 ✕ 가 맡는다. Figma 의 실패 단계 문구·72% 는 예시라 옮기지 않고, 움직이지 않는 Figma 이미지를 쓴다.
 //
 // [중단]은 POST /jobs/{jobId}/abort(API-JOB-07)에 연결돼 있다 — 요청·재조회는 page.tsx 의 useJobAbort 가 맡고, 여기는 넘겨받은
-// 요청 중 상태와 안내 문구만 그린다. [다시 시도]는 N4 작업 단위 재시도(JOB-08 · jobRetry)가 켜진 경우(lib/processing/release-scope.ts)
-// N4 화면이 onRetry 를 넘길 때만 동작한다 — 넘기지 않으면 누를 수 없다(N2 · 실제 API 모드의 기존 정책).
+// 요청 중 상태와 안내 문구만 그린다. [다시 시도]는 화면이 onRetry 를 넘길 때만 동작한다 — N2 는 분석 시작(ANL-01 · useJobAnalyzeRetry),
+// N4 는 작업 단위 재시도(JOB-08 · jobRetry)가 켜진 경우(lib/processing/release-scope.ts)다. 넘기지 않으면 누를 수 없다.
 // ─────────────────────────────────────────────────────────────────
 
 export interface ProcessingErrorState {

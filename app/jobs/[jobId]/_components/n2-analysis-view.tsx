@@ -1,6 +1,6 @@
 import type { ApiAnalysisProgress, ApiJobTaskStatus } from '@/lib/api/job-schema';
 import { n2DisplayedProgressKey } from '@/lib/processing/displayed-progress-storage';
-import type { ProcessingErrorAbort } from './processing/processing-error-content';
+import type { ProcessingErrorAbort, ProcessingErrorState } from './processing/processing-error-content';
 import { ProcessingStageLayout, keepSingleActive, type ProcessingStageGroup, type ProcessingStepState } from './processing/processing-stage-layout';
 import { useDisplayedProgress } from './processing/use-displayed-progress';
 
@@ -223,11 +223,17 @@ export function N2AnalysisView({
   isCompleted = false,
   isFailed = false,
   abort,
+  retry,
 }: {
   jobId: string;
   status: ApiJobTaskStatus;
   /** [중단](API-JOB-07) — page.tsx 의 useJobAbort 가 넘긴다. 처리 중 버튼(Figma 일시 정지 자리)과 전체 실패 화면 [중단]이 같은 값을 쓴다 */
   abort?: ProcessingErrorAbort;
+  /**
+   * 전체 실패 화면 [다시 시도] — page.tsx 의 useJobAnalyzeRetry(ANL-01 POST /analyze)가 넘긴다. isFailed 일 때만 쓴다.
+   * items[].retryable 은 보지 않는다(N2 시도는 JOB-06 대상이 아니다). 요청 중에는 [중단]도 누를 수 없다(N4 와 같다)
+   */
+  retry?: Pick<ProcessingErrorState, 'onRetry' | 'retryPending' | 'retryNotice'>;
   /**
    * N2 전체 분석 실패(currentStep=N2 && jobStatus=failed) — page.tsx 가 그 조건으로만 넘긴다.
    * failedCount·stages.section=failed·progress<1·analysisProgress.status=failed 만으로는 true 가 아니다
@@ -282,7 +288,18 @@ export function N2AnalysisView({
       // 처리 중 [중단] — 완료 표시(isCompleted) 동안은 이미 다음 단계라 누를 수 없다
       abort={isCompleted ? undefined : abort}
       failedItems={failedItems}
-      error={isFailed ? { ...N2_ERROR, ...abort } : undefined}
+      error={
+        isFailed
+          ? {
+              ...N2_ERROR,
+              ...abort,
+              // 다시 시도 요청·재조회 중에는 [중단]을 누를 수 없다 · 중단 요청 중에는 [다시 시도]를 누를 수 없다(N4 와 같은 잠금)
+              ...(retry?.retryPending ? { onAbort: undefined } : {}),
+              ...retry,
+              ...(abort?.abortPending ? { onRetry: undefined } : {}),
+            }
+          : undefined
+      }
     />
   );
 }
