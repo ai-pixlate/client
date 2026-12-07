@@ -135,3 +135,39 @@ for (const spec of SPECS) {
     expect(await percent(page)).toBeGreaterThan(0);
   });
 }
+
+// ── 저장 키 v3(12-07 BE 지적) — v2 까지는 시작 전에도 표시 % 가 먼저 올랐으므로 v2 값은 읽지 않는다 ──
+const storedProgress = (version: 'v2' | 'v3', value: number, ceiling: number) => ({
+  [`pixlate:displayed-progress:n4:${version}:${MOCK_JOB_ID}`]: JSON.stringify({ value, ceiling, savedAt: Date.now() }),
+});
+
+for (const spec of SPECS) {
+  test(`${spec.name} — 구버전 v2 에 35% 가 남아 있어도 서버 단계가 모두 대기면 0% · 「작업 준비 중」`, async ({ page }) => {
+    test.setTimeout(40_000);
+    await openN4(page, { ...spec.keys, ...storedProgress('v2', 35, 39) }, NOT_STARTED);
+    await expect(logStatus(page)).toHaveText('작업 준비 중');
+    for (let i = 0; i < 3; i += 1) {
+      await page.waitForTimeout(1_000);
+      expect(await percent(page)).toBe(0);
+      expect(await barWidth(page)).toBe('0%');
+      expect(await stepStatuses(page)).toEqual(['대기', '대기', '대기', '대기']);
+    }
+  });
+
+  test(`${spec.name} — v2 값이 있어도 시작이 확인되면 v2 값과 무관하게 0 근처에서 정상 진행`, async ({ page }) => {
+    test.setTimeout(40_000);
+    await openN4(page, { ...spec.keys, ...storedProgress('v2', 35, 39) }, INPAINT_RUNNING);
+    await expect(logStatus(page)).toHaveText('원문 제거·배경 복원 중');
+    expect(await percent(page)).toBeLessThan(20);
+    await expect.poll(() => percent(page), { timeout: 10_000 }).toBeGreaterThan(3);
+    expect(await stepStatuses(page)).toEqual(['진행 중', '대기', '대기', '대기']);
+  });
+
+  test(`${spec.name} — v3 에 시작 관측 직후(값 0 · 상한 39)로 저장된 실행은 새로고침 뒤 미관측이어도 「작업 준비 중」으로 돌아가지 않는다`, async ({ page }) => {
+    test.setTimeout(40_000);
+    await openN4(page, { ...spec.keys, ...storedProgress('v3', 0, 39) }, NOT_STARTED);
+    await expect(logStatus(page)).toHaveText('번역 처리 중');
+    await page.waitForTimeout(2_500);
+    await expect(logStatus(page)).not.toHaveText('작업 준비 중');
+  });
+}
