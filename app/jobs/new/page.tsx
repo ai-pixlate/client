@@ -1297,8 +1297,9 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                     선택하기는 전체 트리를 연다. 값은 창의 [확인]으로만 바뀐다. */}
                 <div className="flex flex-col gap-1">
                   <FieldLabel required>카테고리</FieldLabel>
-                  {/* Figma Frame 62 — 행 폭 447(입력 323 · gap 16 · 버튼 108), 패널 content 474보다 좁다 */}
-                  <div className="flex w-[447px] max-w-full items-center gap-4">
+                  {/* 최신 Figma(1170:7877) — 행은 패널 안쪽 폭(474) 전체: 입력 flex-1(350) · gap 16 · 버튼 108. 버튼 오른쪽이 다른 입력칸과 맞는다
+                      (이전 Frame 62 의 447 은 PM 12-07 검수로 폐기) */}
+                  <div className="flex w-full items-center gap-4">
                     <div
                       data-testid="n1-category-field"
                       className="flex h-[39px] min-w-0 flex-1 items-center gap-2 rounded-[6px] border border-[#eaeaea] bg-white pr-[14px] pl-[14px] focus-within:border-[#ff6a38]"
@@ -1430,14 +1431,31 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                   <p className="text-[18px] leading-[normal] font-medium tracking-[-0.03em] text-[#171717]">
                     이미지 안에 여러 내용이 이어져 있나요?
                   </p>
-                  <div
-                    role="switch"
-                    aria-checked={false}
-                    aria-disabled="true"
-                    title="9월 MVP는 다중 섹션 이미지 유형만 지원합니다."
-                    className="flex h-5 w-9 shrink-0 cursor-not-allowed items-center rounded-full border border-[#eaeaea] bg-[#eaeaea] p-0.5"
-                  >
-                    <div className="size-4 rounded-full bg-white shadow-sm" />
+                  {/* 미지원 안내 — [다음] 막힘 안내와 같은 말풍선(Figma 1090:10048 패턴 · TooltipArrow)을 hover·키보드 초점에 보인다.
+                      이전의 브라우저 기본 title 은 늦게·작게 떠 안내로 알아보기 어려웠다(PM 12-07). 값은 바꿀 수 없고 다중 섹션으로 분석한다 */}
+                  <div className="group relative flex shrink-0">
+                    <div
+                      role="switch"
+                      tabIndex={0}
+                      aria-checked={false}
+                      aria-disabled="true"
+                      aria-label="이미지 안에 여러 내용이 이어져 있나요?"
+                      aria-describedby="n1-image-type-tooltip"
+                      data-testid="n1-image-type-switch"
+                      className="flex h-5 w-9 shrink-0 cursor-not-allowed items-center rounded-full border border-[#eaeaea] bg-[#eaeaea] p-0.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#ff6a38]"
+                    >
+                      <div className="size-4 rounded-full bg-white shadow-sm" />
+                    </div>
+                    <div
+                      id="n1-image-type-tooltip"
+                      role="tooltip"
+                      data-testid="n1-image-type-tooltip"
+                      className="invisible absolute bottom-[calc(100%+8px)] left-1/2 z-10 flex w-max -translate-x-1/2 flex-col items-center gap-1 rounded-[8px] whitespace-nowrap border border-[#ff6a38] bg-white px-4 py-2.5 text-center text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#ff6a38] group-focus-within:visible group-hover:visible"
+                    >
+                      <p>아직 지원하지 않는 기능입니다.</p>
+                      <p>지금은 여러 내용이 이어진 이미지로 분석합니다.</p>
+                      <TooltipArrow className="left-1/2 -translate-x-1/2" />
+                    </div>
                   </div>
                   <span className="self-start text-[18px] leading-[normal] font-medium tracking-[-0.03em] text-[#ff6a38]">*</span>
                 </div>
@@ -1538,7 +1556,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                 2026-11-30 디자인 결정으로 패널이 y72 에서 시작하고 높이 795 는 그대로라 패널 ↔ 동의 간격이 16 → 40 이 됐다.
                 Checkbox / Compact(1063:5156) 18px 박스, Checked는 orange border + check. */}
             <label className="mt-10 flex shrink-0 cursor-pointer items-center gap-3" data-testid="n1-consent">
-              {/* 필수 * — Figma(525:3023): Checkbox x1344·y913, * x1363·y909(8×19, Pretendard Regular 16 · -3%). checkbox ↔ 문구 gap 12. 체크박스 바로 오른쪽 위의 별도 표시다.
+              {/* 필수 * — Figma(525:3023): Checkbox x1344·y907(28 높이), * x1363·y903(8×19, Pretendard Regular 16 · -3%). checkbox ↔ 문구 gap 12. 체크박스 바로 오른쪽 위의 별도 표시다.
                   별표는 시각 보조라 aria-hidden이고, 필수 여부는 input의 aria-required와 sr-only 문구로 전달한다. */}
               <span className="relative flex size-5 shrink-0 items-center justify-center">
                 <input
@@ -1554,7 +1572,7 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                 <span
                   aria-hidden="true"
                   data-testid="n1-consent-required-mark"
-                  className="pointer-events-none absolute top-[-4px] left-[19px] h-[19px] w-2 text-[16px] leading-[normal] font-normal tracking-[-0.03em] text-[#ff6a38]"
+                  className="pointer-events-none absolute top-[-8px] left-[19px] h-[19px] w-2 text-[16px] leading-[normal] font-normal tracking-[-0.03em] text-[#ff6a38]"
                 >
                   *
                 </span>

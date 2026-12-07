@@ -6,8 +6,8 @@ import { reachN3 } from './helpers/reach-n3';
 
 // ─────────────────────────────────────────────────────────────────
 // N3 섹션 확인 — Figma 1759:11529(공통 작업 헤더 도입 뒤) 좌표 · 반응형.
-// 1920×1080: 헤더 0/0/1920/72 · 진행 단계 48/96/44/924 · 왼쪽 묶음 262/96/832/924(이미지 404×924 · gap 24 · 상세 690/96/404/863,
-// 상세 버튼 698/902/384/45) · 목록 1112/72/688/891(작업 정보 x28 · y24 · h28, 첫 카드 y136) · [이대로 진행] 1112/975/688/45.
+// 1920×1080: 헤더 0/0/1920/72 · 진행 단계 48/96/44/924 · 왼쪽 묶음 262/72/832/891(최종 Figma · 이미지 404×891 · gap 24 · 상세 690/72/404/863,
+// 상세 버튼 698/878/384/45) · 목록 1112/72/688/891(작업 정보 x28 · y24 · h28, 첫 카드 y136) · [이대로 진행] 1112/975/688/45.
 // 1728·1512·1440·1280: [이미지 | 상세] [목록 + CTA] 가로 구조 · 가로 넘침 없음 · CTA·상세 버튼이 창 안 · 이미지 원본 비율 ·
 // 목록과 상세는 각자 세로 스크롤. 서버 응답 모양은 Mock 응답을 브라우저 fetch 에서 바꿔 만든다(Mock 자체는 그대로).
 // ─────────────────────────────────────────────────────────────────
@@ -106,11 +106,12 @@ test('1920×1080 — 최신 Figma 좌표와 같다(±1px)', async ({ page }) => 
   nearBox(await box(page, 'job-header'), [0, 0, 1920, 72], 'header');
   const rail = (await page.getByRole('navigation', { name: '작업 진행 단계' }).boundingBox())!;
   nearBox(rail, [48, 96, 44, 924], 'rail');
-  nearBox(await box(page, 'n3-left-group'), [262, 96, 832, 924], 'left group');
-  nearBox(await box(page, 'n3-section-image'), [262, 96, 404, 924], 'image');
-  nearBox(await box(page, 'n3-detail-panel'), [690, 96, 404, 863], 'detail');
-  nearBox(await box(page, 'n3-detail-title'), [690, 96, 404, 24], 'detail title');
-  nearBox(await box(page, 'n3-detail-action'), [698, 902, 384, 45], 'detail action');
+  // 최종 Figma(Frame 951 · 948) — 왼쪽 묶음은 목록 패널과 같은 y72 에서 시작한다(PM 12-07, 이전 y96 폐기)
+  nearBox(await box(page, 'n3-left-group'), [262, 72, 832, 891], 'left group');
+  nearBox(await box(page, 'n3-section-image'), [262, 72, 404, 891], 'image');
+  nearBox(await box(page, 'n3-detail-panel'), [690, 72, 404, 863], 'detail');
+  nearBox(await box(page, 'n3-detail-title'), [690, 72, 404, 24], 'detail title');
+  nearBox(await box(page, 'n3-detail-action'), [698, 878, 384, 45], 'detail action');
   nearBox(await box(page, 'n3-section-list'), [1112, 72, 688, 891], 'list');
   const meta = await box(page, 'n3-job-meta');
   near(meta.x, 1140, 'meta x');
@@ -262,4 +263,64 @@ test.describe('1280×720 — 데이터 상태', () => {
     await expect(page.getByRole('navigation', { name: '작업 진행 단계' }).locator('[aria-current="step"]')).toContainText('번역 중', { timeout: 20_000 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
+});
+
+test('세로로 긴 이미지 — 마우스를 올린 채 휠로 이미지 칸만 스크롤하고, 그동안만 기존 얇은 스크롤바가 보인다', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openN3(page, { bbox: { x: 0, y: 0, w: 300, h: 1300 } });
+  const column = page.getByTestId('n3-section-image');
+  await expect(column).toHaveClass(/pix-hover-scroll/);
+  const thumb = () => column.evaluate((el) => getComputedStyle(el).getPropertyValue('--pix-hover-scrollbar-thumb').trim());
+  await page.mouse.move(10, 600);
+  expect(await thumb()).not.toBe('#999');
+  const b = (await column.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + 200);
+  expect(await thumb()).toBe('#999');
+  const listTop = await page.getByTestId('n3-section-list').evaluate((el) => el.scrollTop);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => column.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  // 끝까지 내려도 목록 · 화면으로 넘기지 않는다
+  await page.mouse.wheel(0, 5000);
+  await expect.poll(() => column.evaluate((el) => Math.round(el.scrollTop + el.clientHeight - el.scrollHeight))).toBe(0);
+  expect(await page.getByTestId('n3-section-list').evaluate((el) => el.scrollTop)).toBe(listTop);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('짧은 이미지는 스크롤바 자리를 두지 않아 폭 404 를 그대로 채운다', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openN3(page, { bbox: { x: 0, y: 0, w: 1000, h: 120 } });
+  const column = page.getByTestId('n3-section-image');
+  const crop = (await column.locator('img').locator('..').boundingBox())!;
+  near(crop.width, 404, 'crop width');
+});
+
+test('판정 상세 — 상태 칩 · 판정 배지 · 「걸린 판정이 없어요」가 제목과 같은 왼쪽 세로 기준선이다', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openN3(page, {}, 'n3-card-variants');
+  const titleX = (await box(page, 'n3-detail-title')).x;
+  const cards = page.locator('[data-testid^="n3-section-card-"]');
+  let checkedChip = false;
+  let checkedBadge = false;
+  for (let i = 0; i < (await cards.count()); i++) {
+    await cards.nth(i).click({ position: { x: 300, y: 40 } });
+    await page.waitForTimeout(200);
+    const flow = page.getByTestId('n3-detail-flow');
+    const chip = page.locator('[data-testid="n3-detail-chip"], [data-testid="n3-verdict-judge-failed"]');
+    if (await chip.count()) {
+      near((await chip.first().boundingBox())!.x, titleX, `card ${i} chip x`);
+      checkedChip = true;
+    }
+    const badges = flow.locator('.rounded-\\[6px\\]');
+    for (let k = 0; k < (await badges.count()); k++) {
+      near((await badges.nth(k).boundingBox())!.x, titleX, `card ${i} badge ${k} x`);
+      checkedBadge = true;
+    }
+    const empty = page.getByTestId('n3-verdict-empty');
+    if (await empty.count()) near((await empty.boundingBox())!.x, titleX, `card ${i} empty x`);
+  }
+  expect(checkedChip && checkedBadge).toBe(true);
+  // 버튼은 Figma 자리(본문 pl8 · 폭 384) 그대로다
+  const action = await box(page, 'n3-detail-action');
+  near(action.x - titleX, 8, 'action inset');
+  near(action.width, 384, 'action width');
 });

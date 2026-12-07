@@ -24,7 +24,8 @@ function recordWrites(page: Page) {
 
 test.describe('N3 배치', () => {
   // Figma 1759:11529(헤더 도입 뒤) — 목록 1112/72/688/891 · gap 12 · CTA 1112/975/688/45(아래 끝 1020).
-  // 왼쪽 묶음 262/96/832/924 — 이미지 404×924 는 CTA 아래 끝까지, 판정 상세 404×863(상세 버튼 698/902/384/45).
+  // 왼쪽 묶음 262/72/832/891(최종 Figma · PM 12-07) — 이미지 404×891 은 목록과 같은 y72 에서 CTA 아래 끝보다 57 위까지,
+  // 판정 상세 404×863(상세 버튼 698/878/384/45).
   // 좌표 전체와 1280 · 데이터 상태별 검증은 e2e/n3-responsive.spec.ts 가 맡는다.
   test('1920×1080 — Figma 수치와 같다', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
@@ -46,12 +47,12 @@ test.describe('N3 배치', () => {
     near(list.y + list.height + 12, cta.y, 'list + 12');
     near(cta.y + cta.height, 1020, 'cta bottom');
     near(image.x, 262, 'image x');
-    near(image.y, 96, 'image y');
+    near(image.y, 72, 'image y');
     near(image.width, 404, 'image w');
-    near(image.height, 924, 'image h');
-    near(image.y + image.height, cta.y + cta.height, 'image 아래 끝 = CTA 아래 끝');
+    near(image.height, 891, 'image h');
+    near(image.y + image.height, cta.y + cta.height - 57, 'image 아래 끝 = CTA 아래 끝 − 57');
     near(action.x, 698, 'detail action x');
-    near(action.y, 902, 'detail action y');
+    near(action.y, 878, 'detail action y');
     near(action.width, 384, 'detail action w');
   });
 
@@ -63,9 +64,9 @@ test.describe('N3 배치', () => {
       const cta = await box(page, 'n3-proceed');
       const image = await box(page, 'n3-section-image');
       const action = await box(page, 'n3-detail-action');
-      // 왼쪽 묶음은 목록보다 24 아래에서 시작해 CTA 아래 끝까지
-      expect(Math.abs(image.y - (list.y + 24))).toBeLessThanOrEqual(1);
-      expect(Math.abs(image.y + image.height - (cta.y + cta.height))).toBeLessThanOrEqual(1);
+      // 왼쪽 묶음은 목록과 같은 줄에서 시작해 CTA 아래 끝보다 57 위까지(최종 Figma)
+      expect(Math.abs(image.y - list.y)).toBeLessThanOrEqual(1);
+      expect(Math.abs(image.y + image.height - (cta.y + cta.height - 57))).toBeLessThanOrEqual(1);
       expect(image.x + image.width).toBeLessThan(list.x); // 이미지 | 상세 | 목록 가로 순서
       for (const b of [cta, action, image]) {
         expect(b.y + b.height).toBeLessThanOrEqual(height);

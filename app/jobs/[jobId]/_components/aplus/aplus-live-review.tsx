@@ -950,7 +950,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                             style={{ backgroundColor: 'rgba(112, 112, 112, 0.24)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
                           >
                             <div className="flex w-max flex-col items-stretch gap-3 rounded-[4px] bg-white px-7 pt-4 pb-3 leading-[normal]">
-                              <p className="text-center text-[20px] font-semibold tracking-[-0.4px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
+                              <p className="text-center text-[18px] font-medium tracking-[-0.54px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
                               <button
                                 type="button"
                                 data-testid={`aplus-live-module-restore-${r.review.slot}`}
@@ -1083,7 +1083,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           <div className="flex shrink-0 flex-col gap-1">
             {/* 저장 차단 안내 — 원본 규격 N5 와 같은 행. 필수 칸 공란(서버 저장값 기준)은 칸마다 한 줄 */}
             {(requiredEmptySaved.length > 0 || requiredMissing.length > 0) && (
-              <div data-testid="aplus-review-block-notice" role="status" className="mb-2 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
+              <div data-testid="aplus-review-block-notice" role="status" className="mb-2 pix-hover-scroll flex max-h-[68px] flex-col gap-1 leading-[normal]">
                 {requiredEmptySaved.map((r) => (
                   <div key={r.key} data-testid={`aplus-review-block-row-${r.key}`} className="flex items-center gap-4 text-[12px]">
                     <div className="flex shrink-0 items-center gap-3">

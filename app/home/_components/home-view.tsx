@@ -131,7 +131,17 @@ function HomeCheckFailed({ onRetry }: { onRetry: () => void }) {
  *   메인 문구 x92 y762 w540: 72 SemiBold −1.44 · 줄높이 85 / gap 16 / 18 Medium −0.54 #F5F5F5 → 아래 여백 111
  *   [로그인]·[회원가입]은 같은 G1(/login)이다 — 소셜 로그인이 가입을 겸하고 별도 가입 화면은 없다.
  * ------------------------------------------------------------------ */
+/** 랜딩 메인 이미지가 G1 이동 링크가 되기까지의 체류 시간(PM 12-07 — 5초 이상 머문 뒤에만, 자동 이동은 하지 않는다) */
+export const LANDING_HERO_LINK_DELAY_MS = 5000;
+
 function HomeLanding() {
+  // 진입 뒤 5초가 지나야 메인 이미지를 누를 수 있다. 그 전에는 링크를 그리지 않아 실수 클릭·키보드 초점이 생기지 않는다
+  const [heroLinkReady, setHeroLinkReady] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setHeroLinkReady(true), LANDING_HERO_LINK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   return (
     <main data-testid="home-landing" data-home-view="landing" className="relative h-screen min-h-[640px] w-full overflow-hidden bg-[#0a0a0a] text-white">
       <HomeHeroMedia kind="video" fallbackClassName="bg-[#0a0a0a]" />
@@ -153,7 +163,7 @@ function HomeLanding() {
         </nav>
       </header>
 
-      <div data-testid="home-landing-copy" className="absolute bottom-[111px] left-[92px] z-10 flex w-[540px] max-w-[calc(100%-184px)] flex-col gap-4">
+      <div data-testid="home-landing-copy" className="pointer-events-none absolute bottom-[111px] left-[92px] z-10 flex w-[540px] max-w-[calc(100%-184px)] flex-col gap-4">
         <h1 className="text-[72px] leading-[85px] font-semibold tracking-[-1.44px]">
           상세페이지를,
           <br />
@@ -163,7 +173,25 @@ function HomeLanding() {
           분석부터 번역, 검수까지. 새로운 시장으로 향하는 가장 정교한 방법.
         </p>
       </div>
+      {/* 읽기·Tab 순서는 [로그인]·[회원가입] 다음이다. 그리는 층은 z-[1] 이라 헤더·문구 아래에 깔린다 */}
+      {heroLinkReady && <HeroLink href="/login" testId="home-landing-hero-link" label="로그인 화면으로 이동" />}
     </main>
+  );
+}
+
+/**
+ * 메인 이미지 전체를 덮는 이동 링크(랜딩 → G1 · H0 배너 → M0). 이미지 자체는 장식이라 링크 이름(aria-label)으로 목적지를 알린다.
+ * 누를 수 있다는 표시는 기존 패턴만 쓴다 — 손가락 커서, hover 시 이미지를 10% 어둡게(기존 버튼 hover:opacity-90 과 같은 정도), 키보드 초점은
+ * 랜딩 헤더 링크와 같은 흰 바깥선을 이미지 안쪽에 그린다(배너 바깥이 잘리지 않게). 헤더·문구는 링크보다 위(z-10)에 있고 문구는 클릭을 통과시킨다.
+ */
+function HeroLink({ href, testId, label }: { href: string; testId: string; label: string }) {
+  return (
+    <Link
+      href={href}
+      aria-label={label}
+      data-testid={testId}
+      className="absolute inset-0 z-[1] cursor-pointer transition-colors duration-150 hover:bg-black/10 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white motion-reduce:transition-none"
+    />
   );
 }
 
@@ -177,9 +205,11 @@ function HomeWorkspace({ view, brands }: { view: Exclude<HomeViewKind, 'landing'
 
       <main className="flex flex-col gap-[60px] px-[60px]">
         {/* 배너(1776:4858) 1800×488 · 메인 문구(1772:13593) 배너 왼쪽 54 · 아래 72 */}
+        {/* 배너 이미지를 누르면 기존 브랜드 관리(M0)로 간다(PM 12-07). 문구는 링크 밖 제목으로 두고 누르는 동작만 이미지 전체에 둔다 */}
         <section data-testid="home-banner" aria-labelledby="home-banner-title" className="relative h-[488px] w-full overflow-hidden">
           <HomeHeroMedia kind="image" fallbackClassName="bg-[#171717]" />
-          <div className="absolute bottom-[72px] left-[54px] z-10 flex max-w-[calc(100%-108px)] flex-col gap-3 text-white">
+          <HeroLink href={BRAND_SELECT_PATH} testId="home-banner-link" label="브랜드 관리로 이동" />
+          <div className="pointer-events-none absolute bottom-[72px] left-[54px] z-10 flex max-w-[calc(100%-108px)] flex-col gap-3 text-white">
             <h1 id="home-banner-title" className="text-[48px] leading-[60px] font-semibold">
               상세페이지를,
               <br />
