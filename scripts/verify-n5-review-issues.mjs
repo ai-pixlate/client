@@ -82,7 +82,7 @@ console.log('\n규제 판정 유형(regulationVerdict) — 칩은 유형별, 확
   const byReason = toSignalBadges([{ code: 'prohibited_expression', reason: '조건부로만 허용되는 표현입니다' }]);
   check('reason 문자열로 유형을 추측하지 않는다', byReason[0].label === '규제 경고');
   const other = toSignalBadges([{ code: 'mandatory_term_unapplied', regulationVerdict: 'regulated' }]);
-  check('다른 신호 코드는 기존 라벨 그대로', other[0].label === '필수 문구 누락' && other[0].regulationVerdict === null);
+  check('다른 신호 코드는 기존 라벨 그대로', other[0].label === '필수 용어 누락' && other[0].regulationVerdict === null);
   const dup = toSignalBadges([
     { code: 'prohibited_expression', reason: '같은 사유', regulationVerdict: 'regulated' },
     { code: 'prohibited_expression', reason: '같은 사유', regulationVerdict: 'regulated' },

@@ -4,6 +4,7 @@ import { APLUS_SLOT_C1_RELEASED } from '@/lib/aplus/live-release';
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
 import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
+import { enableN5OverlapJudgement } from './helpers/n5-overlap-switch';
 
 // ─────────────────────────────────────────────────────────────────
 // A+ 1.2.0 실사용 연결 — Mock 검증(실서버 동작을 보증하지 않는다).
@@ -12,6 +13,8 @@ import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 // ─────────────────────────────────────────────────────────────────
 
 test.use({ viewport: { width: 1920, height: 1080 } });
+// 겹침 판정은 v1.2.0 운영에서 꺼져 있다(lib/n5/overlap-release.ts) — 이 spec 은 A+ 확정 확인창의 겹침 항목도 보므로 Mock 스위치를 켠다
+test.beforeEach(({ page }) => enableN5OverlapJudgement(page));
 
 const LIVE_KEY = 'pixlate:test:aplus-live';
 const CONFIRM_KEY = 'pixlate:test:aplus-live-confirm';

@@ -58,7 +58,7 @@ type SellerSignalCode = (typeof SELLER_SIGNAL_CODES)[number];
 
 export const SIGNAL_LABELS: Record<SellerSignalCode, string> = {
   prohibited_expression: '금지 표현',
-  mandatory_term_unapplied: '필수 문구 누락',
+  mandatory_term_unapplied: '필수 용어 누락',
   translation_failed: '번역 실패',
   empty_block: '원문 없음',
   logo_match_failed: '로고 인식 실패',

@@ -217,5 +217,22 @@ console.log('\n[12-07] 저장 입력 연결 · 판정 입력 지문');
   check('입력 지문을 붙인 key 도 같은 시도로 본다(판정 중으로 되돌리지 않는다)', !isN5FitSignalUnsettled({ kind: 'completed', attempt: 9 }, `${sig}#${n5FitInputKey([bound])}`));
 }
 
+console.log('\n[12-08] 겹침 판정 임시 비활성(overlap=false · lib/n5/overlap-release.ts)');
+{
+  const box = (y, h) => ({ x: 10, y, width: 200, height: h });
+  const ink = (top, bottom) => ({ left: 12, top, right: 180, bottom });
+  const input = [
+    { id: 1, overflow: true, savedBox: box(10, 40), judgeBox: box(10, 70), ink: ink(12, 60) },
+    { id: 2, overflow: false, savedBox: box(60, 40), judgeBox: box(60, 40), ink: ink(62, 98) },
+    { id: 5, overflow: false, savedBox: box(400, 40), judgeBox: box(400, 120), ink: ink(402, 500.1) },
+  ];
+  const on = judgeN5FitSection(input, { width: 300, height: 500 }, 100, { width: 300, height: 700 });
+  const off = judgeN5FitSection(input, { width: 300, height: 500 }, 100, { width: 300, height: 700 }, { overlap: false });
+  check('켜짐(기본) → 같은 입력에서 겹침이 잡힌다(1 ↔ 2)', on.get(1).issues.includes('overlap') && on.get(2).issues.includes('overlap'));
+  check('꺼짐 → 겹침 없음 · 상대 없음 · unknown 에도 넣지 않는다', [1, 2, 5].every((id) => !off.get(id).issues.includes('overlap') && off.get(id).overlapWith.length === 0 && !off.get(id).unknown.includes('overlap')));
+  check('꺼짐이어도 넘침 · 이미지 경계 이탈은 그대로', off.get(1).issues.includes('overflow') && off.get(5).issues.includes('image-boundary'));
+  check('꺼짐 → 칸 표시가 겹침이 되지 않는다', n5FitDisplay({ issues: off.get(2).issues, overflowing: false, fontScale: 1 }) !== 'overlap');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

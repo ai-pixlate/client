@@ -61,6 +61,14 @@ test('API-MOCK-1 — 서버 ID 모듈·칸 렌더 · 다중 출처 /blocks 연�
   await page.getByTestId(`aplus-review-source-toggle-${head}-1`).click();
   await expect(page.getByTestId(`aplus-review-source-detail-${head}-1`)).toContainText('Results beyond specialized skin treatments');
   await expect(page.getByTestId(`aplus-review-source-signals-${head}-1`)).toContainText('금지 표현');
+  // 번역근거 자리에 규제 검사 근거(signals reason · basisArticle)를 넣지 않는다 — /blocks 에 번역근거 필드가 없어 비워 둔다(v1.2.0 QA 12-08)
+  const detail1 = page.getByTestId(`aplus-review-source-detail-${head}-1`);
+  await expect(detail1).toContainText('번역근거');
+  await expect(detail1).not.toContainText('Mock 예시 — 원문 블록 판정 표시 확인용');
+  await expect(detail1).not.toContainText('Mock 조문 표시');
+  await expect(page.getByTestId(`aplus-review-evidence-link-${head}-1`)).toHaveCount(0);
+  // 최초 번역근거가 없으면 원본 규격 N5 와 같이 「—」
+  await expect(page.getByTestId(`aplus-review-evidence-${head}-1`)).toHaveText('—');
   // /blocks 에 없는 블록 — 원문을 지어내지 않는다
   const missing = page.getByTestId(`aplus-review-source-${KEY('mod-mock-201', 'ts-mock-2004')}-0`);
   await expect(missing).toHaveAttribute('data-source-status', 'missing');
