@@ -9,6 +9,7 @@ import {
   areAllSectionsExcluded,
   buildAcknowledgedWarnings,
   getSignalRows,
+  isLlmUncheckable,
   getTranslationFailure,
   getBlockSourceState,
   isBlockOverflowing,
@@ -452,7 +453,7 @@ function TranslationEditor({
   // (PRD v3.6.6 F-CFM-02 「번역문 저장이 실패하면 칸에 입력한 글자를 남긴 채 「저장하지 않은 수정」으로 두고 실패를 안내한다」)
   const showUnsaved = isDirty && !isSaving;
   // 지금 보이는 검사 결과(금지 표현 등 signal·검사 실패)는 입력 중인 초안이 아니라 마지막 저장값의 서버 결과다 — 그 기준을 함께 알린다
-  const hasServerChecks = taskFailures.verifyFailed || getSignalRows(block.badges).length > 0;
+  const hasServerChecks = taskFailures.verifyFailed || taskFailures.llmVerifyFailed || getSignalRows(block.badges).length > 0;
   // 인식 실패(empty_block + 원문 없음) — 원문이 없어 번역문 칸에 입력할 수 없다(PL-26). 섹션 제외로 정리한다
   const recognitionFailed = getBlockSourceState(block)?.kind === 'recognition-failed';
   // 조판 상태는 마지막 서버 결과다 — 입력 중에는 바꾸지 않고 [확인] 저장 뒤 새 결과가 오면 바뀐다
@@ -468,8 +469,12 @@ function TranslationEditor({
   const autoAdjusted = fitDisplay === 'shrunk';
   // 일반 넘침(박스 안에서 글이 넘침)은 셀 상태로 보이지 않는다(팀 QA 결정 · 2961d7a · PM 12-02 #52 리뷰로 재확인 — PRD v3.6.7 에서 정리).
   // 넘침 값(overflowing)은 그대로 둔다 — 서버 overflow 처리 · 글자 축소 안내 판단 · 확정 확인 정책은 바꾸지 않는다
+  // 「⚠ 검사하지 못했습니다」 — 규칙 검사 실패 · LLM 판정 실패(llmCheck failed) · LLM 판정 불가(근거 · 문맥 부족). 같은 블록이면 한 번만
+  const verifyFailedAny = taskFailures.verifyFailed || taskFailures.llmVerifyFailed || block.badges.some(isLlmUncheckable);
+  // 「확인 중」 — 규칙 check · LLM llmCheck 중 하나라도 진행 중(두 상태는 독립 — inputKey 를 비교하지 않는다). 같은 블록이면 한 번만
+  const checkInProgressAny = taskFailures.checkState === 'in_progress' || taskFailures.llmCheckState === 'in_progress';
   const hasFailureMessage =
-    translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || imageBoundary || overlapping;
+    translationFailure != null || recognitionFailed || verifyFailedAny || previewFailure != null || imageBoundary || overlapping;
   const isReadOnly = editSession.isFinalizing || isSectionExcluded || recognitionFailed;
 
   // 배치(위치 · 폭 · 글자 크기)만 바꾼 경우에도 [확인]으로 저장한다(12-07 Job 107 — 경계 이탈로 [저장하러 가기]가 꺼져 있으면
@@ -561,7 +566,7 @@ function TranslationEditor({
               <div data-testid={`n5-block-failures-${block.id}`} className="flex flex-col gap-1">
                 {translationFailure && <CellFailureMessage kind="translate" />}
                 {recognitionFailed && <CellFailureMessage kind="recognition" />}
-                {taskFailures.verifyFailed && <CellFailureMessage kind="verify" />}
+                {verifyFailedAny && <CellFailureMessage kind="verify" />}
                 {previewFailure && (
                   <>
                     <CellFailureMessage kind="preview" />
@@ -577,7 +582,7 @@ function TranslationEditor({
             )}
             {/* 자리 맞춤 판정 중(Figma 1702:11510 「확인 중」) — 이 블록 섹션의 새 입력 렌더 · 측정이 끝날 때까지. 이전 판정 표시는 그대로 둔다.
                 규칙 검사 진행(아래 같은 모양)과 같은 블록이면 한 번만 보인다 */}
-            {fitJudging && taskFailures.checkState !== 'in_progress' && (
+            {fitJudging && !checkInProgressAny && (
               <span
                 role="status"
                 data-testid={`n5-block-fit-judging-${block.id}`}
@@ -592,7 +597,7 @@ function TranslationEditor({
             )}
             {isRerendering && isTranslationRerender && <span className="text-[12px] leading-[normal] text-[#999]">재렌더링 중…</span>}
             {/* 규칙 검사 진행(BlockCheck) — Figma 1702:11510 「확인 중」(회색 · 원형 진행). 실패는 위 「검사하지 못했습니다」 */}
-            {taskFailures.checkState === 'in_progress' && (
+            {checkInProgressAny && (
               <span
                 data-testid={`n5-block-check-${block.id}`}
                 data-check-state="in_progress"
@@ -602,7 +607,7 @@ function TranslationEditor({
                 확인 중
               </span>
             )}
-            {(taskFailures.checkState === 'missing' || taskFailures.checkState === 'outdated') && (
+            {!checkInProgressAny && (taskFailures.checkState === 'missing' || taskFailures.checkState === 'outdated') && (
               <span data-testid={`n5-block-check-${block.id}`} data-check-state={taskFailures.checkState} className="text-[12px] leading-[normal] text-[#999]">
                 검사 준비 중
               </span>
@@ -908,7 +913,7 @@ function groupBlocksBySection(
     );
 }
 
-const NO_TASK_FAILURES: BlockTaskFailures = { verifyFailed: false, checkState: null };
+const NO_TASK_FAILURES: BlockTaskFailures = { verifyFailed: false, checkState: null, llmCheckState: null, llmVerifyFailed: false };
 
 /**
  * 패널 자동 이동 요청(n5-view.tsx 소유) — selection 값과 별개인 일회성 이벤트다. seq 가 바뀔 때만 한 번 처리한다.
@@ -1068,11 +1073,13 @@ export function N5Panel({
     setReviewReturned(true);
   }, []);
   // 포함 섹션 블록의 규칙 검사가 진행 중(check.state=in_progress)이면 확정하지 않는다(confirmReview 「규칙 검사 연결」 — 버튼 비활성).
+  // LLM 규제 판정 진행 중(llmCheck.state=in_progress)도 같은 FE 정책으로 막는다(합의 FE 12-03 — 서버는 llmCheck 로 확정을 거절하지 않는다).
   // missing·outdated 는 버튼을 막지 않는다 — 확정 요청이 서버의 보조 복구 경로다(409 check_not_settled 로 답한다)
   const includedSectionIds = new Set(sections.filter((section) => section.bucket !== 'exclude').map((section) => section.id));
-  const checkingBlocks = blocks.filter(
-    (block) => includedSectionIds.has(block.sectionId) && blockTaskFailuresById.get(block.id)?.checkState === 'in_progress',
-  );
+  const checkingBlocks = blocks.filter((block) => {
+    const failures = blockTaskFailuresById.get(block.id);
+    return includedSectionIds.has(block.sectionId) && (failures?.checkState === 'in_progress' || failures?.llmCheckState === 'in_progress');
+  });
   const isCheckInProgress = checkingBlocks.length > 0;
   // 자리 맞춤 판정(F-CFM-09 ⑪⑫ · PM 2026-12-01) — 포함 섹션의 최신 입력 판정이 진행 중이면 비활성. 마지막 완료 판정에 이미지 경계 이탈이
   // 남은 블록이 있으면 확인으로도 넘길 수 없다. 완료 판정이 한 번도 없는 블록은 막지 않는다. 겹침 확인 항목은 문구 확정(PM · Figma) 뒤 연결한다

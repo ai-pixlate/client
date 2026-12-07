@@ -550,7 +550,7 @@ function FieldRow({
   // 공개 응답: 넘침은 서버 render.result.overflow[textSlotId] · 개발 fixture: FE 측정 진단
   const overflow = server ? server.overflow === true : diags.some((d) => d.code === 'text_overflow' || d.code === 'module_boundary');
   // 공개 응답: 칸 signals 는 check.state=settled 일 때만 최신 검사 결과로 보인다
-  const signals = server ? (server.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[]) : []) : (annotation?.translationSignals ?? []).map(toDevBadge);
+  const signals = server ? (server.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[], { ruleOnly: true }) : []) : (annotation?.translationSignals ?? []).map(toDevBadge);
   return (
     <li ref={registerRow} data-testid={`aplus-review-field-${field.key}`} data-selected={selected || undefined} className="relative flex scroll-mt-12 scroll-mb-[72px] flex-col gap-1">
       <div className="mb-1 flex items-center justify-between">
@@ -670,7 +670,7 @@ function FieldRow({
 
 /** 개발용 규제 표시 데이터 → 섹션 방식과 같은 배지 데이터 */
 function toDevBadge(s: AplusDevSignal): SignalBadge {
-  return { code: 'prohibited_expression', label: s.label, reason: s.reason, basisArticle: null, evidenceUrl: null, taskId: null, retryable: null, regulationVerdict: s.regulationVerdict };
+  return { code: 'prohibited_expression', label: s.label, reason: s.reason, basisArticle: null, evidenceUrl: null, taskId: null, retryable: null, regulationVerdict: s.regulationVerdict, judgment: null, undeterminedReason: null, judgmentReason: null, unverifiedConditions: [] };
 }
 
 type ReviewSource =

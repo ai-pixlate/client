@@ -272,8 +272,11 @@ export function N5View({ jobId }: { jobId: string }) {
   const channelSpecsQuery = useMasterChannelSpecsQuery();
   // 실패 상태 표시용. 받지 못해도 검수는 막지 않고 그 표시만 비워 둔다
   const reviewTasksQuery = useN5ReviewTasksQuery(jobId);
-  // 보이는 블록 중 규칙 검사가 진행 중(check.state=in_progress)이면 끝날 때까지 추적한다(use-n5-check-sync.ts)
-  const checkInProgress = (blocksQuery.data ?? []).some((block) => isN5VisibleBlock(block) && block.check?.state === 'in_progress');
+  // 보이는 블록 중 규칙 검사 또는 LLM 규제 판정이 진행 중(check · llmCheck state=in_progress)이면 끝날 때까지 추적한다(use-n5-check-sync.ts).
+  // 두 상태는 독립이다 — 어느 쪽이든 진행 중이면 같은 추적(verify 시도 · /blocks 재조회)으로 끝을 본다
+  const checkInProgress = (blocksQuery.data ?? []).some(
+    (block) => isN5VisibleBlock(block) && (block.check?.state === 'in_progress' || block.llmCheck?.state === 'in_progress'),
+  );
   useN5CheckSync(jobId, checkInProgress);
   const sectionDtoById = useN5SectionStatusQuery(jobId);
 
@@ -355,9 +358,11 @@ export function N5View({ jobId }: { jobId: string }) {
     ]),
   );
   // 검사 실패는 블록 check.state 가 정본이다 — raw /blocks 의 check 를 함께 넘긴다
+  // LLM 규제 판정 상태(llmCheck)도 같은 /blocks 값으로 따로 본다 — 규칙 check 와 섞지 않는다(합의 FE 12-03)
   const checkByBlockId = new Map(blocksQuery.data.map((block) => [block.id, block.check ?? null]));
+  const llmCheckByBlockId = new Map(blocksQuery.data.map((block) => [block.id, block.llmCheck ?? null]));
   const blockTaskFailuresById = new Map(
-    blocks.map((block) => [block.id, getBlockTaskFailures(checkByBlockId.get(block.id))]),
+    blocks.map((block) => [block.id, getBlockTaskFailures(checkByBlockId.get(block.id), llmCheckByBlockId.get(block.id))]),
   );
 
 

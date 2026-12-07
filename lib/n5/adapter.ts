@@ -76,6 +76,19 @@ export interface SignalBadge {
   retryable: boolean | null;
   /** prohibited_expression 의 판정 유형(regulated·conditional). 다른 코드·구분값 없는 기존 응답은 null */
   regulationVerdict: 'regulated' | 'conditional' | null;
+  /**
+   * LLM 축(ReviewSignal judgment · undeterminedReason · judgmentReason · unverifiedConditions — 합의 FE 12-03). 규칙 사유(reason)와 따로 두고 덮어쓰지 않는다.
+   * LLM 축이 없으면 null · 빈 배열. A+ 칸 자체 신호는 규칙 검사만 지원하므로 toSignalBadges(…, { ruleOnly: true }) 로 비운다.
+   */
+  judgment: 'risk' | 'undetermined' | null;
+  undeterminedReason: 'condition_unverifiable' | 'insufficient_evidence' | 'insufficient_context' | null;
+  judgmentReason: string | null;
+  unverifiedConditions: string[];
+}
+
+/** LLM 판정 불가(근거 · 문맥 부족) — 화면은 「⚠ 검사하지 못했습니다」(PM 12-02). 조건 확인 불가(condition_unverifiable)는 칩 + 미확인 조건이다 */
+export function isLlmUncheckable(badge: Pick<SignalBadge, 'judgment' | 'undeterminedReason'>): boolean {
+  return badge.judgment === 'undetermined' && (badge.undeterminedReason === 'insufficient_evidence' || badge.undeterminedReason === 'insufficient_context');
 }
 
 function regulationVerdictOf(signal: ApiReviewSignal): 'regulated' | 'conditional' | null {
@@ -88,7 +101,7 @@ function regulationVerdictOf(signal: ApiReviewSignal): 'regulated' | 'conditiona
  * ReviewSignal[] → 칩 데이터. 같은 code 라도 판정 유형이 다르면 각각 남긴다(덮어쓰거나 지우지 않는다).
  * 모든 값이 같은 신호가 두 번 오면 한 번만 둔다(같은 칩을 두 번 그리지 않는다).
  */
-export function toSignalBadges(signals: ApiReviewSignal[] | undefined): SignalBadge[] {
+export function toSignalBadges(signals: ApiReviewSignal[] | undefined, options: { ruleOnly?: boolean } = {}): SignalBadge[] {
   if (!signals) return [];
   const seen = new Set<string>();
   const badges: SignalBadge[] = [];
@@ -103,8 +116,14 @@ export function toSignalBadges(signals: ApiReviewSignal[] | undefined): SignalBa
       taskId: signal.taskId ?? null,
       retryable: signal.retryable ?? null,
       regulationVerdict,
+      judgment: options.ruleOnly ? null : (signal.judgment ?? null),
+      undeterminedReason: options.ruleOnly ? null : (signal.undeterminedReason ?? null),
+      judgmentReason: options.ruleOnly ? null : (signal.judgmentReason ?? null),
+      unverifiedConditions: options.ruleOnly ? [] : (signal.unverifiedConditions ?? []).filter((c) => typeof c === 'string' && c.trim() !== ''),
     };
-    const key = JSON.stringify([badge.code, badge.regulationVerdict, badge.reason, badge.basisArticle, badge.evidenceUrl, badge.taskId, badge.retryable]);
+    // LLM 축만 있는 신호를 규칙 전용으로 읽으면 남는 것이 없다 — 빈 칩을 만들지 않는다
+    if (options.ruleOnly && signal.code === 'prohibited_expression' && signal.judgment != null && signal.reason == null && signal.basisArticle == null && signal.evidenceUrl == null) continue;
+    const key = JSON.stringify([badge.code, badge.regulationVerdict, badge.reason, badge.basisArticle, badge.evidenceUrl, badge.taskId, badge.retryable, badge.judgment, badge.undeterminedReason, badge.judgmentReason, badge.unverifiedConditions]);
     if (seen.has(key)) continue;
     seen.add(key);
     badges.push(badge);
@@ -158,7 +177,13 @@ const HIDDEN_SIGNAL_CODES: ReadonlySet<ApiSignalCode> = new Set<ApiSignalCode>([
 
 /** 번역문 경고(블록 칩 + 사유 한 줄) — 셀 상태(번역 실패·넘침)와 원문 쪽 신호는 뺀다 */
 export function getSignalRows(badges: SignalBadge[]): SignalBadge[] {
-  return badges.filter((badge) => !CELL_SIGNAL_CODES.has(badge.code) && !SOURCE_SIGNAL_CODES.has(badge.code));
+  return badges.filter(
+    (badge) =>
+      !CELL_SIGNAL_CODES.has(badge.code) &&
+      !SOURCE_SIGNAL_CODES.has(badge.code) &&
+      // LLM 판정 불가(근거 · 문맥 부족)만 있는 신호는 칩이 아니라 칸의 「⚠ 검사하지 못했습니다」로 보인다 — 규칙 축 내용이 함께 있으면 칩은 남긴다
+      !(isLlmUncheckable(badge) && !badge.reason && !badge.basisArticle && !badge.evidenceUrl),
+  );
 }
 
 /**
@@ -230,6 +255,13 @@ export interface BlockTaskFailures {
    * failed = 「검사하지 못했습니다」(확정 통과) / settled = 결과(signals). 검사 대상 밖·키 없음 = null
    */
   checkState: N5CheckState | null;
+  /**
+   * LLM 규제 판정 상태(TextBlock.llmCheck.state — 규칙 check 와 같은 모양 · 독립, 합의 FE 12-03). 두 inputKey 를 비교하지 않는다.
+   * in_progress = 「확인 중」 · [저장하러 가기] 비활성(FE 정책 — 서버는 확정을 막지 않는다) / failed = 「⚠ 검사하지 못했습니다」. 없으면 null
+   */
+  llmCheckState: N5CheckState | null;
+  /** LLM 판정 실패(llmCheck.state=failed) */
+  llmVerifyFailed: boolean;
 }
 
 /**
@@ -240,10 +272,15 @@ export interface BlockTaskFailures {
  *   새로고침 뒤에는 /preview 의 섹션 시도(update-failed)로 섹션 안내에 보인다(buildSectionStatus previewUpdateRetry)
  * @param check 이 블록의 /blocks `check`(BlockCheck)
  */
-export function getBlockTaskFailures(check?: { state?: N5CheckState | null } | null): BlockTaskFailures {
+export function getBlockTaskFailures(
+  check?: { state?: N5CheckState | null } | null,
+  llmCheck?: { state?: N5CheckState | null } | null,
+): BlockTaskFailures {
   return {
     verifyFailed: check?.state === 'failed',
     checkState: check?.state ?? null,
+    llmCheckState: llmCheck?.state ?? null,
+    llmVerifyFailed: llmCheck?.state === 'failed',
   };
 }
 

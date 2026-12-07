@@ -1216,7 +1216,8 @@ function LiveFieldRow({
 }) {
   const server = field.server;
   // 칸 signals 는 check.state=settled 일 때만 최신 판정으로 보인다(지금 서버는 늘 빈 배열)
-  const badges = server?.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[]) : [];
+  // A+ 칸 자체의 검사 신호는 규칙 검사만 지원한다(BE 12-08) — LLM 축은 읽지 않는다
+  const badges = server?.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[], { ruleOnly: true }) : [];
   return (
     <li ref={registerRow} data-testid={`aplus-review-field-${field.key}`} data-selected={selected || undefined} className="relative flex scroll-mt-12 scroll-mb-[72px] flex-col gap-1">
       <div className="mb-1 flex items-center justify-between">
