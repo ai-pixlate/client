@@ -1083,7 +1083,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           <div className="flex shrink-0 flex-col gap-1">
             {/* 저장 차단 안내 — 원본 규격 N5 와 같은 행. 필수 칸 공란(서버 저장값 기준)은 칸마다 한 줄 */}
             {(requiredEmptySaved.length > 0 || requiredMissing.length > 0) && (
-              <div data-testid="aplus-review-block-notice" role="status" className="mb-2 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
+              <div data-testid="aplus-review-block-notice" role="status" className="mb-2 pix-hover-scroll flex max-h-[68px] flex-col gap-1 leading-[normal]">
                 {requiredEmptySaved.map((r) => (
                   <div key={r.key} data-testid={`aplus-review-block-row-${r.key}`} className="flex items-center gap-4 text-[12px]">
                     <div className="flex shrink-0 items-center gap-3">

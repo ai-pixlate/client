@@ -1583,7 +1583,8 @@ export function N5Panel({
         {!confirmError && !allSectionsExcluded && (isCheckInProgress || isFitJudging || fitBoundaryBlocks.length > 0 || returnedIssueRows.length > 0) && (
           // Figma 1702:11583 「저장 차단 안내」 — 행 간격 4 · 버튼 위 12. 위치(12 Light #707070, 44) · 상태(12 Regular #FF6A38, 120) · 안내(12 Light #171717)
           // 검사 중(버튼 비활성) 줄과 확인창에서 돌아온 뒤 남은 확인 항목 줄을 함께 둔다. 스크롤 패널 밖(버튼 바로 위)이라 목록에 밀려 가려지지 않는다
-          <div data-testid="n5-confirm-check-notice" role="status" className="mb-3 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
+          // 줄이 많으면 높이 68 안에서만 스크롤한다 — 마우스를 올린 동안 기존 얇은 스크롤바(pix-hover-scroll)를 보이고 버튼·화면을 밀거나 가리지 않는다(PM 12-07)
+          <div data-testid="n5-confirm-check-notice" role="status" className="mb-3 pix-hover-scroll flex max-h-[68px] flex-col gap-1 leading-[normal]">
             {checkingBlocks.map((block) => (
               <div key={block.id} data-testid={`n5-confirm-block-row-${block.id}`} className="flex items-center gap-4 text-[12px]">
                 <div className="flex shrink-0 items-center gap-3">
