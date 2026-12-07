@@ -1,3 +1,4 @@
+import { createMockIdempotencyStore, mockRequestFingerprint } from '@/lib/mock-api/idempotency-store';
 import { http, HttpResponse, passthrough } from 'msw';
 
 import type {
@@ -23,13 +24,17 @@ import {
   applyN3CardVariant,
   applyN5CleanBlock,
   applyN5ErrorBlocks,
+  applyN5BoundaryDeadlockBlock,
   applyN5OverlapBlock,
   getN5ErrorFailedItems,
   n5ErrorTranslationRecovered,
   getProcessingErrorScenarioStep,
   isN3CardVariantsScenario,
+  isN3ChannelPolicyScenario,
+  applyN3ChannelPolicyVariant,
   isN5CleanScenario,
   isN5ErrorScenario,
+  isN5BoundaryDeadlockScenario,
   isN5OverlapScenario,
   n5ErrorRestoredSectionDetail,
   n5ErrorRestoredSectionListItem,
@@ -60,6 +65,7 @@ import {
 import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 import { authHandlers } from './auth-handlers';
 import { m2BrandHandlers } from './m2-brand-handlers';
+import { aplusLiveHandlers, mockAplusChannelRejection, mockAplusChannelRow, mockAplusConfirmRejection, mockAplusDeliverables, mockAplusJobOverride } from './aplus-live-handlers';
 import type { ApiJob, ApiJobAsyncTaskItem, ApiTextBlock } from '@/lib/api/n5-schema';
 import type { ApiAcceptedTask, ApiAnalysisProgress, ApiJobPatch, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
 import type {
@@ -107,6 +113,59 @@ const sectionState = new Map<string, {
  */
 let n5PreviewSectionState: MockN5PreviewSection[] = mockN5PreviewSections.map((s) => ({ ...s }));
 
+/**
+ * 섹션 revision(N3 fixture 1~5 · N5 프리뷰 501~505 공용, 시작 1) — 섹션 PATCH 가 실제로 바꿀 때만 +1(같은 상태 요청은 그대로).
+ * GET /sections · /preview 와 PATCH 응답이 같은 값을 낸다
+ */
+const mockSectionRevisions = new Map<number, number>();
+const sectionRevisionOf = (sectionId: number) => mockSectionRevisions.get(sectionId) ?? 1;
+
+/** 블록 · 섹션 PATCH 멱등 기록(lib/mock-api/idempotency-store.ts) */
+const mockIdempotency = createMockIdempotencyStore();
+/**
+ * ?mockSave=drop-first — 키가 있는 첫 블록·섹션 PATCH 를 서버에 반영·기록한 뒤 응답만 잃는다(네트워크 오류).
+ * 같은 키·같은 본문 재전송이 최초 응답 재생(Idempotent-Replayed: true)을 받는 흐름을 E2E 로 본다
+ */
+let mockSaveDropFired = false;
+function isMockSaveDropScenario(referrer: string): boolean {
+  try {
+    return new URL(referrer).searchParams.get('mockSave') === 'drop-first';
+  } catch {
+    return false;
+  }
+}
+
+/** 저장 공통 — 키가 있으면 같은 요청은 최초 응답 재생, 다른 요청은 409 DUPLICATE. 2xx 만 기록한다 */
+async function withMockIdempotency(
+  input: { operation: 'blockPatch' | 'sectionPatch'; jobId: string; targetId: number; key: string | null; body: unknown; referrer: string },
+  apply: () => Promise<Response> | Response,
+): Promise<Response> {
+  const { operation, jobId, targetId, key, body, referrer } = input;
+  if (key != null && !/^[!-~]{1,128}$/.test(key)) {
+    return n5LayoutError(422, 'VALIDATION_ERROR', 'invalid Idempotency-Key', { fields: [{ loc: ['header', 'Idempotency-Key'], msg: 'invalid' }] });
+  }
+  const fingerprint = mockRequestFingerprint(targetId, body);
+  if (key) {
+    const found = mockIdempotency.lookup(operation, jobId, key, fingerprint);
+    if (found.kind === 'replay') {
+      return HttpResponse.json(found.record.body as Record<string, unknown>, { status: found.record.status, headers: { 'Idempotent-Replayed': 'true' } });
+    }
+    if (found.kind === 'duplicate') {
+      return n5LayoutError(409, 'DUPLICATE', 'Idempotency-Key was used for a different request', { reason: 'idempotency_key_reused' });
+    }
+  }
+  const response = await apply();
+  if (key && response.status >= 200 && response.status < 300) {
+    const saved = await response.clone().json();
+    mockIdempotency.save(operation, jobId, key, { fingerprint, status: response.status, body: saved });
+    if (isMockSaveDropScenario(referrer) && !mockSaveDropFired) {
+      mockSaveDropFired = true;
+      return HttpResponse.error();
+    }
+  }
+  return response;
+}
+
 /** N5 프리뷰 섹션 → SEC-03 응답 Section. 이 fixture 에 없는 판정·bbox 정보는 null/빈 배열로 둔다. */
 function toWireN5Section(section: MockN5PreviewSection): ApiSection {
   const displayTop = buildMockN5Preview(n5PreviewSectionState).sections.find((s) => s.id === section.id)?.displayTop ?? null;
@@ -126,6 +185,7 @@ function toWireN5Section(section: MockN5PreviewSection): ApiSection {
     warningBadge: null,
     verdicts: [],
     signals: [],
+    revision: sectionRevisionOf(section.id),
   };
 }
 
@@ -187,6 +247,7 @@ function toWireSection(
     warningBadge: sec.warningBadge,
     verdicts: sec.verdicts.map(toWireVerdict),
     signals: [],
+    revision: sectionRevisionOf(toNumericId(sec.sectionId)),
   };
 }
 
@@ -260,6 +321,9 @@ function resetJobState() {
   n6ExportArtifactState.clear();
   mockJobSavedAt = null;
   n5PreviewSectionState = mockN5PreviewSections.map((s) => ({ ...s }));
+  mockSectionRevisions.clear();
+  mockIdempotency.clear();
+  mockSaveDropFired = false;
 }
 
 /**
@@ -272,6 +336,7 @@ let mockJobSavedAt: string | null = null;
 function buildMockLibraryCardFromJobState(savedAt: string | null): ApiLibraryCard {
   return {
     jobId: jobState.id,
+    brandId: jobState.brandId,
     productName: jobState.productName ?? null,
     brandName: null,
     targetCountry: jobState.targetCountry ?? null,
@@ -342,15 +407,25 @@ function getN5RenderBlocksFromState(referrer = ''): ApiTextBlock[] {
   return getN5BlocksFromState(undefined, referrer).map((block) => withMockLegacyBox(block, n5LegacyLayoutBox.get(block.id as number)));
 }
 
-function getN5BlocksFromState(sectionId?: number, referrer = ''): ApiTextBlock[] {
-  seedN5LegacyLayout(referrer);
-  const overlay = isN5ErrorScenario(referrer)
+/**
+ * ?mockScenario 별 블록 overlay. GET /blocks 와 PATCH /blocks/:id 응답이 같은 표현을 쓰도록 한 곳에서 고른다 —
+ * 실서버는 PATCH 응답 block 과 이후 GET /blocks 가 같은 표현이다(PATCH 응답만 원본 state 를 주면 n5-clean 에서 지운 signal 이 되살아난다)
+ */
+function getN5ScenarioBlockOverlay(referrer: string): ((block: ApiTextBlock) => ApiTextBlock) | null {
+  return isN5ErrorScenario(referrer)
     ? applyN5ErrorBlocks
     : isN5OverlapScenario(referrer)
       ? applyN5OverlapBlock
       : isN5CleanScenario(referrer)
         ? applyN5CleanBlock
-        : null;
+        : isN5BoundaryDeadlockScenario(referrer)
+          ? applyN5BoundaryDeadlockBlock
+          : null;
+}
+
+function getN5BlocksFromState(sectionId?: number, referrer = ''): ApiTextBlock[] {
+  seedN5LegacyLayout(referrer);
+  const overlay = getN5ScenarioBlockOverlay(referrer);
   const all = [...n5BlockState.values()].map((b) => (overlay ? overlay(b) : b));
   return sectionId != null ? all.filter((b) => b.sectionId === sectionId) : all;
 }
@@ -504,7 +579,7 @@ function buildMockN5PreviewWithRender(referrer: string) {
     if (errorScenario && section.id === 505 && !n5RetriedTaskIds.has(80007)) render = { result: null, attempt: { taskId: 80007, status: 'failed', errorCode: 'MOCK_FAILED', retryable: true } };
     const fields = buildMockPreviewRenderFields(section, blocks, render, { preparing, inputError });
     blockFingerprintBySection.set(section.id, blockFingerprint ?? fields.inputFingerprint);
-    return { ...section, ...fields, revision: 1 };
+    return { ...section, ...fields, revision: sectionRevisionOf(section.id) };
   });
   return { preview: { ...preview, renderer: MOCK_N5_RENDERER, sections }, blockFingerprintBySection };
 }
@@ -548,7 +623,11 @@ function withSectionInputFingerprint(blocks: ApiTextBlock[], referrer: string): 
 }
 
 
-/** ?mockScenario=n5-layout-fail(배치 저장 500) · n5-layout-conflict(첫 배치 저장 409 REVISION_CONFLICT) */
+/**
+ * ?mockScenario=n5-layout-fail(배치 저장 거절 — 503 SERVICE_UNAVAILABLE) · n5-layout-conflict(첫 배치 저장 409 REVISION_CONFLICT).
+ * 「거절」 시나리오다 — 저장 공통 계약상 503 SERVICE_UNAVAILABLE 은 아무것도 적용하지 않았음을 보장한다. 이전 500 은 계약상 결과 불명(같은 키 재전송 ·
+ * 결과 확인 잠금 · 093744e)이라 거절 시나리오의 의미와 맞지 않았다. 결과 불명 흐름은 e2e/save-contract-alignment · n5-translation-save-failure(network)가 본다
+ */
 function getN5LayoutScenario(referrer: string): 'fail' | 'conflict' | null {
   try {
     const value = new URL(referrer).searchParams.get('mockScenario');
@@ -590,20 +669,53 @@ function n5RevisionConflictResponse(current: ApiTextBlock) {
  */
 let n6RenderTaskIdCounter = 80000;
 let n6LatestRenderTaskId: number | null = null;
-const n6RenderTaskState = new Map<number, { pollCount: number }>();
+/** failure — 이 최종 렌더 실행은 바로 실패로 끝났다(렌더 입력 오류 재현). 실패한 시도는 done 으로 진행하지 않는다 */
+const n6RenderTaskState = new Map<number, { pollCount: number; failure?: { errorCode: string; retryable: boolean } }>();
 /** N6 렌더 Mock이 끝나는 폴링 횟수 — 진행 모달을 실제로 볼 수 있는 길이다(production과 무관) */
 const N6_RENDER_DONE_POLLS = 3;
+
+/**
+ * e2e 전용 — 값(배열)이 있으면 새 최종 렌더 실행(confirm 자동 등록 · POST /render 새 실행)마다 앞에서 하나씩 꺼내 결과를 정한다.
+ * - 'input-invalid': BE 11/28 제안대로 확정 트랜잭션에서 입력 구성이 실패한다 — 작업 failed · N6, 현재 최종 렌더 task failed ·
+ *   errorCode RENDER_INPUT_INVALID · retryable=false(confirm 200 본문의 status 도 failed)
+ * - 'boundary-exceeded': BE 제안(정본 미반영)대로 최종 렌더가 이미지 경계 이탈로 실패한다 — errorCode IMAGE_BOUNDARY_EXCEEDED · retryable=false.
+ *   같은 입력으로 POST /render 를 다시 보내면 409 RETRY_NOT_ALLOWED(자동 재시도 없음)
+ * - 'ok': 기본 진행(폴링 3번째에 done)
+ * 소진 뒤에는 기본 진행이다.
+ */
+const MOCK_N6_RENDER_SCRIPT_FLAG = '__pixlateMockN6RenderScript';
+
+type MockN6RenderStep = 'input-invalid' | 'boundary-exceeded' | 'ok';
+
+function takeN6RenderScriptStep(): MockN6RenderStep | null {
+  const script = (globalThis as Record<string, unknown>)[MOCK_N6_RENDER_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return null;
+  return script.shift() as MockN6RenderStep;
+}
+
+const MOCK_N6_RENDER_FAILURES: Partial<Record<MockN6RenderStep, { errorCode: string; retryable: boolean }>> = {
+  'input-invalid': { errorCode: 'RENDER_INPUT_INVALID', retryable: false },
+  'boundary-exceeded': { errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: false },
+};
 
 function registerOrReuseN6RenderTask(): number {
   if (n6LatestRenderTaskId != null) {
     const state = n6RenderTaskState.get(n6LatestRenderTaskId);
-    if (state && state.pollCount < 2) return n6LatestRenderTaskId; // 아직 진행 중 — 멱등 재사용
+    if (state && !state.failure && state.pollCount < 2) return n6LatestRenderTaskId; // 아직 진행 중 — 멱등 재사용
   }
   const taskId = n6RenderTaskIdCounter++;
-  n6RenderTaskState.set(taskId, { pollCount: 0 });
+  const outcome = takeN6RenderScriptStep();
+  const failure = outcome ? MOCK_N6_RENDER_FAILURES[outcome] : undefined;
+  n6RenderTaskState.set(taskId, failure ? { pollCount: 0, failure } : { pollCount: 0 });
   n6RenderSnapshots.set(taskId, snapshotN5BlocksForFinalRender());
   n6LatestRenderTaskId = taskId;
   return taskId;
+}
+
+/** 현재 최종 렌더 실행이 실패로 끝났는가 */
+function isN6RenderFailed(): boolean {
+  if (n6LatestRenderTaskId == null) return false;
+  return n6RenderTaskState.get(n6LatestRenderTaskId)?.failure != null;
 }
 
 /**
@@ -667,7 +779,8 @@ function mockN6DeliverablesFromSnapshot(): ApiDeliverableList['deliverables'] {
 
 function isN6RenderDone(): boolean {
   if (n6LatestRenderTaskId == null) return false;
-  return (n6RenderTaskState.get(n6LatestRenderTaskId)?.pollCount ?? 0) >= N6_RENDER_DONE_POLLS;
+  const state = n6RenderTaskState.get(n6LatestRenderTaskId);
+  return state != null && !state.failure && state.pollCount >= N6_RENDER_DONE_POLLS;
 }
 
 /**
@@ -676,7 +789,25 @@ function isN6RenderDone(): boolean {
  * 있지 않으므로 호출마다 새 artifactId를 발급한다.
  */
 let n6ExportArtifactIdCounter = 70000;
-const n6ExportArtifactState = new Map<number, { artifactType: ApiExportResponse['artifactType']; components: string[] }>();
+const n6ExportArtifactState = new Map<number, { jobId: string; artifactType: ApiExportResponse['artifactType']; components: string[] }>();
+
+// M1 결과물 카드 삭제(F-LST-04 · 계약 미확정 · 실서버 미구현) — 검증 스위치(lib/library/delete.ts 와 같은 키)가 있을 때만 DELETE /library/:jobId 를 받는다.
+// 스위치가 없으면 지금 서버처럼 경로가 없다(405). 지운 카드는 이 페이지 메모리에서만 목록에서 빠진다.
+// e2e 실패 주입: globalThis.__pixlateMockLibraryDeleteFailIds = [jobId, …] — 그 카드 요청만 500
+const MOCK_LIBRARY_DELETE_FLAG_KEY = 'pixlate:test:library-delete';
+const mockDeletedLibraryJobIds = new Set<number>();
+function mockLibraryDeleteEnabled(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(MOCK_LIBRARY_DELETE_FLAG_KEY) === 'enabled';
+  } catch {
+    return false;
+  }
+}
+
+/** M1 보관함 카드의 작업(저장 완료 · done/N6) — 재다운로드 흐름(GET /deliverables · POST /export · GET 다운로드 링크)을 같은 계약으로 흉내 낸다 */
+function isMockLibraryJob(jobId: string): boolean {
+  return mockLibraryCards.some((card) => String(card.jobId) === jobId);
+}
 /** POST /export 로 한 번이라도 만든 구성요소(타입별 개별 다운로드 GET /export/download 가 조회한다). */
 const n6GeneratedComponents = new Set<string>();
 /** e2e 가 page 에서 true 로 두면 다음 POST /export 한 번이 500 으로 실패한다(MSW 핸들러는 페이지 쪽에서 돈다). */
@@ -847,6 +978,14 @@ function takeN2ScriptTick(): MockN2ScriptTick | null {
 }
 
 function advanceN2Processing(): MockJobProcessingTick {
+  // 실패 N2 [다시 시도] 접수 뒤 아직 새 실행이 시작되지 않은 poll — 이전 실패 응답을 그대로 돌려준다(큐 지연 재현)
+  // n 번 보인 뒤 다음 poll 에서 새 실행을 시작한다(-1 = 이번 poll 에 시작)
+  if (analyzeRetryQueuedPolls < 0) restartMockN2Run();
+  if (analyzeRetryQueuedPolls > 0) {
+    analyzeRetryQueuedPolls = analyzeRetryQueuedPolls === 1 ? -1 : analyzeRetryQueuedPolls - 1;
+    const previous = takeN2ScriptTick();
+    if (previous) return { progress: previous.progress, total: previous.stages.length, done: 0, stages: previous.stages, items: previous.items, analysisProgress: previous.analysisProgress };
+  }
   const scripted = takeN2ScriptTick();
   if (scripted) {
     if (scripted.advance) {
@@ -887,6 +1026,62 @@ function advanceN2Processing(): MockJobProcessingTick {
   jobProcessingPollCount = 0;
   // N3 전환 응답 — analysisProgress 는 currentStep=N3 이라 응답에서 빠진다(GET /tasks 핸들러)
   return { progress: 1, total: 6, done: 6, stages: [n2Stage('ocr', 'done'), n2Stage('section', 'done'), n2Stage('verify', 'done')] };
+}
+
+/**
+ * e2e 전용 — N2 전체 분석 실패 [다시 시도] = 분석 시작(API-ANL-01 POST /analyze · 요청 본문 없음). 공개 명세 3.5.10 JobTasksN2Failed:
+ * 실패 N2 는 JOB-06 대상이 아니고 ANL-01 로 다시 한다. 값(배열)이 있으면 실패 N2 에서 POST /analyze 마다 앞에서 하나씩 꺼낸다. 소진 뒤 'restart'.
+ *   'restart'            → 202, 새 분석 실행(N2 script 를 거두고 기본 진행으로 N3 까지)
+ *   'refail'             → 202, 새 시도가 곧바로 다시 실패(새 분석 시도 행 taskId 9014 · jobStatus=failed)
+ *   'advance'            → 202, 같은 요청에서 N3 로(다른 단계 전환)
+ *   { queuedPolls: n }   → 202, n 번의 조회 동안 이전 실패 그대로 보인 뒤 새 실행
+ *   'validation'         → 400 VALIDATION_ERROR · 'invalid-state' → 409 INVALID_STATE · 'server-error' → 500 (모두 상태 그대로)
+ *   'drop-after-commit'  → 'restart' 처리 후 응답을 네트워크 오류로 잃는다 · 'drop-before-commit' → 상태 그대로 네트워크 오류
+ *   'server-error-after-commit' → 'restart' 처리 후 500
+ * POST /analyze 본문은 __pixlateMockAnalyzeBodies 에 쌓는다(본문 없음 확인용).
+ */
+const MOCK_ANALYZE_SCRIPT_FLAG = '__pixlateMockAnalyzeScript';
+type MockAnalyzeScriptStep =
+  | 'restart'
+  | 'refail'
+  | 'advance'
+  | 'validation'
+  | 'invalid-state'
+  | 'server-error'
+  | 'drop-after-commit'
+  | 'drop-before-commit'
+  | 'server-error-after-commit'
+  | { queuedPolls: number };
+let analyzeRetryQueuedPolls = 0;
+
+function takeAnalyzeScriptStep(): MockAnalyzeScriptStep {
+  const script = (globalThis as Record<string, unknown>)[MOCK_ANALYZE_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return 'restart';
+  return script.shift() as MockAnalyzeScriptStep;
+}
+
+/** N2 새 실행으로 돌린다 — 실패를 만든 진행 script 를 거두고 기본 진행(약 6회 poll 뒤 N3)으로 */
+function restartMockN2Run() {
+  (globalThis as Record<string, unknown>)[MOCK_N2_SCRIPT_FLAG] = undefined;
+  analyzeRetryQueuedPolls = 0;
+  jobProcessingPollCount = 0;
+  jobState = { ...jobState, currentStep: 'N2', status: 'processing', userFacingStatus: 'analyzing' };
+}
+
+/** 새 시도가 곧바로 다시 실패한 상태 — 분석 시도 행이 새 taskId 로 바뀐다 */
+function refailMockN2Run() {
+  analyzeRetryQueuedPolls = 0;
+  (globalThis as Record<string, unknown>)[MOCK_N2_SCRIPT_FLAG] = [
+    {
+      progress: 0,
+      stages: [{ key: 'ocr', label: 'ocr', status: 'failed' as const }, n2Stage('section', 'pending'), n2Stage('verify', 'pending')],
+      items: [
+        { taskId: 9014, taskType: 'ocr', unitType: 'job', unitId: Number(jobState.id), status: 'failed', uiStatus: 'failed', retryCount: 2, maxRetry: 2, retryable: false, errorCode: 'OCR_FAILED', revision: null },
+      ],
+      fail: true,
+    },
+  ];
+  jobState = { ...jobState, currentStep: 'N2', status: 'failed', userFacingStatus: 'failed' };
 }
 
 /**
@@ -1062,6 +1257,136 @@ interface MockN1Draft {
 
 let n1Draft: MockN1Draft | null = null;
 let mockJobCancelled = false;
+/**
+ * analyze 가 받은 N1 draft — 실제 서버는 분석을 시작해도 작업의 N1 값·원본을 지우지 않는다. N2 중단(POST /abort)으로 draft/N1 에
+ * 돌아오면 이 값을 다시 N1 draft 로 쓴다(JOB-03 · SRC-01 이 같은 값을 돌려준다).
+ */
+let analyzedN1Draft: MockN1Draft | null = null;
+/** ?scenario=n2-error·n4-error 고정 실패를 [중단]이 풀었다 — 그 뒤 GET /tasks 는 jobState 그대로 돌려준다 */
+let processingErrorScenarioAborted = false;
+
+/**
+ * e2e 전용 — 값(배열)이 있으면 POST /abort 마다 앞에서 하나씩 꺼내 그 방식으로 응답한다(마지막 항목은 반복하지 않고 소진 뒤 정상 처리).
+ * - 'invalid-state': 상태를 바꾸지 않고 409 INVALID_STATE
+ * - 'server-error': 상태를 바꾸지 않고 500 INTERNAL_ERROR
+ * - 'drop-after-commit': 중단은 처리하고(상태 변경) 응답은 네트워크 오류로 잃는다(응답 유실 재현)
+ * - 'drop-before-commit': 상태를 바꾸지 않고 네트워크 오류
+ * - { delayMs }: 그만큼 기다린 뒤 정상 처리(요청 중 상태·중복 클릭 재현)
+ */
+const MOCK_ABORT_SCRIPT_FLAG = '__pixlateMockAbortScript';
+type MockAbortScriptStep = 'invalid-state' | 'server-error' | 'drop-after-commit' | 'drop-before-commit' | { delayMs: number };
+
+/**
+ * e2e 전용 — N4 작업 단위 재시도(JOB-08 POST /resume · JOB-05 jobRetry). BE PR #157(9300950) 합의 계약 · 실서버 미배포.
+ * - __pixlateMockN4JobRetry: failed · N4 동안 GET /tasks 에 그대로 싣는 jobRetry 값({ available, blocking }). 값이 없으면 속성을 생략한다
+ *   (서버도 진행 중인 하류 실행이 없으면 생략한다 — 생략은 가능·불가를 정한 값이 아니다).
+ * - __pixlateMockResumeScript: POST /resume 마다 앞에서 하나씩 꺼내 응답한다. 소진 뒤에는 'retry'.
+ *   'retry'          → 202, processing · N4(새 실행 — N4 진행 script 를 거두고 기본 진행으로 N5 까지)
+ *   'fallback'       → 202, 다시 실행할 것 없이 모두 대체 진행 → 같은 요청에서 review · N5
+ *   'invalid-state'  → 409 INVALID_STATE, 상태 그대로
+ *   'already-running'→ 다른 곳에서 먼저 재시도해 이미 processing · N4 가 된 뒤의 409 INVALID_STATE
+ *   'drop-after-commit' → 'retry' 처리 후 응답을 네트워크 오류로 잃는다
+ *   { blocking: [...] } → 409 RETRY_NOT_ALLOWED + details.blocking, 상태 그대로
+ */
+const MOCK_N4_JOB_RETRY_FLAG = '__pixlateMockN4JobRetry';
+const MOCK_RESUME_SCRIPT_FLAG = '__pixlateMockResumeScript';
+type MockResumeScriptStep = 'retry' | 'fallback' | 'invalid-state' | 'already-running' | 'drop-after-commit' | { blocking: unknown[] };
+
+function takeResumeScriptStep(): MockResumeScriptStep {
+  const script = (globalThis as Record<string, unknown>)[MOCK_RESUME_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return 'retry';
+  return script.shift() as MockResumeScriptStep;
+}
+
+/** N4 새 실행으로 돌린다 — 실패를 만든 진행 script 를 거두고 기본 진행(약 9회 poll 뒤 N5)으로 */
+function restartMockN4Run() {
+  const flags = globalThis as Record<string, unknown>;
+  flags[MOCK_N4_SCRIPT_FLAG] = undefined;
+  flags[MOCK_N4_FAIL_FLAG] = undefined;
+  n4PollIndex = 0;
+  jobState = { ...jobState, currentStep: 'N4', status: 'processing', userFacingStatus: 'translating' };
+}
+
+/**
+ * e2e 전용 — 첫 다운로드 POST(/exports/{artifactId}/download · BE #160 계약 · 미배포). 값(배열)이 있으면 POST 마다 앞에서 하나씩 꺼낸다.
+ * - 'drop-after-commit': 완료 기록까지 하고 응답을 네트워크 오류로 잃는다 · 'drop-before-commit': 아무것도 바꾸지 않고 네트워크 오류
+ * - 'server-error': 상태 그대로 500 · 'conflict': 상태 그대로 409 INVALID_STATE(사유 없음)
+ * 완료 전이 횟수는 __pixlateMockFirstDownloadCompletions 에 센다(반복 다운로드가 다시 완료하지 않는지 확인용).
+ */
+const MOCK_FIRST_DOWNLOAD_SCRIPT_FLAG = '__pixlateMockFirstDownloadScript';
+const MOCK_FIRST_DOWNLOAD_COMPLETIONS_FLAG = '__pixlateMockFirstDownloadCompletions';
+type MockFirstDownloadStep = 'drop-after-commit' | 'drop-before-commit' | 'server-error' | 'conflict';
+
+function takeFirstDownloadStep(): MockFirstDownloadStep | null {
+  const script = (globalThis as Record<string, unknown>)[MOCK_FIRST_DOWNLOAD_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return null;
+  return script.shift() as MockFirstDownloadStep;
+}
+
+/**
+ * e2e 전용 — 서버가 작업을 취소한 상태(자동 취소 등)를 흉내 낸다. BE 제안 cancelReason(공개 명세 미반영 · 미배포)을 싣는다.
+ * 값: { reason?: 'inactive_24h' | 'user' | 'unknown' | null, in?: 'tasks' | 'job' | 'both' } — reason 을 빼면 cancelReason 키를 싣지 않는다(구 서버).
+ * in 은 cancelReason 을 실을 응답(기본 both). 취소 상태 자체는 GET /tasks · GET /jobs/{id} 모두 cancelled 다.
+ */
+const MOCK_SERVER_CANCEL_FLAG = '__pixlateMockServerCancel';
+type MockServerCancel = { reason?: string | null; in?: 'tasks' | 'job' | 'both' };
+
+function mockServerCancel(): MockServerCancel | null {
+  const value = (globalThis as Record<string, unknown>)[MOCK_SERVER_CANCEL_FLAG];
+  return value && typeof value === 'object' ? (value as MockServerCancel) : null;
+}
+
+function cancelReasonField(cancel: MockServerCancel, where: 'tasks' | 'job'): Record<string, unknown> {
+  if (!('reason' in cancel)) return {};
+  const target = cancel.in ?? 'both';
+  return target === 'both' || target === where ? { cancelReason: cancel.reason } : {};
+}
+
+// N1 판매 사이트(BE 12-01 제안 계약 · 실서버 미배포) — 검증용 sessionStorage 스위치가 있을 때만 서버가 지원하는 것처럼 답한다.
+// 키 · 값은 app/jobs/new/_lib/sales-site-release.ts 와 같다(enabled · list-failed · list-empty · list-other · disabled).
+// 스위치가 없으면 지금 서버처럼 경로가 없고(404) Job 에 salesSite 속성도 없다.
+const MOCK_SALES_SITE_FLAG_KEY = 'pixlate:test:n1-sales-site';
+const MOCK_SALES_SITES = [{ code: 'amazon', name: '아마존' }];
+function mockSalesSiteMode(): string | null {
+  try {
+    const mode = typeof window !== 'undefined' ? window.sessionStorage.getItem(MOCK_SALES_SITE_FLAG_KEY) : null;
+    return mode && mode !== 'disabled' ? mode : null;
+  } catch {
+    return null;
+  }
+}
+function mockSalesSiteList(mode: string): { code: string; name: string }[] {
+  return mode === 'list-empty' ? [] : mode === 'list-other' ? [{ code: 'mock-site', name: 'Mock 사이트' }] : MOCK_SALES_SITES;
+}
+
+// N1 OTC 종류(BE 78fc3d8) — 검증용 sessionStorage 스위치가 있을 때만 서버가 지원하는 것처럼 답한다.
+// 키 · 값은 app/jobs/new/_lib/otc-monograph-release.ts 와 같다(enabled · reject · disabled). 스위치가 없으면 필드를 무시하고 응답에도 없다.
+const MOCK_OTC_MONOGRAPH_FLAG_KEY = 'pixlate:test:n1-otc-monograph';
+function mockOtcMonographMode(): string | null {
+  try {
+    const mode = typeof window !== 'undefined' ? window.sessionStorage.getItem(MOCK_OTC_MONOGRAPH_FLAG_KEY) : null;
+    return mode && mode !== 'disabled' ? mode : null;
+  } catch {
+    return null;
+  }
+}
+type MockOtcPatch = { otcMonograph?: string | null; targetCountry?: string | null; regulatoryClass?: string | null };
+/** 합친 값 기준 검증 · 초기화. 유효하지 않으면 undefined(PATCH 전체 400). 국가 변경 · 화장품/잘 모름 전환은 생략해도 비운다 */
+function mockNextOtcMonograph(saved: MockOtcPatch, patch: MockOtcPatch): string | null | undefined {
+  const next = { ...saved, ...patch };
+  const isOtc = next.regulatoryClass === 'otc' || next.regulatoryClass === 'combination';
+  if (typeof patch.otcMonograph === 'string') {
+    return next.targetCountry === 'US' && isOtc && ['M020', 'M006', 'M032', 'M016'].includes(patch.otcMonograph) ? patch.otcMonograph : undefined;
+  }
+  if (patch.otcMonograph === null || !isOtc || next.targetCountry !== saved.targetCountry) return null;
+  return saved.otcMonograph ?? null;
+}
+
+function takeAbortScriptStep(): MockAbortScriptStep | null {
+  const script = (globalThis as Record<string, unknown>)[MOCK_ABORT_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return null;
+  return script.shift() as MockAbortScriptStep;
+}
 
 /** 계약: JPG·PNG만 허용 (그 외는 파일별 UNSUPPORTED_FORMAT 실패) */
 function isAcceptedSourceImage(file: File): boolean {
@@ -1075,6 +1400,97 @@ function sortedDraftImages(draft: MockN1Draft): ApiSourceImage[] {
 // ─────────────────────────────────────────────
 // handlers
 // ─────────────────────────────────────────────
+
+/** N5 블록 PATCH 적용(멱등 기록 바깥) — 본문은 handler 가 한 번 읽어 넘긴다 */
+function applyMockBlockPatch(blockId: number, body: Record<string, unknown>, referrer: string): Response {
+  const request = { referrer };
+  const current = n5BlockState.get(blockId);
+  if (!current) return notFound(`Block '${blockId}' not found`);
+  if (typeof body.trans1 !== 'string' || typeof body.revision !== 'number') {
+    return badRequest('trans1(string)과 revision(number)이 필요합니다');
+  }
+
+  // ── 블록 배치(layoutAdjust, BE develop 구현 완료·dev 배포 확인 필요 — lib/mock-api/n5-layout-adjust.ts). 키가 있을 때만 다룬다
+  const hasLayout = 'layoutAdjust' in body;
+  const layoutScenario = getN5LayoutScenario(request.referrer);
+  const parsedLayout = hasLayout ? parseMockLayoutPatch(body.layoutAdjust) : null;
+  if (parsedLayout && !parsedLayout.ok) return n5LayoutError(422, 'VALIDATION_ERROR', parsedLayout.message, null);
+  // 다른 곳에서 먼저 저장한 상황(?mockScenario=n5-layout-conflict) — 첫 배치 저장 직전에 서버 revision 을 한 번 올린다
+  if (hasLayout && layoutScenario === 'conflict' && !n5LayoutConflictFired) {
+    n5LayoutConflictFired = true;
+    n5BlockState.set(blockId, { ...current, revision: (current.revision ?? 0) + 1 });
+    return n5RevisionConflictResponse(withSectionInputFingerprint([n5BlockState.get(blockId) as ApiTextBlock], request.referrer)[0]);
+  }
+
+  if (body.revision !== current.revision) {
+    return n5RevisionConflictResponse(current);
+  }
+
+  let nextLayout = current.layoutAdjust ?? null;
+  // legacy 적용 박스를 지우는 저장(box 지정·전부 해제)은 layoutAdjust 가 null → null 이어도 적용 박스가 바뀐다
+  const clearsLegacy = parsedLayout?.ok === true && n5LegacyLayoutBox.has(blockId) && clearsMockLegacyBox(parsedLayout.patch);
+  if (parsedLayout?.ok) {
+    if (layoutScenario === 'fail') return n5LayoutError(503, 'SERVICE_UNAVAILABLE', 'mock layout save rejected (작업 잠금 대기 초과)', null);
+    // 렌더 대상만(라벨·로고·빈 원문·빈 번역문 제외 — 같은 요청의 trans1 이 번역문을 채우면 대상)
+    if (current.isExcluded === true || current.role === 'product_label' || !current.sourceKo || body.trans1.trim() === '') {
+      return n5LayoutError(409, 'INVALID_STATE', 'not a render target', { reason: 'not_render_target' });
+    }
+    const section = n5PreviewSectionState.find((candidate) => candidate.id === current.sectionId);
+    const box = parsedLayout.patch?.box;
+    if (box && section && !isMockBoxInSection(box, section)) {
+      return n5LayoutError(400, 'VALIDATION_ERROR', 'box is outside the section', { fields: [{ loc: ['body', 'layoutAdjust', 'box'], msg: 'outside section' }] });
+    }
+    nextLayout = applyMockLayoutPatch(current.layoutAdjust, parsedLayout.patch, current.bbox);
+    // 같은 값 저장 — 번역문·정규화한 배치·적용 박스(legacy)가 모두 지금과 같으면 변경 없음(revision 유지·rerenderTaskId null)
+    if (body.trans1 === current.trans1 && isSameMockLayout(current.layoutAdjust, nextLayout) && !clearsLegacy) {
+      const [unchanged] = withSectionInputFingerprint([current], request.referrer);
+      return HttpResponse.json({ block: unchanged, rerenderTaskId: null });
+    }
+  }
+  // 처음 fixture 결과는 저장 직전 입력으로 고정한다 — 이후 입력이 바뀌면 최신이 아니다
+  {
+    const sectionBase = n5PreviewSectionState.find((s) => s.id === current.sectionId);
+    const before = n5SectionRenderState.get(current.sectionId as number);
+    if (sectionBase && before?.result?.inputFingerprint === '') {
+      n5SectionRenderState.set(current.sectionId as number, {
+        ...before,
+        result: { ...before.result, inputFingerprint: mockSectionFingerprint(sectionBase, request.referrer) },
+      });
+    }
+  }
+
+  const updated: ApiTextBlock = {
+    ...current,
+    trans1: body.trans1,
+    charCount: body.trans1.length,
+    // 계약(TextBlock.blockStatus): 번역문이 바뀐 저장에서만 edited 가 된다 — 배치만 바꾼 저장은 그대로
+    blockStatus: body.trans1 === current.trans1 ? current.blockStatus : 'edited',
+    revision: current.revision + 1,
+    layoutAdjust: nextLayout,
+    // 번역문이 바뀌면 글 기반 검사를 새 번역문으로 — 해결된 signal 은 응답 block 에서 빠지고 이후 /blocks 에도 다시 나오지 않는다
+    signals: body.trans1 === current.trans1 ? current.signals : recheckMockTextSignals(current.signals, body.trans1),
+  };
+  n5BlockState.set(blockId, updated);
+  if (clearsLegacy) n5LegacyLayoutBox.delete(blockId);
+
+  const rerenderTaskId = n5TaskIdCounter++;
+  n5TaskState.set(rerenderTaskId, { blockId, pollCount: 0, createdAt: Date.now() });
+  // 저장이 섹션 미리보기 시도를 새로 만든다. 이전 성공 결과는 새 결과가 채택될 때까지 남는다
+  const sectionId = updated.sectionId as number;
+  const render = n5SectionRenderState.get(sectionId) ?? { result: null, attempt: null };
+  // ?mockRender=supersede* — 아직 끝나지 않은 앞선 시도는 이 시도로 대체된다(BE: cancelled/superseded)
+  const supersede = getMockRenderMode(request.referrer).supersede;
+  const previousTask = render.attempt ? n5TaskState.get(render.attempt.taskId) : undefined;
+  if (supersede && render.attempt && previousTask && render.attempt.status !== 'done' && render.attempt.status !== 'failed') {
+    n5TaskState.delete(render.attempt.taskId);
+    if (supersede === 'cancel') n5CancelledTaskState.set(render.attempt.taskId, previousTask.blockId);
+  }
+  n5SectionRenderState.set(sectionId, { ...render, attempt: { taskId: rerenderTaskId, status: 'pending', errorCode: null, retryable: false } });
+
+  const overlay = getN5ScenarioBlockOverlay(request.referrer);
+  const [withFingerprint] = withSectionInputFingerprint([overlay ? overlay(updated) : updated], request.referrer);
+  return HttpResponse.json({ block: withFingerprint, rerenderTaskId });
+}
 
 export const handlers = [
   // 인증(G1 소셜 로그인·세션 refresh·로그아웃) — 일반 API 의 access 만료 시나리오가 다른 handler 보다 먼저 봐야 해서 맨 앞에 둔다
@@ -1096,11 +1512,22 @@ export const handlers = [
   http.post('/jobs', async ({ request }) => {
     const body = await request.json().catch(() => null) as Record<string, unknown> | null;
     if (!body?.brandId) return contractError(400, 'VALIDATION_ERROR', 'brandId가 필요합니다');
+    // 판매 사이트(JobCreate.salesSite · BE 12-01 제안) — 스위치가 있을 때만 받는다. 없으면 지금 서버처럼 무시하고 응답에도 속성이 없다
+    const createSalesSiteMode = mockSalesSiteMode();
+    const createSalesSite = createSalesSiteMode && typeof body.salesSite === 'string' ? body.salesSite : null;
+    if (createSalesSite !== null && !mockSalesSiteList(createSalesSiteMode === 'list-failed' ? 'enabled' : createSalesSiteMode!).some((i) => i.code === createSalesSite)) {
+      return HttpResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: '알 수 없는 판매 사이트입니다', retryable: false, details: { fields: [{ loc: ['body', 'salesSite'], msg: 'unknown sales site' }] }, traceId: 'mock-sales-site' } },
+        { status: 400 },
+      );
+    }
 
     // 새 job 생성 시 이전 브라우저 테스트에서 진행됐던 mock 상태를 다시 시작
     // (리셋 기준값이 N2인 이유는 위 jobState 선언부 주석 참고)
     resetJobState();
-    n1Draft = { patch: {}, sourceImages: [], nextSourceImageId: 101, failedOnce: new Set() };
+    n1Draft = { patch: createSalesSiteMode ? ({ salesSite: createSalesSite } as MockN1Draft['patch']) : {}, sourceImages: [], nextSourceImageId: 101, failedOnce: new Set() };
+    analyzedN1Draft = null;
+    processingErrorScenarioAborted = false;
     mockJobCancelled = false;
 
     const draft: ApiJob = {
@@ -1111,6 +1538,8 @@ export const handlers = [
       userFacingStatus: 'draft',
       productName: null,
       productCode: null,
+      ...(createSalesSiteMode ? { salesSite: createSalesSite } : {}),
+      ...(mockOtcMonographMode() ? { otcMonograph: null } : {}),
     };
     return HttpResponse.json(draft, { status: 201 });
   }),
@@ -1192,7 +1621,33 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
     if (!n1Draft) return contractError(409, 'INVALID_STATE', 'draft 단계에서만 수정할 수 있습니다');
-    const patch = await request.json() as ApiJobPatch;
+    const patch = await request.json() as ApiJobPatch & { salesSite?: string | null };
+    // 규격 채널(BE 7b009f2 — 보냈을 때 채널 있음 · 활성 · specType 일치, 아니면 400 loc body.channelSpecId)
+    const channelRejection = mockAplusChannelRejection(patch);
+    if (channelRejection) return channelRejection;
+    // 판매 사이트 — 서버 지원(Mock 스위치) 때만 받는다. 목록에 없는 값은 400 VALIDATION_ERROR(details.fields[].loc = body.salesSite)
+    const salesSiteMode = mockSalesSiteMode();
+    if (!salesSiteMode) delete patch.salesSite;
+    else if (typeof patch.salesSite === 'string' && !mockSalesSiteList(salesSiteMode === 'list-failed' ? 'enabled' : salesSiteMode).some((i) => i.code === patch.salesSite)) {
+      return HttpResponse.json(
+        { error: { code: 'VALIDATION_ERROR', message: '알 수 없는 판매 사이트입니다', retryable: false, details: { fields: [{ loc: ['body', 'salesSite'], msg: 'unknown sales site' }] }, traceId: 'mock-sales-site' } },
+        { status: 400 },
+      );
+    }
+    // OTC 종류 — 서버 지원(Mock 스위치) 때만. 유효하지 않으면 400 이고 다른 값도 저장하지 않는다
+    const otcMode = mockOtcMonographMode();
+    const otcPatch = patch as MockOtcPatch;
+    if (!otcMode) delete otcPatch.otcMonograph;
+    else {
+      const next = otcMode === 'reject' && otcPatch.otcMonograph ? undefined : mockNextOtcMonograph(n1Draft.patch as MockOtcPatch, otcPatch);
+      if (next === undefined) {
+        return HttpResponse.json(
+          { error: { code: 'VALIDATION_ERROR', message: 'OTC 종류를 확인해 주세요', retryable: false, details: { fields: [{ loc: ['body', 'otcMonograph'], msg: 'invalid otcMonograph' }] }, traceId: 'mock-otc-monograph' } },
+          { status: 400 },
+        );
+      }
+      otcPatch.otcMonograph = next;
+    }
     n1Draft.patch = { ...n1Draft.patch, ...patch };
     jobState = {
       ...jobState,
@@ -1215,6 +1670,9 @@ export const handlers = [
       categoryId: categoryId ?? null,
       keywords: keywords ?? [],
       imageType: imageType ?? null,
+      ...(otcMode ? { otcMonograph: otcPatch.otcMonograph ?? null } : {}),
+      ...(salesSiteMode ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
+      ...('channelSpecId' in n1Draft.patch ? { channelSpecId: n1Draft.patch.channelSpecId ?? null } : {}),
     };
     return HttpResponse.json(response);
   }),
@@ -1229,19 +1687,105 @@ export const handlers = [
   }),
 
   // ──────────────────────────────────────────
+  // 처리 중단·직전 화면 복귀 (API-JOB-07, POST /jobs/:jobId/abort). 명세: N2·N4 처리 중만(아니면 409 INVALID_STATE), 진행 task 는
+  // cancelled, N2 → draft/N1 · N4 → review/N3. 응답은 BE 회신 기준 현재 서버 모양 { returnTo, jobId } 다(명세는 { returnTo, job } —
+  // FE 는 어느 쪽도 화면 전환 근거로 쓰지 않는다). 실패 상태(failed) 허용 여부는 명세에 명시되지 않아(BE 확인 필요) mock 은 받는다.
+  // 작업 취소(DELETE)와 달리 작업·N1 값·섹션 포함 상태를 남긴다.
+  // ──────────────────────────────────────────
+  http.post('/jobs/:jobId/abort', async ({ params, request }) => {
+    const jobId = params.jobId as string;
+    if (jobId !== MOCK_JOB_ID || mockJobCancelled) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
+
+    const step = takeAbortScriptStep();
+    if (step === 'invalid-state') return contractError(409, 'INVALID_STATE', '지금 상태에서는 중단할 수 없습니다');
+    if (step === 'server-error') return contractError(500, 'INTERNAL_ERROR', '중단 처리 중 오류가 발생했습니다');
+    if (step === 'drop-before-commit') return HttpResponse.error();
+    if (step && typeof step === 'object') await new Promise((resolve) => setTimeout(resolve, step.delayMs));
+
+    // N6 확장(BE 11/28 제안 · 실서버 미배포) — 최종 렌더 실패(failed · N6)만 review/N5 로 돌린다. 렌더 중·저장 대기·완료는
+    // 409 INVALID_STATE(details.reason render_in_progress · render_completed). 번역문·layoutAdjust·섹션 포함·revision 은 그대로 둔다
+    if (jobState.currentStep === 'N6') {
+      if (!isN6RenderFailed() || jobState.status !== 'failed') {
+        const reason = isN6RenderDone() ? 'render_completed' : 'render_in_progress';
+        return HttpResponse.json(
+          { error: { code: 'INVALID_STATE', message: '최종 렌더 실패 상태에서만 중단할 수 있습니다', retryable: false, details: { reason }, traceId: 'mock-trace' } },
+          { status: 409 },
+        );
+      }
+      // 실패한 최종 렌더 실행은 끝난 이력이다 — 다시 확정하면 새 실행을 만든다
+      n6LatestRenderTaskId = null;
+      jobState = { ...jobState, currentStep: 'N5', status: 'review', userFacingStatus: 'reviewing' };
+      if (step === 'drop-after-commit') return HttpResponse.error();
+      return HttpResponse.json({ returnTo: 'N5', job: jobState, jobId: jobState.id });
+    }
+
+    // ?scenario=n2-error·n4-error 는 GET /tasks 가 jobState 와 상관없이 실패를 돌려준다 — 그 단계에서 중단한 것으로 본다
+    const scenarioStep = processingErrorScenarioAborted ? null : getProcessingErrorScenarioStep(request.referrer);
+    const from = scenarioStep ?? jobState.currentStep;
+    const isProcessing = scenarioStep != null || jobState.status === 'processing' || jobState.status === 'failed';
+    if ((from !== 'N2' && from !== 'N4') || !isProcessing) {
+      return contractError(409, 'INVALID_STATE', 'N2·N4 처리 중에만 중단할 수 있습니다');
+    }
+
+    // 진행 task 를 cancelled 로 — mock 진행·실패 script 를 모두 거둔다(다시 진행하면 새 실행이다)
+    const flags = globalThis as Record<string, unknown>;
+    flags[MOCK_N2_SCRIPT_FLAG] = undefined;
+    flags[MOCK_N4_SCRIPT_FLAG] = undefined;
+    flags[MOCK_N4_FAIL_FLAG] = undefined;
+    if (scenarioStep) processingErrorScenarioAborted = true;
+    let returnTo: 'N1' | 'N3';
+    if (from === 'N2') {
+      returnTo = 'N1';
+      n1Draft = analyzedN1Draft ?? { patch: {}, sourceImages: [], nextSourceImageId: 101, failedOnce: new Set() };
+      jobState = { ...jobState, currentStep: 'N1', userFacingStatus: 'draft', status: 'draft' };
+      jobProcessingPollCount = 0;
+    } else {
+      returnTo = 'N3';
+      // 섹션 포함·제외(sectionState)와 revision 은 그대로 둔다 — 서버가 N3 상태를 초기화하지 않는다
+      jobState = { ...jobState, currentStep: 'N3', userFacingStatus: 'section_review', status: 'review' };
+      n4PollIndex = 0;
+    }
+
+    if (step === 'drop-after-commit') return HttpResponse.error();
+    return HttpResponse.json({ returnTo, jobId: jobState.id });
+  }),
+
+  // ──────────────────────────────────────────
   // N1 → N2 — 분석 시작 (API-ANL-01)
   //
   // draft 생성만으로 분석이 자동 시작되지 않는다 — 이 호출이 게이트다
   // (CLAUDE.md 원칙). 큐 등록까지만 202로 수락하고, 진행은 GET
   // /jobs/:jobId/tasks 폴링(아래)이 맡는다.
   // ──────────────────────────────────────────
-  http.post('/jobs/:jobId/analyze', ({ params }) => {
+  http.post('/jobs/:jobId/analyze', async ({ params, request }) => {
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    const flags = globalThis as Record<string, unknown>;
+    flags.__pixlateMockAnalyzeBodies = [...((flags.__pixlateMockAnalyzeBodies as string[] | undefined) ?? []), await request.text()];
+
+    // 실패 N2 [다시 시도] — 서버 검증은 ANL-01 그대로(실패 N2 를 다시 받는다 · 공개 명세 JobTasksN2Failed)
+    if (jobState.currentStep === 'N2' && jobState.status === 'failed' && !mockJobCancelled) {
+      const step = takeAnalyzeScriptStep();
+      if (step === 'validation') return contractError(400, 'VALIDATION_ERROR', 'productName이 필요합니다');
+      if (step === 'invalid-state') return contractError(409, 'INVALID_STATE', 'job is not in failed N2');
+      if (step === 'server-error') return contractError(500, 'INTERNAL_ERROR', 'mock server error');
+      if (step === 'drop-before-commit') return HttpResponse.error();
+      if (step === 'refail') refailMockN2Run();
+      else if (step === 'advance') {
+        flags[MOCK_N2_SCRIPT_FLAG] = undefined;
+        jobProcessingPollCount = 0;
+        jobState = { ...jobState, currentStep: N2_PROCESSING_STAGE.next, userFacingStatus: N2_PROCESSING_STAGE.nextUserFacingStatus, status: 'review' };
+      } else if (typeof step === 'object') analyzeRetryQueuedPolls = Math.max(1, step.queuedPolls);
+      else restartMockN2Run();
+      if (step === 'drop-after-commit') return HttpResponse.error();
+      if (step === 'server-error-after-commit') return contractError(500, 'INTERNAL_ERROR', 'mock server error');
+      return HttpResponse.json({ jobId: jobState.id, taskId: 2 } satisfies ApiAcceptedTask, { status: 202 });
+    }
     // 실제 analyze 게이트: draft · 원본 존재 · product_name
     if (!n1Draft) return contractError(409, 'INVALID_STATE', 'draft 작업이 아닙니다');
     if (n1Draft.sourceImages.length === 0) return contractError(400, 'VALIDATION_ERROR', '원본 이미지가 필요합니다');
     if (!n1Draft.patch.productName) return contractError(400, 'VALIDATION_ERROR', 'productName이 필요합니다');
+    analyzedN1Draft = n1Draft;
     n1Draft = null;
 
     jobState = { ...jobState, currentStep: 'N2', userFacingStatus: 'analyzing', status: 'processing' };
@@ -1270,6 +1814,7 @@ export const handlers = [
         state?.exclusionReason ?? sec.exclusionReason,
         state?.excludedStage ?? sec.excludedStage,
       );
+      if (isN3ChannelPolicyScenario(request.referrer)) return applyN3ChannelPolicyVariant(wire);
       return isN3CardVariantsScenario(request.referrer) ? applyN3CardVariant(wire) : wire;
     });
 
@@ -1299,14 +1844,13 @@ export const handlers = [
     if (!sec) return notFound(`Section '${params.sectionId}' not found`);
 
     const state = sectionState.get(sec.sectionId);
-    return HttpResponse.json(
-      toWireSection(
-        sec,
-        state?.bucket ?? sec.bucket,
-        state?.exclusionReason ?? sec.exclusionReason,
-        state?.excludedStage ?? sec.excludedStage,
-      ),
+    const wire = toWireSection(
+      sec,
+      state?.bucket ?? sec.bucket,
+      state?.exclusionReason ?? sec.exclusionReason,
+      state?.excludedStage ?? sec.excludedStage,
     );
+    return HttpResponse.json(isN3ChannelPolicyScenario(request.referrer) ? applyN3ChannelPolicyVariant(wire) : wire);
   }),
 
   // ──────────────────────────────────────────
@@ -1324,23 +1868,40 @@ export const handlers = [
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
     const sectionIdNum = Number(params.sectionId);
+    const body = (await request.json()) as Record<string, unknown>;
+    const key = request.headers.get('Idempotency-Key');
+    // sectionPatch 1. 형식 — action · 정의되지 않은 키 · revision 정수 · 키가 있으면 revision 필수(422)
+    if (body.action !== 'restore' && body.action !== 'exclude') {
+      return n5LayoutError(422, 'VALIDATION_ERROR', "action은 'restore' 또는 'exclude'여야 합니다", { fields: [{ loc: ['body', 'action'], msg: 'invalid' }] });
+    }
+    if (Object.keys(body).some((k) => k !== 'action' && k !== 'revision') || ('revision' in body && !Number.isInteger(body.revision)) || (key && !('revision' in body))) {
+      return n5LayoutError(422, 'VALIDATION_ERROR', 'request validation failed', { fields: [{ loc: ['body', 'revision'], msg: 'revision is required with Idempotency-Key' }] });
+    }
+    const bucket: SectionBucket = body.action === 'restore' ? 'include' : 'exclude';
+    const sentRevision = typeof body.revision === 'number' ? body.revision : null;
 
-    // N5 프리뷰 섹션(501~505) — 계약: "N5에서 excludedStage=N3 조작 시 409 INVALID_STATE"
+    // N5 프리뷰 섹션(501~505)
     const n5Section = n5PreviewSectionState.find((s) => s.id === sectionIdNum);
     if (n5Section) {
-      const n5Body = (await request.json()) as Record<string, unknown>;
-      if (n5Body.action !== 'restore' && n5Body.action !== 'exclude') {
-        return badRequest("action은 'restore' 또는 'exclude'여야 합니다");
-      }
-      if (jobState.currentStep === 'N5' && n5Section.excludedStage === 'N3') {
-        return contractError(409, 'INVALID_STATE', 'N3에서 제외된 섹션은 N5에서 변경할 수 없습니다');
-      }
-      const updated: MockN5PreviewSection =
-        n5Body.action === 'restore'
-          ? { ...n5Section, bucket: 'include', excludedStage: null }
-          : { ...n5Section, bucket: 'exclude', excludedStage: (jobState.currentStep as 'N3' | 'N5' | undefined) ?? null };
-      n5PreviewSectionState = n5PreviewSectionState.map((s) => (s.id === updated.id ? updated : s));
-      return HttpResponse.json(toWireN5Section(updated));
+      return withMockIdempotency({ operation: 'sectionPatch', jobId, targetId: sectionIdNum, key, body, referrer: request.referrer }, () => {
+        // 4. revision — 같은 상태 요청이어도 먼저 검사한다
+        if (sentRevision != null && sentRevision !== sectionRevisionOf(n5Section.id)) {
+          return n5LayoutError(409, 'REVISION_CONFLICT', 'section was changed', { current: toWireN5Section(n5Section) });
+        }
+        // 5. N5 에서 N3 제외 섹션 복원 거절(같은 상태 판정보다 먼저)
+        if (jobState.currentStep === 'N5' && n5Section.excludedStage === 'N3') {
+          return n5LayoutError(409, 'INVALID_STATE', 'N3에서 제외된 섹션은 N5에서 변경할 수 없습니다', { reason: 'n3_excluded_section' });
+        }
+        // 6. 이미 같은 상태 — 변경 없음(revision 그대로)
+        if (n5Section.bucket === bucket) return HttpResponse.json(toWireN5Section(n5Section));
+        const updated: MockN5PreviewSection =
+          bucket === 'include'
+            ? { ...n5Section, bucket: 'include', excludedStage: null }
+            : { ...n5Section, bucket: 'exclude', excludedStage: (jobState.currentStep as 'N3' | 'N5' | undefined) ?? null };
+        n5PreviewSectionState = n5PreviewSectionState.map((s) => (s.id === updated.id ? updated : s));
+        mockSectionRevisions.set(updated.id, sectionRevisionOf(updated.id) + 1);
+        return HttpResponse.json(toWireN5Section(updated));
+      });
     }
 
     const sec = mockSectionsResponse.sections.find((s) => toNumericId(s.sectionId) === sectionIdNum);
@@ -1348,18 +1909,21 @@ export const handlers = [
       return notFound(`Section '${params.sectionId}' not found`);
     }
 
-    const body = (await request.json()) as Record<string, unknown>;
-    const action = body.action;
-
-    if (action !== 'restore' && action !== 'exclude') {
-      return badRequest("action은 'restore' 또는 'exclude'여야 합니다");
-    }
-
-    const bucket: SectionBucket = action === 'restore' ? 'include' : 'exclude';
-    const excludedStage = bucket === 'include' ? null : (jobState.currentStep as JobCurrentStep | undefined) ?? null;
-    sectionState.set(sec.sectionId, { bucket, exclusionReason: null, excludedStage });
-
-    return HttpResponse.json(toWireSection(sec, bucket, null, excludedStage));
+    return withMockIdempotency({ operation: 'sectionPatch', jobId, targetId: sectionIdNum, key, body, referrer: request.referrer }, () => {
+      const current = sectionState.get(sec.sectionId)!;
+      if (sentRevision != null && sentRevision !== sectionRevisionOf(sectionIdNum)) {
+        return n5LayoutError(409, 'REVISION_CONFLICT', 'section was changed', {
+          current: toWireSection(sec, current.bucket, current.exclusionReason, current.excludedStage),
+        });
+      }
+      if (current.bucket === bucket) {
+        return HttpResponse.json(toWireSection(sec, current.bucket, current.exclusionReason, current.excludedStage));
+      }
+      const excludedStage = bucket === 'include' ? null : (jobState.currentStep as JobCurrentStep | undefined) ?? null;
+      sectionState.set(sec.sectionId, { bucket, exclusionReason: null, excludedStage });
+      mockSectionRevisions.set(sectionIdNum, sectionRevisionOf(sectionIdNum) + 1);
+      return HttpResponse.json(toWireSection(sec, bucket, null, excludedStage));
+    });
   }),
 
   // ──────────────────────────────────────────
@@ -1370,6 +1934,8 @@ export const handlers = [
   http.get('/jobs/:jobId/source-images', ({ params }) => {
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    // N1(draft)에서는 그 draft 에 올린 원본이다 — N2 중단 뒤 N1 복원이 같은 목록을 받는다
+    if (jobState.currentStep === 'N1' && n1Draft) return HttpResponse.json(sortedDraftImages(n1Draft));
     return HttpResponse.json(mockN3SourceImages);
   }),
 
@@ -1431,7 +1997,30 @@ export const handlers = [
 
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
-    return HttpResponse.json(jobState);
+    const serverCancel = mockServerCancel();
+    if (serverCancel) return HttpResponse.json({ ...jobState, status: 'cancelled', userFacingStatus: 'cancelled', ...cancelReasonField(serverCancel, 'job') });
+    // N1(draft) — PATCH 로 저장한 N1 값을 함께 돌려준다(N2 중단 뒤 N1 복원)
+    if (jobState.currentStep === 'N1' && n1Draft) {
+      const { productName, productCode, targetCountry, regulatoryClass, targetLanguage, specType, categoryId, keywords, imageType } = n1Draft.patch;
+      return HttpResponse.json({
+        ...jobState,
+        specType: specType ?? jobState.specType,
+        productName: productName ?? null,
+        productCode: productCode ?? null,
+        targetCountry: targetCountry ?? null,
+        regulatoryClass: regulatoryClass ?? null,
+        targetLanguage: targetLanguage ?? null,
+        categoryId: categoryId ?? null,
+        keywords: keywords ?? [],
+        imageType: imageType ?? null,
+        ...(mockOtcMonographMode() ? { otcMonograph: (n1Draft.patch as MockOtcPatch).otcMonograph ?? null } : {}),
+        ...(mockSalesSiteMode() ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
+        ...('channelSpecId' in n1Draft.patch ? { channelSpecId: n1Draft.patch.channelSpecId ?? null } : {}),
+      } satisfies ApiJob);
+    }
+    // A+ 실사용 Mock(enabled) — 흐름 작업을 A+ 작업(site + A+ 채널 · 고정 판)으로 보인다
+    const aplusOverride = mockAplusJobOverride();
+    return HttpResponse.json(aplusOverride ? { ...jobState, ...aplusOverride } : jobState);
   }),
 
   http.get('/jobs/:jobId/blocks', ({ params, request }) => {
@@ -1472,91 +2061,12 @@ export const handlers = [
 
     const blockId = Number(params.blockId);
     seedN5LegacyLayout(request.referrer);
-    const current = n5BlockState.get(blockId);
-    if (!current) return notFound(`Block '${blockId}' not found`);
-
     const body = (await request.json()) as Record<string, unknown>;
-    if (typeof body.trans1 !== 'string' || typeof body.revision !== 'number') {
-      return badRequest('trans1(string)과 revision(number)이 필요합니다');
-    }
-
-    // ── 블록 배치(layoutAdjust, BE develop 구현 완료·dev 배포 확인 필요 — lib/mock-api/n5-layout-adjust.ts). 키가 있을 때만 다룬다
-    const hasLayout = 'layoutAdjust' in body;
-    const layoutScenario = getN5LayoutScenario(request.referrer);
-    const parsedLayout = hasLayout ? parseMockLayoutPatch(body.layoutAdjust) : null;
-    if (parsedLayout && !parsedLayout.ok) return n5LayoutError(422, 'VALIDATION_ERROR', parsedLayout.message, null);
-    // 다른 곳에서 먼저 저장한 상황(?mockScenario=n5-layout-conflict) — 첫 배치 저장 직전에 서버 revision 을 한 번 올린다
-    if (hasLayout && layoutScenario === 'conflict' && !n5LayoutConflictFired) {
-      n5LayoutConflictFired = true;
-      n5BlockState.set(blockId, { ...current, revision: (current.revision ?? 0) + 1 });
-      return n5RevisionConflictResponse(withSectionInputFingerprint([n5BlockState.get(blockId) as ApiTextBlock], request.referrer)[0]);
-    }
-
-    if (body.revision !== current.revision) {
-      return n5RevisionConflictResponse(current);
-    }
-
-    let nextLayout = current.layoutAdjust ?? null;
-    // legacy 적용 박스를 지우는 저장(box 지정·전부 해제)은 layoutAdjust 가 null → null 이어도 적용 박스가 바뀐다
-    const clearsLegacy = parsedLayout?.ok === true && n5LegacyLayoutBox.has(blockId) && clearsMockLegacyBox(parsedLayout.patch);
-    if (parsedLayout?.ok) {
-      if (layoutScenario === 'fail') return n5LayoutError(500, 'INTERNAL_ERROR', 'mock layout save failure', null);
-      // 렌더 대상만(라벨·로고·빈 원문·빈 번역문 제외 — 같은 요청의 trans1 이 번역문을 채우면 대상)
-      if (current.isExcluded === true || current.role === 'product_label' || !current.sourceKo || body.trans1.trim() === '') {
-        return n5LayoutError(409, 'INVALID_STATE', 'not a render target', { reason: 'not_render_target' });
-      }
-      const section = n5PreviewSectionState.find((candidate) => candidate.id === current.sectionId);
-      const box = parsedLayout.patch?.box;
-      if (box && section && !isMockBoxInSection(box, section)) {
-        return n5LayoutError(400, 'VALIDATION_ERROR', 'box is outside the section', { fields: [{ loc: ['body', 'layoutAdjust', 'box'], msg: 'outside section' }] });
-      }
-      nextLayout = applyMockLayoutPatch(current.layoutAdjust, parsedLayout.patch, current.bbox);
-      // 같은 값 저장 — 번역문·정규화한 배치·적용 박스(legacy)가 모두 지금과 같으면 변경 없음(revision 유지·rerenderTaskId null)
-      if (body.trans1 === current.trans1 && isSameMockLayout(current.layoutAdjust, nextLayout) && !clearsLegacy) {
-        const [unchanged] = withSectionInputFingerprint([current], request.referrer);
-        return HttpResponse.json({ block: unchanged, rerenderTaskId: null });
-      }
-    }
-    // 처음 fixture 결과는 저장 직전 입력으로 고정한다 — 이후 입력이 바뀌면 최신이 아니다
-    {
-      const sectionBase = n5PreviewSectionState.find((s) => s.id === current.sectionId);
-      const before = n5SectionRenderState.get(current.sectionId as number);
-      if (sectionBase && before?.result?.inputFingerprint === '') {
-        n5SectionRenderState.set(current.sectionId as number, {
-          ...before,
-          result: { ...before.result, inputFingerprint: mockSectionFingerprint(sectionBase, request.referrer) },
-        });
-      }
-    }
-
-    const updated: ApiTextBlock = {
-      ...current,
-      trans1: body.trans1,
-      charCount: body.trans1.length,
-      revision: current.revision + 1,
-      layoutAdjust: nextLayout,
-      // 번역문이 바뀌면 글 기반 검사를 새 번역문으로 — 해결된 signal 은 응답 block 에서 빠지고 이후 /blocks 에도 다시 나오지 않는다
-      signals: body.trans1 === current.trans1 ? current.signals : recheckMockTextSignals(current.signals, body.trans1),
-    };
-    n5BlockState.set(blockId, updated);
-    if (clearsLegacy) n5LegacyLayoutBox.delete(blockId);
-
-    const rerenderTaskId = n5TaskIdCounter++;
-    n5TaskState.set(rerenderTaskId, { blockId, pollCount: 0, createdAt: Date.now() });
-    // 저장이 섹션 미리보기 시도를 새로 만든다. 이전 성공 결과는 새 결과가 채택될 때까지 남는다
-    const sectionId = updated.sectionId as number;
-    const render = n5SectionRenderState.get(sectionId) ?? { result: null, attempt: null };
-    // ?mockRender=supersede* — 아직 끝나지 않은 앞선 시도는 이 시도로 대체된다(BE: cancelled/superseded)
-    const supersede = getMockRenderMode(request.referrer).supersede;
-    const previousTask = render.attempt ? n5TaskState.get(render.attempt.taskId) : undefined;
-    if (supersede && render.attempt && previousTask && render.attempt.status !== 'done' && render.attempt.status !== 'failed') {
-      n5TaskState.delete(render.attempt.taskId);
-      if (supersede === 'cancel') n5CancelledTaskState.set(render.attempt.taskId, previousTask.blockId);
-    }
-    n5SectionRenderState.set(sectionId, { ...render, attempt: { taskId: rerenderTaskId, status: 'pending', errorCode: null, retryable: false } });
-
-    const [withFingerprint] = withSectionInputFingerprint([updated], request.referrer);
-    return HttpResponse.json({ block: withFingerprint, rerenderTaskId });
+    // 저장 공통 — 같은 키·같은 요청은 최초 응답 재생, 다른 요청은 409 DUPLICATE(lib/mock-api/idempotency-store.ts)
+    return withMockIdempotency(
+      { operation: 'blockPatch', jobId, targetId: blockId, key: request.headers.get('Idempotency-Key'), body, referrer: request.referrer },
+      () => applyMockBlockPatch(blockId, body, request.referrer),
+    );
   }),
 
   // ──────────────────────────────────────────
@@ -1619,8 +2129,24 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
+    const serverCancel = mockServerCancel();
+    if (serverCancel) {
+      return HttpResponse.json({
+        jobStatus: 'cancelled',
+        currentStep: jobState.currentStep,
+        userFacingStatus: 'cancelled',
+        progress: 0,
+        total: 0,
+        done: 0,
+        failedCount: 0,
+        stages: [],
+        items: [],
+        ...cancelReasonField(serverCancel, 'tasks'),
+      });
+    }
+
     // ?scenario=n2-error·n4-error — 단계를 진행시키지 않고 전체 실패 화면에 고정한다
-    const errorScenarioStep = getProcessingErrorScenarioStep(request.referrer);
+    const errorScenarioStep = processingErrorScenarioAborted ? null : getProcessingErrorScenarioStep(request.referrer);
     if (errorScenarioStep) {
       return HttpResponse.json({
         jobStatus: 'failed',
@@ -1649,7 +2175,21 @@ export const handlers = [
     let n6RenderProgress: number | null = null;
     if (n6LatestRenderTaskId != null) {
       const state = n6RenderTaskState.get(n6LatestRenderTaskId);
-      if (state) {
+      if (state?.failure) {
+        items.push({
+          taskId: n6LatestRenderTaskId,
+          taskType: 'render',
+          unitType: 'job',
+          unitId: jobState.id,
+          status: 'failed',
+          uiStatus: 'failed',
+          retryCount: 0,
+          maxRetry: 3,
+          retryable: state.failure.retryable,
+          errorCode: state.failure.errorCode,
+          revision: null,
+        });
+      } else if (state) {
         state.pollCount += 1;
         const done = state.pollCount >= N6_RENDER_DONE_POLLS;
         n6RenderProgress = done ? 1 : state.pollCount / N6_RENDER_DONE_POLLS;
@@ -1806,7 +2346,53 @@ export const handlers = [
       ...(jobState.currentStep === 'N2' && jobProgress.analysisProgress
         ? { analysisProgress: jobProgress.analysisProgress }
         : {}),
+      // 계약(BE PR #157): failed · N4 이고 진행 중인 하류 실행이 있을 때만 싣는다 — 그 밖에는 속성을 생략한다
+      ...(jobState.currentStep === 'N4' && jobState.status === 'failed' && (globalThis as Record<string, unknown>)[MOCK_N4_JOB_RETRY_FLAG] != null
+        ? { jobRetry: (globalThis as Record<string, unknown>)[MOCK_N4_JOB_RETRY_FLAG] }
+        : {}),
     });
+  }),
+
+  // ──────────────────────────────────────────
+  // N4 오류 작업 단위 재시도 (API-JOB-08, POST /jobs/:jobId/resume) — BE PR #157(9300950) 합의 계약 · 실서버 미배포.
+  // 요청 본문 없음. failed · N4 만 받는다(그 밖 409 INVALID_STATE). 차단이 있으면 아무것도 바꾸지 않고 409 RETRY_NOT_ALLOWED.
+  // 202 { jobId, status, currentStep, retriedTaskIds, fallbackSectionIds } — 두 배열은 항상 있다.
+  // ──────────────────────────────────────────
+  http.post('/jobs/:jobId/resume', async ({ params }) => {
+    const jobId = params.jobId as string;
+    if (jobId !== MOCK_JOB_ID || mockJobCancelled) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
+    const step = takeResumeScriptStep();
+    if (step === 'already-running') {
+      restartMockN4Run();
+      return contractError(409, 'INVALID_STATE', 'job is not in failed N4');
+    }
+    if (jobState.currentStep !== 'N4' || jobState.status !== 'failed' || step === 'invalid-state') {
+      return contractError(409, 'INVALID_STATE', 'job is not in failed N4');
+    }
+    if (typeof step === 'object') {
+      return HttpResponse.json(
+        { error: { code: 'RETRY_NOT_ALLOWED', message: 'job retry is blocked', retryable: false, details: { blocking: step.blocking }, traceId: 'mock-trace' } },
+        { status: 409 },
+      );
+    }
+    (globalThis as Record<string, unknown>)[MOCK_N4_JOB_RETRY_FLAG] = undefined;
+    if (step === 'fallback') {
+      const flags = globalThis as Record<string, unknown>;
+      flags[MOCK_N4_SCRIPT_FLAG] = undefined;
+      flags[MOCK_N4_FAIL_FLAG] = undefined;
+      n4PollIndex = 0;
+      jobState = { ...jobState, currentStep: N4_NEXT_STEP, status: 'review', userFacingStatus: N4_NEXT_USER_FACING_STATUS };
+      return HttpResponse.json(
+        { jobId: Number(jobState.id), status: jobState.status, currentStep: jobState.currentStep, retriedTaskIds: [], fallbackSectionIds: [501] },
+        { status: 202 },
+      );
+    }
+    restartMockN4Run();
+    if (step === 'drop-after-commit') return HttpResponse.error();
+    return HttpResponse.json(
+      { jobId: Number(jobState.id), status: jobState.status, currentStep: jobState.currentStep, retriedTaskIds: [9002], fallbackSectionIds: [] },
+      { status: 202 },
+    );
   }),
 
   // ──────────────────────────────────────────
@@ -1820,6 +2406,10 @@ export const handlers = [
   http.post('/jobs/:jobId/confirm', async ({ params, request }) => {
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+
+    // A+ 실사용 Mock — 포함 모듈 0개 · INVALID_STATE 스위치(lib/msw/aplus-live-handlers.ts)
+    const aplusRejection = mockAplusConfirmRejection();
+    if (aplusRejection) return aplusRejection;
 
     const hasIncludedSection = n5PreviewSectionState.some((s) => s.bucket === 'include');
     if (!hasIncludedSection) {
@@ -1865,8 +2455,11 @@ export const handlers = [
     // userFacingStatus가 'done'으로 바뀐다(아래 tasks 핸들러 참고).
     jobState = { ...jobState, currentStep: 'N6', status: 'review', userFacingStatus: 'reviewing' };
     registerOrReuseN6RenderTask();
+    // 렌더 입력 오류(BE 11/28 제안) — 확정 트랜잭션에서 입력 구성이 실패하면 작업은 failed · N6 로 끝난다(200 은 그대로)
+    if (isN6RenderFailed()) jobState = { ...jobState, status: 'failed', userFacingStatus: 'failed' };
 
-    return HttpResponse.json(jobState);
+    // 실제 서버 코드의 확정 응답은 세 필드다(명세의 전체 Job 이 아니다) — FE 는 두 모양 모두 받는다(lib/n5/confirm-response.ts)
+    return HttpResponse.json({ jobId: jobState.id, status: jobState.status, currentStep: jobState.currentStep });
   }),
 
   // ──────────────────────────────────────────
@@ -1880,6 +2473,14 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
+    // 경계 이탈로 실패한 같은 입력의 재시도는 받지 않는다(BE 제안 — 409 RETRY_NOT_ALLOWED · 자동 재시도 없음)
+    const latest = n6LatestRenderTaskId != null ? n6RenderTaskState.get(n6LatestRenderTaskId) : undefined;
+    if (latest?.failure?.errorCode === 'IMAGE_BOUNDARY_EXCEEDED') {
+      return HttpResponse.json(
+        { error: { code: 'RETRY_NOT_ALLOWED', message: '같은 입력으로 다시 렌더링할 수 없습니다', retryable: false, traceId: 'mock-boundary' } },
+        { status: 409 },
+      );
+    }
     const renderTaskId = registerOrReuseN6RenderTask();
     return HttpResponse.json({ renderTaskId }, { status: 202 });
   }),
@@ -1893,12 +2494,15 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/jobs/:jobId/deliverables', ({ params }) => {
     const jobId = params.jobId as string;
+    // 보관함 카드 작업 — 이미 렌더 · 저장이 끝난 작업이라 구성요소 상태만 준다(images · csv 활성, html · psd 비활성)
+    if (isMockLibraryJob(jobId)) return HttpResponse.json({ deliverables: [], components: mockN6Components } satisfies ApiDeliverableList);
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
     const renderDone = isN6RenderDone();
     const response: ApiDeliverableList = {
       // 결과 이미지는 그 최종 렌더를 등록한 순간의 서버 block snapshot 으로 만든다(고정 fixture 가 아니다)
-      deliverables: renderDone ? mockN6DeliverablesFromSnapshot() : [],
+      // A+ 실사용 Mock(enabled)이면 포함 모듈당 970×300 PNG(lib/msw/aplus-live-handlers.ts)
+      deliverables: renderDone ? (mockAplusDeliverables() ?? mockN6DeliverablesFromSnapshot()) : [],
       components: renderDone
         ? mockN6Components
         : mockN6Components.map((c) => ({ ...c, status: 'pending', isGenerated: false, isActive: false })),
@@ -1923,7 +2527,7 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.post('/jobs/:jobId/export', async ({ params, request }) => {
     const jobId = params.jobId as string;
-    if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    if (jobId !== MOCK_JOB_ID && !isMockLibraryJob(jobId)) return notFound(`Job '${jobId}' not found`);
 
     const body = (await request.json().catch(() => ({}))) as { components?: unknown };
     const components = Array.isArray(body.components)
@@ -1951,7 +2555,7 @@ export const handlers = [
     const artifactId = n6ExportArtifactIdCounter++;
     // 계약(API-FIN-04): 둘 이상이면 zip 하나, 하나면 그 구성요소(csv·images)를 돌려준다
     const artifactType = (components.length > 1 ? 'zip' : components[0]) as ApiExportResponse['artifactType'];
-    n6ExportArtifactState.set(artifactId, { artifactType, components });
+    n6ExportArtifactState.set(artifactId, { jobId, artifactType, components });
     for (const c of components) n6GeneratedComponents.add(c);
     if (components.length > 1) n6GeneratedComponents.add('zip');
 
@@ -1969,14 +2573,51 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/jobs/:jobId/exports/:artifactId/download', ({ params }) => {
     const jobId = params.jobId as string;
-    if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    if (jobId !== MOCK_JOB_ID && !isMockLibraryJob(jobId)) return notFound(`Job '${jobId}' not found`);
 
     const artifactId = Number(params.artifactId);
     const artifact = n6ExportArtifactState.get(artifactId);
-    if (!artifact) return notFound(`Export artifact '${artifactId}' not found`);
+    // 다른 작업이 만든 산출물은 이 작업의 링크가 아니다(남의 job · 미생성 = 404)
+    if (!artifact || artifact.jobId !== jobId) return notFound(`Export artifact '${artifactId}' not found`);
     if (takeMockFlag(MOCK_EXPORT_DOWNLOAD_NOT_FOUND_ONCE_FLAG)) return notFound(`Export artifact '${artifactId}' not found`);
 
     const fileName = artifact.artifactType === 'csv' ? 'export.csv' : 'export.zip'; // images 단독도 zip 묶음(BE 와 같음)
+    return HttpResponse.json({
+      url: `/mock/download/${fileName}?token=mock-presigned-${artifactId}`,
+      fileName,
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    });
+  }),
+
+  // ──────────────────────────────────────────
+  // N6 — 첫 다운로드 = 다운로드 링크 + 완료 기록 (API-FIN-05 POST · BE PR #160 4b1f18e 계약 · 미병합 · dev 미확인).
+  // 순서: 취소 409 → 완료할 수 없는 상태(최종 렌더 미완료) 409 → 산출물 검증 404 → (저장 대기면) 완료 기록 → 링크.
+  // 이미 완료(isSaved)면 상태 · savedAt 을 바꾸지 않고 링크만 준다 — 반복 · 응답 유실 뒤 재요청에도 완료 전이는 한 번이다.
+  // ──────────────────────────────────────────
+  http.post('/jobs/:jobId/exports/:artifactId/download', ({ params }) => {
+    const jobId = params.jobId as string;
+    if (jobId !== MOCK_JOB_ID || mockJobCancelled) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
+    if (mockServerCancel()) return contractError(409, 'INVALID_STATE', '취소된 작업');
+
+    const step = takeFirstDownloadStep();
+    if (step === 'drop-before-commit') return HttpResponse.error();
+    if (step === 'server-error') return contractError(500, 'INTERNAL_ERROR', '다운로드 처리 중 오류가 발생했습니다');
+    if (step === 'conflict') return contractError(409, 'INVALID_STATE', '지금 상태에서는 다운로드할 수 없습니다');
+
+    if (jobState.currentStep !== 'N6' || !isN6RenderDone()) return contractError(409, 'INVALID_STATE', '최종 렌더가 성공하지 않았다');
+    const artifactId = Number(params.artifactId);
+    const artifact = n6ExportArtifactState.get(artifactId);
+    if (!artifact) return contractError(404, 'NOT_FOUND', 'artifact not found');
+
+    if (!jobState.isSaved) {
+      jobState = { ...jobState, isSaved: true, status: 'done', userFacingStatus: 'done' };
+      mockJobSavedAt = new Date().toISOString();
+      const flags = globalThis as Record<string, unknown>;
+      flags[MOCK_FIRST_DOWNLOAD_COMPLETIONS_FLAG] = (Number(flags[MOCK_FIRST_DOWNLOAD_COMPLETIONS_FLAG]) || 0) + 1;
+    }
+    if (step === 'drop-after-commit') return HttpResponse.error();
+
+    const fileName = artifact.artifactType === 'csv' ? 'export.csv' : 'export.zip';
     return HttpResponse.json({
       url: `/mock/download/${fileName}?token=mock-presigned-${artifactId}`,
       fileName,
@@ -2048,10 +2689,24 @@ export const handlers = [
   // 계약: job(is_saved=true) 투영. 고정 fixture(저장 완료 job들) 뒤에, 흐름 job이
   // 저장됐으면 그 카드도 함께 돌려준다. 미저장 job은 포함하지 않는다.
   // ──────────────────────────────────────────
-  http.get('/library', () => {
-    const cards: ApiLibraryCard[] = [...mockLibraryCards];
+  http.delete('/library/:jobId', ({ params }) => {
+    if (!mockLibraryDeleteEnabled()) return contractError(405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
+    const jobId = Number(params.jobId);
+    const failIds = (globalThis as Record<string, unknown>).__pixlateMockLibraryDeleteFailIds;
+    if (Array.isArray(failIds) && failIds.includes(jobId)) return contractError(500, 'INTERNAL_ERROR', 'mock library delete failure');
+    if (!mockLibraryCards.some((c) => c.jobId === jobId) || mockDeletedLibraryJobIds.has(jobId)) return notFound(`Library card '${jobId}' not found`);
+    mockDeletedLibraryJobIds.add(jobId);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  // brandId(서버 8cf2529) — 형식 오류 422, 0 이하 404 brand_not_found, 그 밖에는 그 브랜드 카드만(없으면 [])
+  http.get('/library', ({ request }) => {
+    const rawBrandId = new URL(request.url).searchParams.get('brandId');
+    if (rawBrandId !== null && !/^-?\d+$/.test(rawBrandId)) return contractError(422, 'VALIDATION_ERROR', 'request validation failed');
+    if (rawBrandId !== null && Number(rawBrandId) <= 0) return notFound('brand not found');
+    const cards: ApiLibraryCard[] = mockLibraryCards.filter((c) => c.jobId == null || !mockDeletedLibraryJobIds.has(c.jobId));
     if (jobState.isSaved) cards.push(buildMockLibraryCardFromJobState(mockJobSavedAt));
-    return HttpResponse.json(cards);
+    return HttpResponse.json(rawBrandId === null ? cards : cards.filter((c) => c.brandId === Number(rawBrandId)));
   }),
 
   // ──────────────────────────────────────────
@@ -2059,12 +2714,24 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/master/countries', () => HttpResponse.json(mockMasterCountries)),
   http.get('/master/languages', () => HttpResponse.json(mockMasterLanguages)),
-  http.get('/master/channel-specs', () => HttpResponse.json(mockMasterChannelSpecs)),
+  // A+ 실사용 Mock 스위치가 있으면 A+ 행(amazon_us_aplus — 활성 · 비활성)을 덧붙인다(lib/msw/aplus-live-handlers.ts)
+  http.get('/master/channel-specs', () => {
+    const aplus = mockAplusChannelRow();
+    return HttpResponse.json(aplus ? [...mockMasterChannelSpecs, aplus] : mockMasterChannelSpecs);
+  }),
   // N1 카테고리 트리 (API-MST-04) — 실서버와 같은 Category 평면 배열
   http.get('/master/categories', () => HttpResponse.json(mockMasterCategories)),
+  // 판매 사이트 목록(BE 12-01 제안 · 미배포) — 스위치가 없으면 지금 서버처럼 경로 없음(404)
+  http.get('/master/sales-sites', () => {
+    const mode = mockSalesSiteMode();
+    if (!mode) return contractError(404, 'NOT_FOUND', 'Not Found');
+    if (mode === 'list-failed') return contractError(500, 'INTERNAL_ERROR', '판매 사이트 목록을 불러오지 못했습니다');
+    return HttpResponse.json(mockSalesSiteList(mode));
+  }),
 
   // M2 — 브랜드 정보·로고 (lib/msw/m2-brand-handlers.ts)
   ...m2BrandHandlers,
+  ...aplusLiveHandlers,
 
   // ──────────────────────────────────────────
   // presigned 다운로드 URL(mock) — 실제로는 S3 객체다. 위 download 응답의 url 이 이 경로를

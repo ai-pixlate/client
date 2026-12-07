@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 import { reachN6 } from './helpers/reach-n6';
+import { useLegacyN6Download } from './helpers/n6-legacy-download';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 // ─────────────────────────────────────────────────────────────────
@@ -50,6 +51,13 @@ async function spyDirectoryPicker(page: Page) {
   });
 }
 const pickerCalls = (page: Page) => page.evaluate(() => (window as unknown as { __pickerCalls: number }).__pickerCalls);
+
+
+// 첫 다운로드 서버 지원 상수를 켠 뒤(2026-11-30 공동 검증용)에도 이 spec 은 기존 GET 다운로드 흐름(상수를 되돌릴 때의 동작)을 검증한다.
+// 첫 다운로드(POST 완료 기록) 흐름은 e2e/n6-first-download.spec.ts 가 본다
+test.beforeEach(async ({ page }) => {
+  await useLegacyN6Download(page);
+});
 
 test('A. 기본 선택(images/ + content.csv) 내보내기 — 폴더 선택 없이 POST /export → artifactId → GET download → 브라우저 다운로드', async ({
   page,

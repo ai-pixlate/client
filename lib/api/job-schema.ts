@@ -41,3 +41,27 @@ export type ApiSourceImageUploadResult = components['schemas']['SourceImageUploa
  * 속성이 없으면 기존 progress·stages·items 로 표시한다. 퍼센트는 제공하지 않는다.
  */
 export type ApiAnalysisProgress = components['schemas']['AnalysisProgress'];
+
+/**
+ * 처리 중단·직전 화면 복귀 응답 (POST /jobs/{jobId}/abort, API-JOB-07). 명세(3.5.10) AbortResponse 는 { returnTo, job } 이고
+ * required 가 없다. BE 회신(11/28 기준)으로 현재 서버는 { returnTo, jobId } 를 주고, 이후 { returnTo, job, jobId } 로 보완할 예정이다.
+ * 그래서 세 키를 모두 선택으로 받고 어느 것도 화면 전환 근거로 쓰지 않는다 — 복귀 여부는 JOB-05 재조회의 currentStep 으로만 정한다.
+ */
+export type ApiAbortResponse = Omit<components['schemas']['AbortResponse'], 'returnTo'> & {
+  /** 명세 enum 은 N1·N3 이다. N6 확장(BE 11/28 제안 · 미배포)은 N5 를 준다 — 이 값도 화면 전환 근거로 쓰지 않는다 */
+  returnTo?: components['schemas']['AbortResponse']['returnTo'] | 'N5';
+  jobId?: number | string;
+};
+
+/**
+ * N4 작업 단위 재시도 202 응답 (POST /jobs/{jobId}/resume, API-JOB-08). BE PR #157(9300950) docs/openapi.yaml JobResumeAccepted 를 옮겼다 —
+ * 공개 명세 게시본·생성 타입(lib/api/generated)에는 아직 없어 생성 타입을 다시 만들지 않고 여기 둔다(배포 확인 뒤 생성 타입으로 바꾼다).
+ * 두 배열은 정보 확인용이다 — 화면 전환·진행률은 JOB-05 재조회로 정한다. fallbackSectionIds 는 그 섹션 처리가 모두 끝났다는 뜻이 아니다.
+ */
+export interface ApiJobResumeAccepted {
+  jobId?: number;
+  status?: string;
+  currentStep?: string;
+  retriedTaskIds?: number[];
+  fallbackSectionIds?: number[];
+}

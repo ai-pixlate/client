@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 
 import { TypesetBlock } from '@/app/_components/typeset/typeset-block';
 import type { ApiPreviewRenderBlock } from '@/lib/api/n5-schema';
+import { applyAutoHeightOverflow } from '@/lib/n5/auto-height';
 import { toTypesetServerStyle } from '@/lib/n5/preview-state';
 import {
   type TypesetFontReadiness,
@@ -24,6 +25,9 @@ import { toTypesetMeasureInput, type TypesetRenderModel } from '@/lib/n5/typeset
  *   → TypesetBlock 으로 [data-render-section] 안에 그림 + openTypesetMeasurer().measure() 로 같은 입력을 잰다.
  *
  * 줄바꿈·측정 로직을 새로 만들지 않는다. N5 편집·저장 경로와는 독립이다(세션 초안이 없으므로 renderInput 값만 쓴다).
+ * 넘침 판정(원본 규격 정책, 2026-12-01 PM 동의 · BE 제안): measure.overflow 의 좌·우·위는 renderInput box 기준, 아래는 자동 높이
+ * ink.bottom > y + min(textHeightPx, 섹션 높이 − y) 기준이다(lib/n5/auto-height.ts applyAutoHeightOverflow, 허용 오차 0).
+ * measure.bbox 는 renderInput box 그대로다(저장 높이를 바꾸지 않는다). 이 경로는 원본 규격 전용이다 — A+ 고정 슬롯은 네 방향 상자 판정이다.
  * 성공 응답을 받은 뒤에만 [data-render-section] 을 촬영한다. 실패하면 섹션을 지워 이전 섹션이 촬영되지 않게 한다.
  * 한 번에 한 요청만 처리한다 — 진행 중에 들어온 요청은 busy 로 돌려준다(섹션끼리 섞이지 않게).
  */
@@ -46,6 +50,7 @@ export interface InternalRenderInput {
 
 export interface InternalRenderBlockResult {
   blockId: number;
+  /** overflow.bottom 은 자동 높이 기준(위 설명), 나머지 필드는 공통 측정기 결과 그대로 */
   measure: TypesetMeasureSuccess;
   /** 같은 규칙으로 줄바꿈한 글 전체 높이(원본 px, measureTextHeight). 글이 비어 있으면 null */
   textHeightPx: number | null;
@@ -154,7 +159,8 @@ export function RenderHost() {
         });
       }
 
-      // 폰트 — 측정기 기본 weight(400/600)와 블록이 쓰는 weight 가 모두 실제 FontFace 로 로드돼야 한다. fallback 으로 그리지 않는다
+      // 폰트 — 측정기 기본 weight(400/600)와 블록이 쓰는 weight 가 모두 실제 FontFace 로 로드돼야 한다. 문장 전체를 대체 폰트로 그리지 않는다
+      // (지정 폰트에 없는 개별 글자만 브라우저 대체 폰트로 그리고, N5 와 같은 측정기가 같은 조건으로 잰다)
       const weightsByFamily = new Map<string, Set<number>>();
       for (const model of models) {
         const style = model.serverStyle!;
@@ -198,7 +204,7 @@ export function RenderHost() {
         return { ok: false, reason: 'measurer-failed', detail: `그린 블록 ${drawn}/${models.length}` };
       }
 
-      // 측정 — N5 와 같은 측정기. 실패를 fallback 결과로 바꾸지 않는다
+      // 측정 — N5 와 같은 측정기. 실패를 fallback 결과로 바꾸지 않는다(대체 폰트 글자는 실패 사유가 아니다 · 어떤 폰트로도 못 그린 글자는 실패)
       const blocks: InternalRenderBlockResult[] = [];
       for (const model of models) {
         const measurer = measurers.get(model.serverStyle!.fontFamily)!;
@@ -208,7 +214,13 @@ export function RenderHost() {
           clearSection();
           return { ok: false, reason: 'measurer-failed', detail: `blockId ${model.blockId} ${measure.reason}: ${measure.detail}` };
         }
-        blocks.push({ blockId: model.blockId, measure, textHeightPx: measurer.measureTextHeight(measureInput) });
+        const textHeightPx = measurer.measureTextHeight(measureInput);
+        const judged = applyAutoHeightOverflow(measure, textHeightPx, model.text.trim() === '', { width: input.width, height: input.height });
+        if (!judged.ok) {
+          clearSection();
+          return { ok: false, reason: 'measurer-failed', detail: `blockId ${model.blockId} auto-height: ${judged.detail}` };
+        }
+        blocks.push({ blockId: model.blockId, measure: judged.measure, textHeightPx });
       }
 
       section.dataset.renderState = 'ready';

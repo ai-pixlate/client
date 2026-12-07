@@ -70,3 +70,27 @@ export function updateTranslationDrafts(
   else map.delete(blockId);
   return map;
 }
+
+/**
+ * 미리보기 [다시 시도]를 막는 사유(PM 12-02). 재시도는 서버에 마지막으로 저장된 번역문을 다시 렌더한다 —
+ * 저장하지 않은 초안이 있거나 그 초안을 저장하는 중이면 막는다(초안을 자동 저장 · PATCH 하지 않는다).
+ * null 이면 막지 않는다 — 실제로 누를 수 있는지는 서버 retryable · taskId · 요청 진행 상태가 함께 정한다(n5-task-retry.tsx).
+ */
+export const PREVIEW_RETRY_BLOCKED_BY_DRAFT = '수정한 문장을 먼저 저장해 주세요.';
+
+export function previewRetryBlockedReason(state: { hasUnsavedDraft: boolean; saving: boolean }): string | null {
+  return state.hasUnsavedDraft || state.saving ? PREVIEW_RETRY_BLOCKED_BY_DRAFT : null;
+}
+
+/** 저장하지 않은 초안이 있는 섹션 — 섹션 안내의 [미리보기 다시 시도]도 같은 규칙으로 막는다. 서버값과 같은 초안은 세지 않는다 */
+export function sectionIdsWithUnsavedDrafts(
+  drafts: ReadonlyMap<number, TranslationDraft>,
+  blocks: readonly { id: number; sectionId: number; translatedText: string }[],
+): Set<number> {
+  const result = new Set<number>();
+  for (const block of blocks) {
+    const entry = drafts.get(block.id);
+    if (entry && entry.draft !== block.translatedText) result.add(block.sectionId);
+  }
+  return result;
+}

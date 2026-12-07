@@ -170,28 +170,46 @@ test('I. resize·글자 배율 — 조작 직후 PATCH 0, [저장하러 가기]�
   expect(Math.abs(box.h - (afterFont.height * box.w) / afterFont.width)).toBeLessThan(0.05);
 });
 
-test('세로 손잡이 — 사용자가 정한 높이는 사용자 배치라 [저장하러 가기]에서 저장된다(진입 보정과 구분)', async ({ page }) => {
+// PRD v3.6.5 F-CFM-15(PM 11-30 N5 9차) — 손잡이는 폭만 바꾸고 높이는 Auto Height 다. 사용자가 높이를 정해 저장하는 경로는 없다
+test('위아래 끌기 — 손잡이를 위아래로만 끌면 박스·이력·배치 초안이 없고 [저장하러 가기]도 PATCH 를 만들지 않는다', async ({ page }) => {
   const patches = trackPatches(page);
   await open(page);
   await expectWrapsText(page, 9112);
   await page.getByTestId('n5-block-pin-9112').click();
   const shown = await boxOf(page, 9112);
-  const h = (await page.getByTestId('n5-block-handle-s').boundingBox())!;
+  const h = (await page.getByTestId('n5-block-handle-w').boundingBox())!;
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
   await page.mouse.down();
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2 + 30, { steps: 6 });
   await page.mouse.up();
-  await settled(page);
-  expect(patches).toEqual([]);
+  // 이력이 생기지 않으므로 settled(실행 취소 활성 대기)를 쓰지 않는다 — 렌더가 끝날 시간만 둔다
+  await page.waitForTimeout(500);
   const after = await boxOf(page, 9112);
-  expect(after.height).toBeGreaterThan(shown.height + 20);
-  await expect(page.getByTestId('n5-block-selection')).toHaveAttribute('data-manual-height', 'true');
+  for (const key of ['left', 'top', 'width', 'height'] as const) expect(Math.abs(after[key] - shown[key]), key).toBeLessThan(0.05);
+  await expect(page.getByTestId('n5-undo')).toBeDisabled(); // 이력도 없다
+  // 바뀐 배치가 없으니 [저장하러 가기]도 PATCH 를 만들지 않는다
+  await saveAll(page);
+  expect(patches).toEqual([]);
+});
+
+test('폭 조절 저장 — 저장 높이는 새 폭의 Auto Height(사용자가 정한 높이가 아님)이고 저장·재조회 뒤에도 글을 감싼다', async ({ page }) => {
+  const patches = trackPatches(page);
+  await open(page);
+  await expectWrapsText(page, 9112);
+  await page.getByTestId('n5-block-pin-9112').click();
+  const shown = await boxOf(page, 9112);
+  await dragHandle(page, 'e', -200);
+  await settled(page);
+  const narrow = await boxOf(page, 9112);
+  expect(narrow.width).toBeLessThan(shown.width);
+  await expectWrapsText(page, 9112);
 
   await saveAll(page);
   expect(patches).toHaveLength(1);
   const box = patches[0].body.layoutAdjust!.box!;
-  expect(Math.abs(box.h - (after.height * ORIGINAL_9112.w) / after.width)).toBeLessThan(0.05);
-  // 저장·재조회 뒤에도 Auto Height 가 사용자 높이를 덮지 않는다
+  // 저장 높이 = 화면 Auto Height 높이(표시 배율만 원본 px 로 되돌린 값)
+  expect(Math.abs(box.h - (narrow.height * box.w) / narrow.width)).toBeLessThan(0.05);
+  // 저장·재조회 뒤에도 박스가 글을 감싼다(높이를 고정하지 않는다)
   await page.waitForTimeout(1_000);
-  expect(Math.abs((await boxOf(page, 9112)).height - after.height)).toBeLessThan(0.05);
+  await expectWrapsText(page, 9112);
 });

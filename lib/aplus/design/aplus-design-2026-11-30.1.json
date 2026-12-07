@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "designVersion": "aplus-design@2026-11-30.1",
+  "compatibleSpecVersions": ["aplus-spec@2026-11-24.3"],
+  "status": "release-prototype",
+  "statusNote": "PM 승인(2026-11-30): 이번 릴리스는 시제품 디자인을 쓴다. 값은 FE 렌더러가 쓰던 실제 값을 그대로 옮긴 것이며(참고 렌더러 server docs/ai-experiments/tools/aplus_review 기본값 기반), BE 계약서 예시값이 아니다. undecided 로 표시한 값은 확정값이 아니다.",
+  "font": {
+    "family": "Pretendard",
+    "cssFamily": "\"Pretendard\", Arial, sans-serif",
+    "weightsUsed": [400, 600, 700],
+    "asset": {
+      "kind": "cdn-stylesheet",
+      "package": "orioncactus/pretendard",
+      "version": "1.3.9",
+      "url": "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css",
+      "note": "레포 안에 글꼴 파일이 없다(app/layout.tsx 가 CDN 을 읽는다). 서버 렌더 전 글꼴 파일·해시 고정이 필요하다."
+    }
+  },
+  "theme": {
+    "bg": "#FFFFFF",
+    "photoBg": "#EEF2F5",
+    "text": "#222222",
+    "accent": "#5B8C6A",
+    "muted": "color-mix(in srgb, #222222 72%, #FFFFFF)",
+    "timelineLine": "color-mix(in srgb, #5B8C6A 45%, #FFFFFF)",
+    "pillBg": "rgba(0, 0, 0, 0.55)",
+    "pillText": "#FFFFFF",
+    "accentText": "#5B8C6A",
+    "cardBg": "color-mix(in srgb, #5B8C6A 7%, #FFFFFF)",
+    "swatchRing": "inset 0 0 0 1px rgba(0, 0, 0, 0.08)",
+    "onAccent": "#FFFFFF"
+  },
+  "shape": {
+    "cardRadius": 12,
+    "chipRadius": 16,
+    "labelLetterSpacingEm": 0.16
+  },
+  "weight": { "headline": 700, "item": 600, "body": 400, "pill": 700, "number": 700, "label": 700 },
+  "lineHeight": {
+    "headline": 1.2,
+    "body": 1.4,
+    "bullet": 1.3,
+    "prose": 1.5,
+    "stepTitle": 1.25,
+    "stepBody": 1.35,
+    "pill": 1.2,
+    "bodyLong": 1.45,
+    "swatchHeadline": 1.15,
+    "caption": 1.3
+  },
+  "textStyles": {
+    "label": { "fontSize": 12, "weight": "label", "lineHeight": "headline", "uppercase": true, "letterSpacingEm": 0.16, "tone": "accent" },
+    "moduleTitle30": { "fontSize": 30, "weight": "headline", "lineHeight": "headline", "maxLines": 1 },
+    "moduleTitle30Center": { "fontSize": 30, "weight": "headline", "lineHeight": "headline", "maxLines": 1, "align": "center" }
+  },
+  "elements": {
+    "pill": { "paddingY": 3, "paddingX": 12, "radius": 14, "letterSpacingEm": 0.08 },
+    "check": { "size": 28, "offsetX": 1, "iconSizePercent": 58, "strokeWidth": 3 },
+    "arrow": { "size": 22, "strokeWidth": 2.6 },
+    "number": { "fontSize": 14, "lineHeight": 1, "weight": "number" },
+    "card": { "inset": 4 },
+    "timelineLine": { "thickness": 2 }
+  },
+  "templates": {
+    "1A": {
+      "alignByLayout": { "center": "center" },
+      "headline": { "fontSize": 32, "weight": "headline", "lineHeight": "headline", "maxLines": 2 },
+      "subheadline": { "fontSize": 18, "weight": "item", "lineHeight": "headline", "maxLines": 1, "tone": "text" },
+      "body": { "fontSize": 16, "lineHeight": "bodyLong", "maxLines": 3, "tone": "muted" }
+    },
+    "3A": {
+      "alignByLayout": { "center": "center" },
+      "headline": { "fontSize": 32, "weight": "headline", "lineHeight": "headline", "maxLines": 2 },
+      "subheadline": { "fontSize": 18, "weight": "item", "lineHeight": "headline", "maxLines": 1, "tone": "accent" },
+      "body": { "fontSize": 16, "lineHeight": "bodyLong", "maxLines": 3, "tone": "muted" }
+    },
+    "1B": {
+      "headline": { "fontSize": 36, "weight": "headline", "lineHeight": "headline", "maxLines": 1 },
+      "body": { "fontSize": 16, "lineHeight": "bodyLong", "maxLines": 2, "tone": "muted" }
+    },
+    "2A": {
+      "headline": "moduleTitle30",
+      "body": { "fontSize": 15, "lineHeight": "body", "maxLines": 1, "tone": "muted" },
+      "bullet": { "fontSize": 17, "weight": "item", "lineHeight": "bullet", "verticalCenter": true },
+      "single": {
+        "headlineBox": { "x": 48, "y": 58, "w": 500, "h": 80 },
+        "headline": { "fontSize": 32, "weight": "headline", "lineHeight": "headline", "maxLines": 2 },
+        "bodyBox": { "x": 48, "y": 150, "w": 500, "h": 96 },
+        "body": { "fontSize": 16, "lineHeight": "bodyLong", "maxLines": 4, "tone": "muted" }
+      }
+    },
+    "2B": {
+      "iconSize": 52,
+      "titleBodyGap": 4,
+      "zigzagIndent": 48,
+      "title": { "fontSize": 20, "weight": "headline", "lineHeight": "headline" },
+      "body": { "fontSize": 15, "lineHeight": "stepBody", "tone": "muted" }
+    },
+    "3B": {
+      "headline": "moduleTitle30",
+      "iconSize": 80,
+      "textInsetX": 6,
+      "title": { "fontSize": 16, "weight": "item", "lineHeight": "stepTitle", "align": "center" },
+      "body": { "fontSize": 13, "lineHeight": "stepBody", "align": "center", "maxLines": 2, "tone": "muted" }
+    },
+    "4A": {
+      "alignByLayout": { "center": "center" },
+      "headline": { "fontSize": 30, "weight": "headline", "lineHeight": "headline", "maxLines": 2, "verticalCenter": true },
+      "body": { "fontSize": 16, "lineHeight": "bodyLong", "maxLines": 3, "tone": "muted" }
+    },
+    "4B": {
+      "headline": "moduleTitle30Center",
+      "beforeAfter": {
+        "imageWidth": 400,
+        "labelInsetX": 12,
+        "labelInsetBottom": 12,
+        "labelWidth": 376,
+        "labelHeight": 28,
+        "label": { "fontSize": 13, "weight": "pill", "lineHeight": "pill", "tone": "pill", "uppercase": true }
+      },
+      "columns": {
+        "imageSize": 120,
+        "textInsetX": 8,
+        "cardTop": 10,
+        "cardBottom": 6,
+        "title": { "fontSize": 16, "weight": "item", "lineHeight": "headline", "align": "center", "maxLines": 2 }
+      }
+    },
+    "5A": {
+      "headline": { "fontSize": 24, "weight": "headline", "lineHeight": "swatchHeadline" },
+      "caption": { "fontSize": 14, "weight": "item", "lineHeight": "caption", "align": "center" },
+      "captionInsetX": 4,
+      "singleRow": { "maxItems": 6, "diameter": 96 },
+      "twoRows": { "diameter": 64, "gap": 4 }
+    },
+    "5B": {
+      "headline": "moduleTitle30Center",
+      "imageSize": 140,
+      "textInsetX": 6,
+      "cardTop": 8,
+      "cardBottom": 6,
+      "title": { "fontSize": 16, "weight": "item", "lineHeight": "stepTitle", "align": "center" },
+      "body": { "fontSize": 13, "lineHeight": "stepBody", "align": "center", "maxLines": 2, "tone": "muted" }
+    },
+    "6A": {
+      "headline": "moduleTitle30Center",
+      "steps": {
+        "imageSize": 120,
+        "numberSize": 30,
+        "arrowSize": 22,
+        "zigzagOffsetY": 20,
+        "textInsetX": 6,
+        "title": { "fontSize": 16, "weight": "headline", "lineHeight": "stepTitle", "align": "center" },
+        "body": { "fontSize": 13, "lineHeight": "stepBody", "align": "center", "maxLines": 2, "tone": "muted" }
+      },
+      "timeline": { "lineY": 150, "numberSize": 36, "titleY": 180, "bodyY": 204 }
+    },
+    "6B": {
+      "headline": "moduleTitle30",
+      "prose": { "body": { "fontSize": 16, "lineHeight": "prose", "tone": "muted" } },
+      "steps": {
+        "numberSize": 30,
+        "titleBodyGap": 2,
+        "title": { "fontSize": 17, "weight": "headline", "lineHeight": "headline" },
+        "body": { "fontSize": 14, "lineHeight": "stepBody", "tone": "muted" }
+      }
+    },
+    "7A": {
+      "alignByLayout": { "center": "center" },
+      "headline": { "fontSize": 32, "weight": "headline", "lineHeight": "headline" },
+      "body": { "fontSize": 15, "lineHeight": "prose", "maxLines": 6, "tone": "muted" }
+    },
+    "7B": {
+      "headline": "moduleTitle30Center",
+      "imageSize": 80,
+      "textInsetX": 8,
+      "cardTop": 10,
+      "cardBottom": 8,
+      "title": { "fontSize": 16, "weight": "item", "lineHeight": "stepTitle", "align": "center" },
+      "body": { "fontSize": 13, "lineHeight": "stepBody", "align": "center", "maxLines": 2, "tone": "muted" }
+    }
+  },
+  "imagePlacement": {
+    "cutout": {
+      "status": "undecided",
+      "fit": "contain",
+      "insetRatio": 0,
+      "objectPosition": "50% 50%",
+      "baseline": null,
+      "note": "누끼 성공 PNG 의 화면 배치 — 추가 안쪽 여백·정렬·바닥선은 미정이라 0·가운데·없음. 확정값이 아니다."
+    }
+  }
+}

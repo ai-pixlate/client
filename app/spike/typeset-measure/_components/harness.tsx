@@ -19,6 +19,8 @@ export interface TypesetHarnessApi {
   open(fontFamily?: string): Promise<Exclude<OpenTypesetMeasurerResult, { ok: true }> | { ok: true }>;
   /** 보이는 1:1 host 에 그리고 잰다. 그린 블록은 다음 measure 까지 남아 촬영할 수 있다 */
   measure(input: TypesetMeasureInput): TypesetMeasureResult;
+  /** 진단 — 마지막 measure() 에서 대체 폰트로 그린 글자 */
+  lastFallbackGraphemes(): string[];
 }
 
 declare global {
@@ -47,6 +49,9 @@ export function TypesetMeasureHarness() {
       measure(input) {
         if (!measurer) return { ok: false, reason: 'measurer-disposed', detail: 'open() 먼저 호출' };
         return measurer.measure(input);
+      },
+      lastFallbackGraphemes() {
+        return [...(measurer?.lastFallbackGraphemes ?? [])];
       },
     };
     // 준비 표시는 DOM 에 직접 둔다(spec 이 data-ready 를 기다린다)

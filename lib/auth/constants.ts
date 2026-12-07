@@ -36,7 +36,10 @@ export function isSocialProvider(value: unknown): value is SocialProvider {
 
 /** G1 로그인 화면 */
 export const AUTH_LOGIN_PATH = '/login';
-/** 2차 로그인 후 이동 — 신규·기존 계정 모두 M1 보관함 */
-export const AUTH_HOME_PATH = '/';
+/**
+ * 로그인 후 이동 — H0 홈(요구사항 v3.6.4 F-ACC-09 · 03_화면정의서 H0). 로그인 성공·다른 탭 계정 전환 모두 여기로 간다.
+ * 공개 랜딩은 '/'(로그인 유지 중이면 여기로 보낸다), M1 보관함은 '/archive' 다(lib/routes.ts).
+ */
+export const AUTH_HOME_PATH = '/home';
 /** 소셜 제공자가 돌려보내는 경로 /login/callback/{provider} */
 export const AUTH_CALLBACK_PATH_PREFIX = '/login/callback/';

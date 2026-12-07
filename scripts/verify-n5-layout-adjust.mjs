@@ -140,13 +140,33 @@ console.log('\n[Idempotency-Key] 조작마다 새 UUID v4 · 만들 수 없으�
   check('UUID v4 형식', v4.test(a ?? ''));
   check('계약 형식(공백 없는 ASCII 1~128자)', /^[!-~]{1,128}$/.test(a ?? ''));
   check('부를 때마다 다른 키', a !== b);
+  // lib/api/idempotency.ts 정책(093744e): randomUUID 는 secure context 에서만 있다 → 없으면 같은 CSPRNG 인 getRandomValues 로 UUID v4.
+  // 둘 다 없으면 null(키 없이 조용히 보내지 않는다). Math.random 으로 대신 만들지 않는다
   const original = globalThis.crypto.randomUUID;
+  const originalGetRandomValues = globalThis.crypto.getRandomValues;
+  const originalMathRandom = Math.random;
   try {
     globalThis.crypto.randomUUID = undefined;
-    check('randomUUID 없음(secure context 아님) → null', createIdempotencyKey() === null);
+    let csprngCalls = 0;
+    globalThis.crypto.getRandomValues = (arr) => {
+      csprngCalls += 1;
+      return originalGetRandomValues.call(globalThis.crypto, arr);
+    };
+    Math.random = () => {
+      throw new Error('Math.random 을 쓰면 안 된다');
+    };
+    const f1 = createIdempotencyKey();
+    const f2 = createIdempotencyKey();
+    check('randomUUID 없음(secure context 아님) → getRandomValues 로 UUID v4(Math.random 안 씀)', v4.test(f1 ?? '') && v4.test(f2 ?? '') && csprngCalls === 2, `${f1} / ${f2} / calls ${csprngCalls}`);
+    check('대체 경로도 부를 때마다 다른 키 · 계약 형식', f1 !== f2 && /^[!-~]{1,128}$/.test(f1 ?? ''));
+    globalThis.crypto.getRandomValues = undefined;
+    check('randomUUID·getRandomValues 둘 다 없음 → null(키 없이 보내지 않음)', createIdempotencyKey() === null);
   } finally {
     globalThis.crypto.randomUUID = original;
+    globalThis.crypto.getRandomValues = originalGetRandomValues;
+    Math.random = originalMathRandom;
   }
+  check('원래 crypto 복원', typeof globalThis.crypto.randomUUID === 'function' && typeof globalThis.crypto.getRandomValues === 'function' && v4.test(createIdempotencyKey() ?? ''));
 }
 
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}`);

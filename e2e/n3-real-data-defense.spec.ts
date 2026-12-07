@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 import { MOCK_BRAND_ID, MOCK_JOB_ID, mockSectionsResponse } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 /**
  * lib/msw/handlers.ts의 toNumericId와 동일한 규칙(끝자리 숫자 추출)이다 —
@@ -54,7 +55,7 @@ async function reachN3(page: Page): Promise<void> {
   });
   await expect(page.locator('img[alt="e2e-test.png"]')).toBeVisible();
 
-  await page.getByRole('button', { name: '다음' }).click();
+  await submitN1WithoutSalesSite(page);
   await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
   // 기본 mock N2(analyze → finalize → judge, poll 6회)와 N3 전환 전 완료 표시(app/jobs/[jobId]/page.tsx)를 감안한 여유 타임아웃.
@@ -75,7 +76,7 @@ test.describe('N3 section 이미지 — 실측 크기 방어 검증', () => {
   test('4개 fixture 이미지 모두 브라우저가 실제로 로드한 naturalWidth/naturalHeight가 파일명과 일치한다', async ({
     page,
   }) => {
-    await page.goto('/');
+    await page.goto('/archive');
 
     const results = await page.evaluate(async (items) => {
       const load = (src: string) =>
@@ -272,27 +273,7 @@ test.describe('N3 — CTA', () => {
 });
 
 test.describe('N3 — 9월 표시 범위', () => {
-  test('서버 fixture에 channel_policy verdict가 있어도 현재 N3 카드/상세에는 표시되지 않는다', async ({ page }) => {
-    const withChannel = mockSectionsResponse.sections.find((s) => s.verdicts.some((v) => v.verdictType === 'channel_policy'));
-    expect(withChannel, 'fixture에 channel_policy verdict가 있어야 이 검증이 의미 있다').toBeTruthy();
-    const id = toNumericId(withChannel!.sectionId);
-    const channelProblem = withChannel!.verdicts.find((v) => v.verdictType === 'channel_policy')!.problemText;
-    const visibleProblem = withChannel!.verdicts.find((v) => v.verdictType !== 'channel_policy')!.problemText;
-
-    await reachN3(page);
-
-    // 카드: 9월 배지(규제 위반)는 보이고 채널 정책 배지는 없다
-    await expect(card(page, id)).toContainText('규제 위반');
-    await expect(card(page, id)).not.toContainText('채널 정책');
-
-    // 상세: 같은 섹션의 9월 판정 행은 보이고 채널 정책 판정 행은 없다
-    await card(page, id).click({ position: { x: 150, y: 20 } });
-    const detail = page.getByTestId('n3-detail-panel');
-    await expect(detail).toContainText(visibleProblem);
-    await expect(detail).not.toContainText(channelProblem);
-    await expect(detail).not.toContainText('채널 정책');
-    await expect(page.getByText('채널 정책')).toHaveCount(0);
-  });
+  // 채널 정책(channel_policy)은 PRD v3.6.4 F-SEC-04(12월 6종)로 N3에 보인다 — 표시 검증은 e2e/n3-channel-policy.spec.ts 가 맡는다.
 
   test('상세 패널에 옛 「제외 사유」 요약 배지가 없다(사유는 카드 칩·판정 행으로만 보인다)', async ({ page }) => {
     await reachN3(page);
@@ -344,7 +325,7 @@ test.describe('N3 — ALL_SECTIONS_EXCLUDED 경쟁 상태', () => {
 
     // 화면 유지 + 안내 + 목록 재조회(서버 정본으로 CTA가 다시 막힌다)
     await expect(page.getByRole('heading', { level: 1, name: '섹션 확인' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: '번역 중' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '번역 진행 중' })).toHaveCount(0);
     await expect(page.getByTestId('n3-proceed-notice')).toHaveText('번역 가능한 섹션이 있어야 진행 가능합니다');
     await expect.poll(() => sectionListGets).toBeGreaterThan(0);
     for (const id of includeIds) await expect(card(page, id)).toHaveAttribute('data-bucket', 'exclude');

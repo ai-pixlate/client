@@ -261,6 +261,7 @@ export function typesetBlockStyle(
     padding: '0px',
     border: '0px',
     overflow: 'visible',
+    // generic 을 붙이지 않는다 — 지정 폰트에 없는 글자만 브라우저가 글자 단위로 대체 폰트를 고른다(측정기 Canvas 도 이 계산값을 쓴다)
     fontFamily: `"${family}"`,
     fontSize: style.fontSize,
     fontWeight: String(style.fontWeight),

@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 
 import { formatN3SectionTitle, getN3SectionViewState } from '@/lib/n3/section-card-state';
 import { filterN3VisibleVerdicts } from '@/lib/n3/verdict';
+import { N3StatusChip } from './section-list-card';
 import { VerdictCard } from './verdict-card';
 
 // ─────────────────────────────────────────────────────────────────
@@ -12,9 +13,9 @@ import { VerdictCard } from './verdict-card';
 //
 // 제목(SECTION 0n, 20 SemiBold h24) · 12 아래 판정 본문(pl8 · pr12 · py12).
 // 판정 목록만 스크롤하고 bucket 버튼은 본문 아래에 늘 보이게 둔다(카드 버튼과 같은 동작).
-// 상태 칩은 목록 카드가 보여 준다 — 최신 Figma 상세에는 제목 아래 칩이 없다.
+// 12/3 최종 시안 — 제목 아래에 상태 칩을 둔다(목록 카드의 상태 글자와 같은 값).
 // 제외 사유 요약 배지는 두지 않는다 — 최신 Figma/PRD는 사유를 카드 칩과 판정 행으로만 보여 준다.
-// 12월 판정(channel_policy)은 filterN3VisibleVerdicts로 거른다.
+// 채널 정책(channel_policy)도 서버가 준 판정 행 그대로 보인다(F-SEC-04 12월 6종). 계약 밖 값만 filterN3VisibleVerdicts로 거른다.
 //
 // 판정은 선택 섹션 1개의 상세 API(SEC-02) 결과를 쓴다 — 목록은 포함 섹션의 verdicts를
 // 빈 배열로 주기 때문이다. 상세가 오기 전에는 목록의 verdicts를 먼저 보여 주고,
@@ -72,15 +73,16 @@ export function DetailPanel({
         {formatN3SectionTitle(section.sectionOrder)}
       </p>
 
-      {/* Figma 1759:11545 — 제목 아래 12, 판정 목록(gap 12)은 내부 스크롤, [그래도 번역하기]는 아래에 고정 */}
-      <div className="mt-3 flex min-h-0 flex-1 flex-col py-3 pr-3 pl-2">
-        <div data-testid="n3-detail-flow" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-          {state.isJudgeFailed && (
-            <div data-testid="n3-verdict-judge-failed" className="flex w-full shrink-0 flex-col items-start rounded-[8px] bg-white px-2 py-3">
-              <p className="text-[18px] font-medium tracking-[-0.03em] text-[#171717]">판정 실패</p>
-            </div>
-          )}
+      {/* 12/3 최종 시안 — 상태 칩(번역 예정 · 판정 실패 · 직접 되살림 · 직접 제외). 판정 실패는 판정이 없는 것이 아니라 이 칩으로 밝힌다 */}
+      {state.chip && (
+        <div className="mt-3 flex shrink-0">
+          <N3StatusChip label={state.chip} testId={state.isJudgeFailed ? 'n3-verdict-judge-failed' : 'n3-detail-chip'} />
+        </div>
+      )}
 
+      {/* Figma 1759:11545 — 제목 아래 12, 판정 목록(gap 12)은 내부 스크롤, [그래도 번역하기]는 아래에 고정 */}
+      <div className={`flex min-h-0 flex-1 flex-col pr-3 pb-3 pl-2 ${state.chip ? 'pt-3' : 'mt-3 pt-3'}`}>
+        <div data-testid="n3-detail-flow" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           {verdicts.map((verdict) => (
             <VerdictCard key={verdict.id ?? `${section.id}-${verdict.verdictType}`} verdict={verdict} />
           ))}
@@ -91,7 +93,7 @@ export function DetailPanel({
             </p>
           ) : (
             state.isNoVerdict && (
-              <p data-testid="n3-verdict-empty" className="px-1 text-sm text-[#999]">
+              <p data-testid="n3-verdict-empty" className="text-[14px] tracking-[-0.02em] text-[#171717]">
                 걸린 판정이 없어요
               </p>
             )

@@ -26,23 +26,27 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.widt
 const selectOnCanvas = (page: Page, blockId: number) => page.getByTestId(`n5-block-pin-${blockId}`).dispatchEvent('click');
 
 async function expectChromeGeometry(page: Page, blockId: number) {
-  const text = await box(page, `n5-block-overlay-${blockId}`);
+  // 글자 = 그려진 글 박스(Auto Height 표시 박스 — 없으면 클릭 영역). 선택 테두리는 이 박스를 따른다(eb3d123)
+  const typeset = page.locator(`[data-typeset-render="${blockId}"]`);
+  const text = (await typeset.count()) > 0 ? ((await typeset.boundingBox())! as Rect) : await box(page, `n5-block-overlay-${blockId}`);
   const frame = await box(page, 'n5-block-selection-frame');
   // 글자 ↔ 테두리 12(화면 px)
   near(frame.x, text.x - 12);
   near(frame.y, text.y - 12);
   near(frame.width, text.width + 24);
   near(frame.height, text.height + 24);
-  // 손잡이 8개는 넓힌 테두리 위에 있다
-  const center = (r: Rect) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
-  const nw = center(await box(page, 'n5-block-handle-nw'));
-  const se = center(await box(page, 'n5-block-handle-se'));
-  const e = center(await box(page, 'n5-block-handle-e'));
-  near(nw.x, frame.x);
-  near(nw.y, frame.y);
-  near(se.x, frame.x + frame.width);
-  near(se.y, frame.y + frame.height);
-  near(e.y, frame.y + frame.height / 2);
+  // 좌우 손잡이 두 개는 넓힌 테두리의 좌우 변 가운데에 있다(Figma 1512:23496).
+  // 테두리와 손잡이는 같은 순간에 잰다 — 측정기가 준비되면 Auto Height 로 박스가 한 번 바뀌어, 따로 읽으면 서로 다른 시점 값이 된다
+  const same = await page.evaluate(() => {
+    const r = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+    const f = r('n5-block-selection-frame');
+    const c = (x: DOMRect) => ({ x: x.left + x.width / 2, y: x.top + x.height / 2 });
+    return { left: f.left, right: f.right, midY: f.top + f.height / 2, w: c(r('n5-block-handle-w')), e: c(r('n5-block-handle-e')) };
+  });
+  near(same.w.x, same.left);
+  near(same.w.y, same.midY);
+  near(same.e.x, same.right);
+  near(same.e.y, same.midY);
   // 번호 배지 — 글자 왼쪽 32·위 40(테두리 왼쪽 20·위 28), 20×20
   const badge = (await page.getByTestId(`n5-block-pin-${blockId}`).locator('span').boundingBox())!;
   near(badge.width, 20);
@@ -146,7 +150,7 @@ test.describe('우측 패널 — 선택과 자동 이동 분리', () => {
         const panel = this.closest('[data-testid="n5-panel"]');
         if (panel) {
           const block = typeof arg === 'object' ? arg.block : undefined;
-          const row = this.querySelector('[data-testid^="n5-block-row-"]');
+          const row = this.querySelector('[data-testid^="n5-block-row-"]:not([data-testid^="n5-block-row-item-"])');
           w.__reveals.push({ target: this.getAttribute('data-testid') ?? row?.getAttribute('data-testid') ?? this.tagName, block });
         }
         return original.call(this, arg as ScrollIntoViewOptions);
@@ -165,7 +169,7 @@ test.describe('우측 패널 — 선택과 자동 이동 분리', () => {
   const blockIdsOf = (page: Page, order: number) =>
     page
       .getByTestId(`n5-panel-section-${order}`)
-      .locator('[data-testid^="n5-block-row-"]')
+      .locator('[data-testid^="n5-block-row-"]:not([data-testid^="n5-block-row-item-"])')
       .evaluateAll((rows) => rows.map((row) => Number(row.getAttribute('data-testid')!.replace('n5-block-row-', ''))));
   /** 캔버스 section 순서(=패널 section 순서)대로의 sectionId */
   const sectionIds = (page: Page, mode: 'translated' | 'original') =>
@@ -187,8 +191,10 @@ test.describe('우측 패널 — 선택과 자동 이동 분리', () => {
   /** 패널 row 가 패널 스크롤 영역 안에 보이는지(sticky 태그 아래 ~ 아래 끝) */
   async function rowInPanel(page: Page, blockId: number) {
     const body = await box(page, 'n5-panel-body');
+    // 맨 위에는 그 section 의 sticky 태그(태그 28 + 아래 16)가 붙어 있다 — 그 아래부터가 row 가 보이는 영역이다
+    const sticky = await box(page, 'n5-section-tag-sticky-1');
     const row = (await page.getByTestId(`n5-block-row-${blockId}`).boundingBox())!;
-    return row.y >= body.y && row.y + Math.min(row.height, 120) <= body.y + body.height;
+    return row.y >= body.y + sticky.height && row.y + Math.min(row.height, 120) <= body.y + body.height;
   }
 
   for (const mode of ['translated', 'original'] as const) {
@@ -239,7 +245,7 @@ test.describe('우측 패널 — 선택과 자동 이동 분리', () => {
     await selectOnCanvas(page, target);
     await expect(page.getByTestId(`n5-block-row-${target}`)).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => rowInPanel(page, target)).toBe(true);
-    expect(await reveals(page)).toEqual([{ target: `n5-block-row-${target}`, block: 'nearest' }]);
+    expect(await reveals(page)).toEqual([{ target: `n5-block-row-item-${target}`, block: 'nearest' }]);
     // 아래로 내려온 최소 이동이라 row 는 패널 맨 위(section 시작점)가 아니라 아래쪽에 있다
     const body = await box(page, 'n5-panel-body');
     const row = await box(page, `n5-block-row-${target}`);
@@ -247,13 +253,21 @@ test.describe('우측 패널 — 선택과 자동 이동 분리', () => {
 
     // 이미 보이는 같은 section 의 다른 block — 패널이 움직이지 않는다
     await page.waitForTimeout(600);
+    // 카드 높이에 따라 바로 앞 row 가 sticky 태그 밑에 반쯤 걸릴 수 있다 — 그 row 를 sticky 태그 아래로 완전히 보이게 둔 뒤 확인한다
     const visibleOther = fourth.length > 1 ? fourth[fourth.length - 2] : target;
-    if (await rowInPanel(page, visibleOther)) {
-      const top = await bodyScrollTop(page);
-      await selectOnCanvas(page, visibleOther);
-      await page.waitForTimeout(600);
-      expect(Math.abs((await bodyScrollTop(page)) - top)).toBeLessThanOrEqual(1);
-    }
+    await page.evaluate((id) => {
+      const body = document.querySelector<HTMLElement>('[data-testid="n5-panel-body"]')!;
+      const sticky = document.querySelector<HTMLElement>('[data-testid="n5-section-tag-sticky-1"]')!;
+      const row = document.querySelector<HTMLElement>(`[data-testid="n5-block-row-${id}"]`)!;
+      body.scrollTop += row.getBoundingClientRect().top - (body.getBoundingClientRect().top + sticky.offsetHeight + 8);
+    }, visibleOther);
+    await page.waitForTimeout(100);
+    expect(await rowInPanel(page, visibleOther)).toBe(true);
+    const top = await bodyScrollTop(page);
+    await selectOnCanvas(page, visibleOther);
+    await expect(page.getByTestId(`n5-block-row-${visibleOther}`)).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForTimeout(600);
+    expect(Math.abs((await bodyScrollTop(page)) - top)).toBeLessThanOrEqual(1);
 
     // E — 같은 block 을 다시 고르면(선택 값은 같아도) 수동으로 밀어 둔 row 를 다시 보여 준다
     await selectOnCanvas(page, target);

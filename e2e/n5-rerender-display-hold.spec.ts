@@ -96,9 +96,16 @@ test('B. [저장하러 가기] 두 블록 연속 저장 — 앞 블록 재렌더
   await expect(slice).toHaveAttribute('data-preview-display', 'local-typeset');
   await recordDisplays(page, SECTION);
 
+  // 두 블록을 칸의 [확인]으로 이어서 저장한다(PRD F-CFM-09 — [저장하러 가기]는 [확인]하지 않은 초안을 저장하지 않는다).
+  // 앞 블록 재렌더만 끝난 중간 /preview 가 오는 같은 상황이다. 재렌더가 끝나면(판정 중 비활성이 풀리면) 확정한다
   await page.getByTestId('n5-block-editor-9101').fill('연속 저장 첫 번째');
+  await page.getByTestId('n5-block-save-9101').click();
   await page.getByTestId('n5-block-editor-9102').fill('연속 저장 두 번째');
+  await page.getByTestId('n5-block-save-9102').click();
+  await expect(page.getByTestId('n5-confirm-button')).toBeEnabled({ timeout: 40_000 });
   await page.getByTestId('n5-confirm-button').click();
+  const reviewDialog = page.getByTestId('n5-review-dialog');
+  if (await reviewDialog.isVisible().catch(() => false)) await reviewDialog.getByRole('button', { name: '저장하러 가기' }).click();
   // 저장·재렌더·장벽이 끝나 N6 으로 넘어갈 때까지 N5 표시를 기록한다
   await expect(page.getByText('번역이 완료되었습니다.')).toBeVisible({ timeout: 40_000 });
   const seen = await displays(page);

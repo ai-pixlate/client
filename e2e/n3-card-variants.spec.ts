@@ -45,9 +45,9 @@ test('카드 7종이 서버 상태와 선택에 따라 나오고(판정 배지 �
   await expect(status).toHaveCount(0);
 
   // 선택되지 않은 나머지
-  await expectCard(card(1), { variant: 'translation-pending', bg: WHITE, border: NEUTRAL, opacity: '1', height: 160, chip: '번역 예정', action: '제외하기', badges: false });
-  await expectCard(card(3), { variant: 'excluded', bg: GRAY, border: NEUTRAL, opacity: '1', height: 160, chip: '직접 제외', action: '번역하기', badges: false });
-  await expectCard(card(4), { variant: 'judgement-failed', bg: GRAY, border: NEUTRAL, opacity: '0.5', height: 160, chip: '판정 실패', noChip: '번역 예정', action: '그래도 번역하기', badges: false });
+  await expectCard(card(1), { variant: 'translation-pending', bg: WHITE, border: NEUTRAL, opacity: '1', height: 194, chip: '번역 예정', action: '제외하기', badges: false });
+  await expectCard(card(3), { variant: 'excluded', bg: GRAY, border: NEUTRAL, opacity: '1', height: 194, chip: '직접 제외', action: '번역하기', badges: false });
+  await expectCard(card(4), { variant: 'judgement-failed', bg: GRAY, border: NEUTRAL, opacity: '1', height: 194, chip: '판정 실패', noChip: '번역 예정', action: '그래도 번역하기', badges: false });
   await expectCard(card(5), { variant: 'restored', bg: WHITE, border: NEUTRAL, opacity: '1', chip: '직접 되살림', action: '제외하기', badges: true });
   const restored = (await card(5).boundingBox())!;
   expect(restored.height).toBeGreaterThanOrEqual(161);
@@ -59,7 +59,7 @@ test('카드 7종이 서버 상태와 선택에 따라 나오고(판정 배지 �
 
   // 번역 선택 + 상세 상태
   await card(1).click({ position: { x: 300, y: 20 } });
-  await expectCard(card(1), { variant: 'translation-selected', bg: WHITE, border: SELECTED, opacity: '1', height: 160, chip: '번역 예정', action: '제외하기', badges: false });
+  await expectCard(card(1), { variant: 'translation-selected', bg: WHITE, border: SELECTED, opacity: '1', height: 194, chip: '번역 예정', action: '제외하기', badges: false });
   await expect(status).toHaveCount(0);
   await expect(page.getByTestId('n3-detail-title')).toHaveText('SECTION 01');
   await expect(page.getByTestId('n3-verdict-empty')).toHaveText('걸린 판정이 없어요');
@@ -74,7 +74,7 @@ test('카드 7종이 서버 상태와 선택에 따라 나오고(판정 배지 �
   await expect(card(3)).toContainText('직접 제외');
   // 직접 제외는 선택돼도 칸 높이가 그대로라 목록이 밀리지 않는다
   await expect(card(3)).toHaveAttribute('data-variant', 'exclusion-selected');
-  expect(Math.round((await card(3).boundingBox())!.height)).toBe(160);
+  expect(Math.round((await card(3).boundingBox())!.height)).toBe(194);
 
   // 판정실패 선택 — 테두리만 바뀐다
   await card(4).click({ position: { x: 300, y: 20 } });
@@ -228,12 +228,12 @@ test.describe('N3 작업 조건', () => {
     // 국가·채널은 글자(p), 규제 분류·카테고리는 태그(span)
     expect(await meta(page).locator('p').allTextContents()).toEqual(['미국', '아마존']);
     expect(await meta(page).locator('span').allTextContents()).toEqual(['화장품', category]);
-    // Figma — 패널 안 28 · 높이 28 · 아래 12 뒤 첫 카드
+    // Figma 1759:11535 — 패널 안 x28 · y24 · 높이 28 · 아래 12 뒤 첫 카드
     const list = (await page.getByTestId('n3-section-list').boundingBox())!;
     const row = (await meta(page).boundingBox())!;
     const firstCard = (await page.locator('[data-testid^="n3-section-card-"]').first().boundingBox())!;
     expect(Math.round(row.x - list.x)).toBe(28);
-    expect(Math.round(row.y - list.y)).toBe(28);
+    expect(Math.round(row.y - list.y)).toBe(24);
     expect(Math.round(row.height)).toBe(28);
     expect(Math.round(firstCard.y - (row.y + row.height))).toBe(12);
   });

@@ -3,7 +3,7 @@
  * 기본 fixture(n5-fixtures.ts)는 바꾸지 않고, 응답을 만들 때 그 위에 덮는다. Mock 전용이며 실제 API 데이터가 아니다.
  */
 
-import type { ApiJobAsyncTaskItem, ApiReviewSignal, ApiTextBlock } from '@/lib/api/n5-schema';
+import type { ApiJobAsyncTaskItem, ApiReviewSignalCompat, ApiTextBlock } from '@/lib/api/n5-schema';
 import type { ApiSection } from '@/lib/api/n3-schema';
 
 export const N5_ERROR_SCENARIO = 'n5-errors';
@@ -21,10 +21,11 @@ export function isN5ErrorScenario(referrer: string): boolean {
 /** 번역 실패 signal에 동봉되는 task */
 const TRANSLATE_TASK_ID = 80101;
 
-const SIGNALS_BY_BLOCK: Record<number, ApiReviewSignal[]> = {
+const SIGNALS_BY_BLOCK: Record<number, ApiReviewSignalCompat[]> = {
   9101: [
-    { code: 'prohibited_expression', reason: '번역문의 표현이 금지 표현 목록에 있습니다', basisArticle: '화장품법 제13조' },
-    { code: 'prohibited_expression', reason: '번역문의 다른 표현은 시험 결과가 있을 때만 쓸 수 있습니다' },
+    // 새 판정 유형(regulationVerdict — BE 합의 · 미배포): 같은 블록에 금지·조건부가 함께 온다. 기본 fixture 9112 는 구분값 없는 기존 응답이다
+    { code: 'prohibited_expression', reason: '번역문의 표현이 금지 표현 목록에 있습니다', basisArticle: '화장품법 제13조', regulationVerdict: 'regulated' },
+    { code: 'prohibited_expression', reason: '번역문의 다른 표현은 시험 결과가 있을 때만 쓸 수 있습니다', regulationVerdict: 'conditional' },
   ],
   9102: [
     { code: 'mandatory_term_unapplied', reason: '번역문에 강제 용어가 적용되지 않았습니다' },
@@ -53,14 +54,41 @@ export function applyN5OverlapBlock(block: ApiTextBlock): ApiTextBlock {
   return block.id === 9111 ? { ...block, bbox: { x: 40, y: 300, w: 300, h: 80 } } : block;
 }
 
-/** n5-clean — 저장 전 확인 항목이 하나도 없는 상태. 번역 실패·금지 표현 signal을 뺀다 */
+/**
+ * n5-clean — 저장 전 확인 항목이 하나도 없는 상태. 번역 실패·금지 표현 signal을 뺀다.
+ * 기본 fixture 의 9104(넘침 확인용 긴 주의 문구)는 자동 높이로 아래 9112 와 겹쳐 겹침 확인 항목(PM 12-01)이 생기므로, 이 시나리오에서는
+ * 박스에 들어가는 짧은 문장으로 둔다(넘침 · 겹침 확인은 기본 · n5-overlap 시나리오가 본다)
+ */
 export function isN5CleanScenario(referrer: string): boolean {
   return scenarioOf(referrer) === 'n5-clean';
 }
 
 export function applyN5CleanBlock(block: ApiTextBlock): ApiTextBlock {
   const signals = (block.signals ?? []).filter((s) => s.code !== 'translation_failed' && s.code !== 'prohibited_expression');
+  if (block.id === 9104) return { ...block, signals, trans1: 'Sensitive skin: patch test before use.' };
   return { ...block, signals, trans1: block.trans1 ?? 'Mock translation' };
+}
+
+/**
+ * n5-boundary-deadlock — 원본 규격 Job 107(섹션 324 · 블록 3384 · 3385) 재현용 고정 사례. 서버 저장값 기준으로 섹션 501(1000×900) 아래
+ * 경계를 두 블록이 실제로 넘는다(9102 · 9111 — 화면 표시 섹션 1-2 · 1-3, 글자 ink 기준 약 56px · 13.8px — Job 107 의 56 · 13.9 와 같은 조건). 배치를 고쳐 저장하지 않으면 확정할 수 없다.
+ * n5-clean 과 같이 저장 전 확인 항목(번역 실패 · 금지 표현 · 9104 넘침)은 없다. Mock 전용이며 실제 API 데이터가 아니다.
+ */
+export function isN5BoundaryDeadlockScenario(referrer: string): boolean {
+  return scenarioOf(referrer) === 'n5-boundary-deadlock';
+}
+
+export const N5_BOUNDARY_DEADLOCK_BOXES: Readonly<Record<number, { x: number; y: number; w: number; h: number }>> = {
+  9102: { x: 40, y: 855, w: 900, h: 100 },
+  9111: { x: 40, y: 871, w: 300, h: 40 },
+};
+
+export function applyN5BoundaryDeadlockBlock(block: ApiTextBlock): ApiTextBlock {
+  const clean = applyN5CleanBlock(block);
+  const box = N5_BOUNDARY_DEADLOCK_BOXES[block.id as number];
+  if (!box) return clean;
+  // 번역문은 서버 state 그대로(PATCH 뒤 GET 이 저장한 문장을 돌려준다) — 박스만 섹션 아래쪽으로 덮는다
+  return { ...clean, bbox: box };
 }
 
 /** n3-card-variants — N3 카드 7종 확인용. section 1~5의 상태를 덮는다(선택 variant는 클릭으로 본다) */
@@ -80,6 +108,54 @@ export function applyN3CardVariant(section: ApiSection): ApiSection {
       return { ...section, bucket: 'exclude', exclusionReason: 'auto_local_failed', excludedStage: 'N3', verdicts: [] };
     default:
       return { ...section, bucket: 'include', exclusionReason: 'restored_by_user', excludedStage: null };
+  }
+}
+
+/**
+ * n3-channel-policy — 판매 사이트를 고른 작업의 N3 채널 정책 판정(PRD v3.6.4 F-LOC-03 · F-SEC-04·06) 표시 확인용 Mock.
+ * 서버가 판정을 내려준 상태를 흉내낼 뿐 실제 채널 정책 데이터가 아니다. 목록·상세 응답에 같이 덮는다.
+ * - section 2: channel_policy 판정으로 자동 제외(auto_channel) · 근거 링크 있음
+ * - section 3: 채널 정책 AI 판정 실패로 자동 제외(auto_channel_failed — 공개 OpenAPI 3.5.10 enum 에 아직 없는 PRD 값) · 판정 행 없음
+ * 나머지 섹션은 기본 fixture 그대로다.
+ */
+export const N3_CHANNEL_POLICY_SCENARIO = 'n3-channel-policy';
+
+export function isN3ChannelPolicyScenario(referrer: string): boolean {
+  return scenarioOf(referrer) === N3_CHANNEL_POLICY_SCENARIO;
+}
+
+export function applyN3ChannelPolicyVariant(section: ApiSection): ApiSection {
+  switch (section.id) {
+    case 2:
+      return {
+        ...section,
+        bucket: 'exclude',
+        exclusionReason: 'auto_channel',
+        excludedStage: 'N3',
+        verdicts: [
+          {
+            id: 9201,
+            verdictStatus: 'policy',
+            verdictType: 'channel_policy',
+            problemText: '구매 후기 캡처',
+            reason: '판매 사이트 상세 이미지에서 반려될 수 있는 고객 후기 인용입니다.',
+            basisArticle: 'Mock 채널 정책 항목',
+            evidenceUrl: 'https://example.com/mock/channel-policy',
+            alternativeExpression: null,
+          },
+        ],
+      };
+    case 3:
+      return {
+        ...section,
+        bucket: 'exclude',
+        // 공개 계약 enum 밖 값이라 타입을 넓혀 싣는다(lib/n3/section-card-state.ts N3ExclusionReason)
+        exclusionReason: 'auto_channel_failed' as unknown as ApiSection['exclusionReason'],
+        excludedStage: 'N3',
+        verdicts: [],
+      };
+    default:
+      return section;
   }
 }
 

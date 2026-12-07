@@ -3,11 +3,12 @@ import { type Page, expect, test } from '@playwright/test';
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 import { pickRegulatoryClass, regulatoryClassTrigger } from './helpers/n1-regulatory-class';
+import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 
 // ─────────────────────────────────────────────────────────────────
 // N1 — PRD v3.5.10 · Figma 525:3023 정합
 // 카테고리 트리 창(GET /master/categories · leaf만 [확인] · categoryId 숫자 전송 · 검색 12월), OTC 종류(OTC 의약품·복합만 · 단일 선택 ·
-// 국가 변경 시 다시 고름 · 저장 계약 없음), 책임 동의(F-ACC-04), 인증 마크 업로드(12월 · 비활성),
+// 국가 변경 시 다시 고름 · 저장 계약 없음), 책임 동의(F-ACC-04), 인증 마크 업로드 없음(F-SRC-08 이후),
 // mock 모드의 로그인 미호출을 확인한다.
 // ─────────────────────────────────────────────────────────────────
 
@@ -175,7 +176,7 @@ test.describe('카테고리 — GET /master/categories 실제 id', () => {
     await expect(field).toHaveValue('스킨케어 > 크림 > 아이크림');
     await expect(field).not.toHaveValue(String(categoryIdOf('스킨케어 > 크림 > 아이크림')));
     await page.getByRole('checkbox', { name: CONSENT }).check();
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
     expect(calls.some((c) => c.method === 'GET' && c.path === '/master/categories')).toBe(true);
@@ -330,16 +331,24 @@ test.describe('규제 분류 · OTC 종류', () => {
       await expect(otcGroup(page).getByRole('radio')).toHaveText([
         '선크림 (Sunscreen)',
         '여드름 (Acne)',
-        '비듬·지루성 피부염·건선 (Dandruff · Seborrheic Dermatitis · Psoriasis)',
+        '비듬 · 지루성 피부염 · 건선 (Dandruff · Seborrheic Dermatitis · Psoriasis)',
         '피부보호제 (Skin Protectant)',
       ]);
     }
-    // 복합만 PRD 한계 고지, OTC 의약품에는 없다
+    // 복합만 한계 고지(Figma 1170:7877), OTC 의약품에는 없다
     const helper = page.getByTestId('n1-regulatory-helper');
-    await expect(helper).toContainText('복합 제품은 고른 OTC 종류와 같은 기준으로 검사합니다(화장품 규칙 포함).');
-    await expect(helper).toContainText('제품이 그 OTC 기준(성분 · 함량 · 시험)을 실제로 충족하는지는 확인하지 않습니다.');
+    await expect(helper).toHaveText('선택한 OTC 종류의 기준과 화장품 규칙을 함께 적용해 검사합니다.성분·함량·시험 요건의 실제 충족 여부는 확인하지 않습니다.');
     await pickRegulatoryClass(page, 'OTC 의약품');
     await expect(helper).toHaveCount(0);
+  });
+
+  test('미국 외 국가는 OTC 의약품·복합이어도 OTC 종류를 보이지 않는다(규제 분류 선택은 그대로)', async ({ page }) => {
+    await page.getByRole('combobox').nth(0).selectOption('JP');
+    for (const label of ['OTC 의약품', '화장품+OTC 복합']) {
+      await pickRegulatoryClass(page, label);
+      await expect(regulatoryClassTrigger(page)).toContainText(label);
+      await expect(otcGroup(page)).toHaveCount(0);
+    }
   });
 
   test('태그는 하나만 선택되고, 국가를 바꾸면 규제 분류와 OTC 종류를 다시 고른다', async ({ page }) => {
@@ -370,13 +379,10 @@ test.describe('규제 분류 · OTC 종류', () => {
     await pickCategory(page, ['선케어', '선크림']);
     await page.getByRole('checkbox', { name: CONSENT }).check();
     await expect(nextButton(page)).toBeDisabled();
-    await expect(page.getByTestId('n1-otc-type-notice')).toHaveText(
-      'OTC 종류는 아직 작업에 저장되지 않습니다. 저장 기능이 준비되면 반영됩니다.',
-    );
 
     await otcGroup(page).getByRole('radio', { name: '선크림 (Sunscreen)' }).click();
     await expect(nextButton(page)).toBeEnabled();
-    await nextButton(page).click();
+    await submitN1WithoutSalesSite(page, nextButton(page));
     await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
 
     const patch = calls.find((c) => c.method === 'PATCH' && c.path === `/jobs/${MOCK_JOB_ID}`);
@@ -395,6 +401,81 @@ test.describe('규제 분류 · OTC 종류', () => {
     expect(patch!.body).not.toMatch(/otc_?type|monograph|M020/i);
     // mock 모드에서는 로그인하지 않는다
     expect(calls.filter((c) => c.path.includes('/auth/'))).toEqual([]);
+  });
+
+  // [다음]은 막힌 이유를 툴팁으로 보이려고 aria-disabled 다(클릭은 된다) — 실제 차단은 handleSubmit 이 한다. 그래서 눌러서 요청이 없는지 본다
+  const jobRequests = (calls: ApiCall[]) => calls.filter((c) => (c.method === 'POST' || c.method === 'PATCH') && c.path.startsWith('/jobs'));
+
+  test('복합 + OTC 종류 미선택 → [다음] 차단 · 눌러도 작업 요청 없음', async ({ page }) => {
+    const calls = await recordApiCalls(page);
+    await page.goto(`/jobs/new?brandId=${MOCK_BRAND_ID}`);
+    await fillBase(page, '화장품+OTC 복합');
+    await pickCategory(page, ['선케어', '선크림']);
+    await page.getByRole('checkbox', { name: CONSENT }).check();
+    await expect(otcGroup(page).locator('[aria-checked="true"]')).toHaveCount(0);
+    await expect(nextButton(page)).toBeDisabled();
+    await expect(page.locator('#n1-next-tooltip')).toContainText('OTC 종류');
+    // aria-disabled 는 Playwright 가 비활성으로 보고 기다린다 — 사용자 클릭처럼 이벤트를 그대로 보낸다
+    await nextButton(page).click({ force: true });
+    await page.waitForTimeout(300);
+    expect(jobRequests(calls)).toEqual([]);
+    expect(new URL(page.url()).pathname).toBe('/jobs/new');
+  });
+
+  test('OTC → 선크림 → 화장품 → 다시 OTC: 이전 종류가 복원되지 않고 다시 고를 때까지 차단', async ({ page }) => {
+    const calls = await recordApiCalls(page);
+    await page.goto(`/jobs/new?brandId=${MOCK_BRAND_ID}`);
+    await fillBase(page, 'OTC 의약품');
+    await pickCategory(page, ['선케어', '선크림']);
+    await page.getByRole('checkbox', { name: CONSENT }).check();
+    await otcGroup(page).getByRole('radio', { name: '선크림 (Sunscreen)' }).click();
+    await expect(nextButton(page)).toBeEnabled();
+
+    await pickRegulatoryClass(page, '화장품');
+    await expect(otcGroup(page)).toHaveCount(0);
+    await pickRegulatoryClass(page, 'OTC 의약품');
+    await expect(otcGroup(page).getByRole('radio', { name: '선크림 (Sunscreen)' })).toHaveAttribute('aria-checked', 'false');
+    await expect(otcGroup(page).locator('[aria-checked="true"]')).toHaveCount(0);
+    await expect(nextButton(page)).toBeDisabled();
+    // aria-disabled 는 Playwright 가 비활성으로 보고 기다린다 — 사용자 클릭처럼 이벤트를 그대로 보낸다
+    await nextButton(page).click({ force: true });
+    await page.waitForTimeout(300);
+    expect(jobRequests(calls)).toEqual([]);
+  });
+
+  test('복합 → OTC 종류 선택 → 잘 모름: OTC 종류 UI가 사라지고 제출 본문에 OTC 종류 값이 없다', async ({ page }) => {
+    const calls = await recordApiCalls(page);
+    await page.goto(`/jobs/new?brandId=${MOCK_BRAND_ID}`);
+    await fillBase(page, '화장품+OTC 복합');
+    await otcGroup(page).getByRole('radio', { name: '여드름 (Acne)' }).click();
+    await pickRegulatoryClass(page, '잘 모름');
+    await expect(otcGroup(page)).toHaveCount(0);
+    await pickCategory(page, ['선케어', '선크림']);
+    await page.getByRole('checkbox', { name: CONSENT }).check();
+    await expect(nextButton(page)).toBeEnabled();
+    await submitN1WithoutSalesSite(page, nextButton(page));
+    await expect(page).toHaveURL(new RegExp(`/jobs/${MOCK_JOB_ID}$`));
+
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === `/jobs/${MOCK_JOB_ID}`);
+    expect(patch).toBeTruthy();
+    const body = JSON.parse(patch!.body!);
+    expect(body.regulatoryClass).toBe('unknown');
+    expect(Object.keys(body).sort()).toEqual(
+      ['categoryId', 'imageType', 'keywords', 'productCode', 'productName', 'regulatoryClass', 'specType', 'targetCountry', 'targetLanguage'],
+    );
+    expect(patch!.body).not.toMatch(/otc_?type|monograph|M0\d\d/i);
+  });
+
+  test('OTC ↔ 복합 사이에서는 고른 OTC 종류를 유지한다', async ({ page }) => {
+    await page.getByRole('combobox').nth(0).selectOption('US');
+    await pickRegulatoryClass(page, 'OTC 의약품');
+    const acne = otcGroup(page).getByRole('radio', { name: '여드름 (Acne)' });
+    await acne.click();
+    await pickRegulatoryClass(page, '화장품+OTC 복합');
+    await expect(acne).toHaveAttribute('aria-checked', 'true');
+    await pickRegulatoryClass(page, 'OTC 의약품');
+    await expect(acne).toHaveAttribute('aria-checked', 'true');
+    await expect(otcGroup(page).locator('[aria-checked="true"]')).toHaveCount(1);
   });
 });
 
@@ -431,38 +512,26 @@ test.describe('책임 동의 (F-ACC-04)', () => {
   });
 });
 
-test.describe('인증 마크 업로드 (F-SRC-08 · 12월)', () => {
-  test('보이지만 비활성이고, hover·focus에 두 줄 툴팁을 띄우며 업로드는 열리지 않는다', async ({ page }) => {
-    const button = page.getByTestId('n1-certification-upload');
-    const tooltip = page.getByRole('tooltip');
-    await expect(button).toBeVisible();
-    await expect(button).toHaveAttribute('aria-disabled', 'true');
-    await expect(tooltip).toBeHidden();
-
-    await button.hover();
-    await expect(tooltip).toBeVisible();
-    await expect(tooltip.locator('p')).toHaveText([
-      '- 사이즈 변경을 고르면 인증 마크를 올릴 수 있어요.',
-      '- 인증 및 시험 정보의 적용 가능 여부는 사용자가 최종 확인해야 합니다.',
-    ]);
-
-    await page.mouse.move(0, 0);
-    await expect(tooltip).toBeHidden();
-    await button.focus();
-    await expect(tooltip).toBeVisible();
-
-    await button.click({ force: true });
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.locator('input[type="file"]')).toHaveCount(1); // 원본 업로드 input 하나뿐
-  });
+// 인증 마크 업로드(PRD v3.6.4 F-SRC-08)는 「이후」 기능 — 이번 릴리스 N1 에는 버튼·툴팁·업로드 진입이 없다(2026-11-30 로컬 검수 결정).
+test('인증 마크 업로드 — 이번 릴리스에는 버튼·툴팁·업로드 진입이 없고, [다음]만 오른쪽에 남는다', async ({ page }) => {
+  await expect(page.getByTestId('n1-certification-upload')).toHaveCount(0);
+  await expect(page.getByText('인증 마크 업로드')).toHaveCount(0);
+  await expect(page.getByText('사이즈 변경을 고르면 인증 마크를 올릴 수 있어요.')).toHaveCount(0);
+  await expect(page.locator('#n1-certification-tooltip')).toHaveCount(0);
+  await expect(page.locator('input[type="file"]')).toHaveCount(1); // 원본 업로드 input 하나뿐
+  // 빈 자리 없이 [다음]이 버튼 줄의 유일한 버튼이고 오른쪽 끝에 붙는다
+  const row = nextButton(page).locator('xpath=ancestor::div[contains(@class,"justify-end")][1]');
+  await expect(row.getByRole('button')).toHaveCount(1);
+  const rowBox = (await row.boundingBox())!;
+  const nextBox = (await nextButton(page).boundingBox())!;
+  expect(Math.round(rowBox.x + rowBox.width)).toBe(Math.round(nextBox.x + nextBox.width));
 });
 
-test('1920×1080에서 동의 체크·인증 마크·다음이 한 화면에 보인다', async ({ page }) => {
+test('1920×1080에서 동의 체크·다음이 한 화면에 보인다', async ({ page }) => {
   await page.getByRole('combobox').nth(0).selectOption('US');
   await pickRegulatoryClass(page, '화장품+OTC 복합');
   for (const locator of [
     page.getByTestId('n1-consent'),
-    page.getByTestId('n1-certification-upload'),
     nextButton(page),
     page.getByTestId('n1-category-field'),
   ]) {
@@ -470,10 +539,9 @@ test('1920×1080에서 동의 체크·인증 마크·다음이 한 화면에 보
   }
   const consent = (await page.getByTestId('n1-consent').boundingBox())!;
   const next = (await nextButton(page).boundingBox())!;
-  const cert = (await page.getByTestId('n1-certification-upload').boundingBox())!;
   test.info().annotations.push({
     type: 'measure',
-    description: `consent x=${consent.x} y=${consent.y} w=${consent.width} h=${consent.height} · cert x=${cert.x} y=${cert.y} w=${cert.width} · next x=${next.x} y=${next.y} w=${next.width} h=${next.height}`,
+    description: `consent x=${consent.x} y=${consent.y} w=${consent.width} h=${consent.height} · next x=${next.x} y=${next.y} w=${next.width} h=${next.height}`,
   });
   // Figma 525:3023 — 우측 패널 x1344·폭 516, 카테고리 입력 323 + 버튼 108 한 줄, 규제 분류 474×39
   const panel = (await page.getByTestId('n1-category-field').locator('xpath=ancestor::div[contains(@class,"w-[516px]")]').boundingBox())!;
@@ -495,8 +563,6 @@ test('1920×1080에서 동의 체크·인증 마크·다음이 한 화면에 보
   // 동의 문구는 잘리지 않는다(두 줄 모두 상자 안)
   expect(await page.getByTestId('n1-consent').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('n1-1920x1080-combination.png') });
-  await page.getByTestId('n1-certification-upload').hover();
-  await page.screenshot({ path: test.info().outputPath('n1-1920x1080-tooltip.png') });
 });
 
 test('작은 viewport(1440×800)에서도 패널은 스크롤되고 동의·다음은 보인다', async ({ page }) => {

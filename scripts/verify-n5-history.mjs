@@ -26,6 +26,7 @@ import {
   setLocalValue,
 } from '../lib/n5/history.ts';
 import { N5_SAVE_NOTICE_MESSAGES } from '../lib/n5/messages.ts';
+import { nextUncertainSaveStatus } from '../lib/n5/uncertain-save.ts';
 
 let pass = 0;
 let fail = 0;
@@ -274,6 +275,15 @@ console.log('\n[9] 여러 종류가 섞인 이력');
   let mixed = EMPTY_N5_HISTORY;
   for (let i = 0; i < 51; i += 1) mixed = pushCommitted(mixed, { ...all[i % all.length], target: { ...all[i % all.length].target, id: i } });
   check('섞인 51개 → 50개, 가장 오래된 것 제거', mixed.entries.length === 50 && mixed.entries[0].target.id === 1 && mixed.pointer === 50);
+}
+
+console.log('\n결과를 알 수 없는 저장 — 서버 상태 다시 받기 결과(lib/n5/uncertain-save.ts)');
+{
+  // 다시 받기 결과 → 다음 단계. 실패·시간 초과는 「확인하지 못함」이고 잠금을 풀지 않는다.
+  // 반영 여부는 재조회 값으로 추정하지 않는다 — 같은 키·같은 본문 재전송 결과로 정한다(scripts/verify-save-idempotency.mjs)
+  check('다시 받기 성공 → 확인됨', nextUncertainSaveStatus('ok') === 'confirmed');
+  check('다시 받기 실패 → 확인하지 못함(잠금 유지)', nextUncertainSaveStatus('failed') === 'unconfirmed');
+  check('상한(15초) 초과 → 확인하지 못함(시간만으로 풀지 않는다)', nextUncertainSaveStatus('timeout') === 'unconfirmed');
 }
 
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}\n`);

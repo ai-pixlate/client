@@ -1,10 +1,17 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
+import { createIdempotencyKey } from '@/lib/api/idempotency';
+import { createIdempotentPatchRequest } from '@/lib/api/idempotent-patch';
 import { ApiRequestError } from '@/lib/api/pixlate';
-import { REGULATORY_CLASS_LABELS } from '@/lib/job/regulatory-class-labels';
+import { getAuthEpoch } from '@/lib/auth/session-store';
+import type { UncertainRefetchResult } from '@/lib/n5/uncertain-save';
+import { sectionActionOf } from '@/lib/queries/section-bucket-mutation';
+import { useSaveRecovery } from '@/lib/queries/use-save-recovery';
+import { INSPECTION_BASIS_LABELS } from '@/lib/job/regulatory-class-labels';
+import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
 import { toJobMetaViewModel } from '@/lib/n5/adapter';
 import {
   pixlateKeys,
@@ -21,15 +28,18 @@ import {
 import type { ApiSection, ApiSourceImage } from '@/lib/api/n3-schema';
 import { getN3SectionCardState } from '@/lib/n3/section-card-state';
 import {
+  N3_BOTTOM_INSET,
   N3_COLUMNS,
-  N3_CTA_BLOCK_HEIGHT,
-  N3_HEADER_LEFT_INSET,
+  N3_DETAIL_BOTTOM_GAP,
   N3_INNER_GAP,
+  N3_LEFT_GROUP_TOP,
+  N3_LEFT_INSET,
   N3_OUTER_GAP,
-  N3_WORK_AREA_INSET,
+  N3_RIGHT_INSET,
   N3_WORK_AREA_MAX_WIDTH,
 } from '@/lib/n3/layout';
 import { JobMetaTags } from '../job-meta-tags';
+import { SaveRecoveryNotice } from '../save-recovery-notice';
 import { DetailPanel } from './detail-panel';
 import { SectionCropThumbnail } from './section-crop-thumbnail';
 import { SectionListCard } from './section-list-card';
@@ -109,6 +119,11 @@ function ProceedBubble({
   );
 }
 
+/** 결과를 알 수 없는 섹션 저장 뒤 /sections 다시 받기 한 번의 상한(ms) — N5 와 같은 FE 구현값. 넘으면 「확인하지 못함」으로 두고 잠금은 유지한다 */
+const N3_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS = 15_000;
+
+const UNSAFE_SECTION_SAVE_NOTICE = '섹션 상태를 안전하게 저장할 수 없어 바꾸지 않았습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.';
+
 export function N3View({ jobId }: { jobId: string }) {
   const queryClient = useQueryClient();
   const sectionsQuery = useSectionsQuery(jobId);
@@ -122,11 +137,36 @@ export function N3View({ jobId }: { jobId: string }) {
   // 채널 목록을 받지 못해도(실패·조회 중) N3 는 그대로 — 채널 글자만 생략된다
   const channelSpecsQuery = useMasterChannelSpecsQuery();
   const jobMeta = jobQuery.data
-    ? toJobMetaViewModel(jobQuery.data, countriesQuery.data ?? [], categoriesQuery.data ?? [], REGULATORY_CLASS_LABELS, channelSpecsQuery.data ?? [])
+    ? toJobMetaViewModel(jobQuery.data, countriesQuery.data ?? [], categoriesQuery.data ?? [], INSPECTION_BASIS_LABELS, channelSpecsQuery.data ?? [], OTC_MONOGRAPH_NAMES)
     : null;
 
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
   const [proceedError, setProceedError] = useState<string | null>(null);
+
+  // 섹션 제외·되살리기 저장(sectionPatch 「저장 공통」) — 조작마다 요청 기록(키 · { action, revision })을 만들고, 결과를 알 수 없으면
+  // 같은 기록으로 다시 확인한다(lib/queries/use-save-recovery.ts). 확인될 때까지 다른 섹션 저장과 [이대로 진행]을 막는다
+  const refetchSections = useCallback(async (): Promise<UncertainRefetchResult> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<UncertainRefetchResult>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), N3_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS);
+    });
+    const work = queryClient
+      .refetchQueries({ queryKey: pixlateKeys.sections(jobId), exact: true, type: 'all' }, { throwOnError: true })
+      .then(
+        (): UncertainRefetchResult => 'ok',
+        (): UncertainRefetchResult => 'failed',
+      );
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }, [jobId, queryClient]);
+  const recovery = useSaveRecovery(refetchSections);
+  // 저장 한 번(첫 전송 + 복구)이 끝날 때까지 — 같은 tick 의 연속 클릭도 막도록 ref 를 정본으로 둔다
+  const sectionSavingRef = useRef(false);
+  const [isSectionSaving, setIsSectionSaving] = useState(false);
+  const isBucketLocked = mutation.isPending || isSectionSaving || recovery.state !== null;
 
   const sections = useMemo(
     () => sortByOrder([...(sectionsQuery.data?.exclude ?? []), ...(sectionsQuery.data?.include ?? [])]),
@@ -147,12 +187,40 @@ export function N3View({ jobId }: { jobId: string }) {
     // 기본 선택은 "첫 제외 섹션"으로 파생된다 — 고정하지 않으면 bucket이 바뀌는 순간
     // 다른 섹션으로 선택이 넘어간다. 버튼은 선택을 바꾸지 않으므로 지금 선택을 고정한다.
     if (selectedSectionId == null) setSelectedSectionId(effectiveSelectedId);
+    if (sectionSavingRef.current || recovery.state !== null) return;
     setProceedError(null);
-    mutation.mutate({ sectionId: section.id, bucket: getN3SectionCardState(section).targetBucket });
+    // revision 은 서버가 준 현재 섹션 값만 쓴다. 없거나 키를 안전하게 만들 수 없으면 키 없이 보내지 않는다
+    const created =
+      section.revision != null
+        ? createIdempotentPatchRequest(
+            {
+              operation: 'sectionPatch',
+              jobId,
+              targetId: section.id,
+              body: { action: sectionActionOf(getN3SectionCardState(section).targetBucket), revision: section.revision },
+              authEpoch: getAuthEpoch(),
+            },
+            { now: Date.now, createKey: createIdempotencyKey },
+          )
+        : null;
+    if (!created?.ok) {
+      setProceedError(UNSAFE_SECTION_SAVE_NOTICE);
+      return;
+    }
+    const { request } = created;
+    sectionSavingRef.current = true;
+    setIsSectionSaving(true);
+    // 실패 표시는 기존 그대로(낙관적 반영 되돌림 + 서버 목록 재조회 — section-bucket-mutation.ts)
+    void recovery
+      .run(request, () => mutation.mutateAsync({ request }))
+      .finally(() => {
+        sectionSavingRef.current = false;
+        setIsSectionSaving(false);
+      });
   }
 
   function handleProceed() {
-    if (proceedMutation.isPending || hasNoIncluded) return;
+    if (proceedMutation.isPending || hasNoIncluded || sectionSavingRef.current || recovery.state !== null) return;
     setProceedError(null);
     proceedMutation.mutate(undefined, {
       onError: (err) => {
@@ -169,19 +237,15 @@ export function N3View({ jobId }: { jobId: string }) {
 
   // 전 섹션 제외는 aria-disabled로 막는다 — native disabled면 hover·focus가 닿지 않아 이유를 볼 수 없다.
   // 실제 요청은 handleProceed가 막는다.
-  const isCtaDisabled = proceedMutation.isPending || !sectionsQuery.isSuccess;
+  const isCtaDisabled = proceedMutation.isPending || !sectionsQuery.isSuccess || isBucketLocked;
   const isCtaBlocked = isCtaDisabled || hasNoIncluded;
 
   return (
     <div className="flex h-full w-full bg-white">
-      {/* Figma 1759:11529 — 제목 top 60(h29) · 작업 영역 top 112 · 아래 48. 작업 영역 높이는 남은 세로(1080에서 920)를 채운다 */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-[60px] pb-[clamp(24px,4.44vh,48px)]">
-        <div className="flex shrink-0 items-center gap-[11px] pb-[23px]" style={{ paddingLeft: N3_HEADER_LEFT_INSET }}>
-          <h1 className="text-[24px] leading-[normal] font-semibold tracking-[-0.02em] whitespace-nowrap text-[#171717]">섹션 확인</h1>
-          <p className="truncate text-[14px] tracking-[-0.01em] text-[#707070]">
-            전체 섹션에서 제외 판정을 확인하고, 필요한 경우 번역에 포함하세요.
-          </p>
-        </div>
+      {/* Figma 1759:11529 — 목록 패널은 공통 헤더 바로 아래(y72)에서 시작하고 본문 아래 여백은 60(1080 기준)이다.
+          예전 제목·설명 행은 최신 Figma 에서 빠지고 공통 작업 헤더(JobHeader)의 화면명이 대신한다 — h1 은 화면 읽기용으로만 둔다 */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-[72px]" style={{ paddingBottom: N3_BOTTOM_INSET }}>
+        <h1 className="sr-only">섹션 확인</h1>
 
         {sectionsQuery.isLoading ? (
           <div className="flex flex-1 items-center justify-center">
@@ -194,47 +258,53 @@ export function N3View({ jobId }: { jobId: string }) {
             </p>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1" style={{ paddingInline: N3_WORK_AREA_INSET }}>
+          <div className="flex min-h-0 flex-1" style={{ paddingLeft: N3_LEFT_INSET, paddingRight: N3_RIGHT_INSET }}>
             <div
               data-testid="n3-work-area"
               className="mx-auto grid h-full min-h-0 w-full"
               style={{ maxWidth: N3_WORK_AREA_MAX_WIDTH, gridTemplateColumns: N3_COLUMNS, columnGap: N3_OUTER_GAP }}
             >
-              {/* 왼쪽 묶음 — 목록 패널과 같은 높이(작업 영역 − CTA 57)로 세로 가운데(Figma y28.5) */}
-              <div className="flex min-h-0 min-w-0 items-center">
+              {/* 왼쪽 묶음 — 목록 패널보다 24 아래(y96, 진행 단계 top 과 같은 줄)에서 CTA 아래 끝(y1020)까지 */}
+              <div className="flex min-h-0 min-w-0" style={{ paddingTop: N3_LEFT_GROUP_TOP }}>
                 <div
                   data-testid="n3-left-group"
-                  className="grid w-full min-w-0 grid-cols-2"
-                  style={{ height: `calc(100% - ${N3_CTA_BLOCK_HEIGHT})`, columnGap: N3_INNER_GAP }}
+                  className="grid h-full w-full min-w-0 grid-cols-2 items-start"
+                  style={{ columnGap: N3_INNER_GAP }}
                 >
+                  {/* Figma 1759:11592 — 이미지 칸 404×924(가운데 정렬 · 넘치면 자름). 섹션 crop 은 원본 비율 그대로 폭에 맞추고,
+                      칸보다 길면 이 칸만 세로로 스크롤한다(짧으면 세로 가운데) */}
                   <div
                     data-testid="n3-section-image"
                     data-section-id={selectedSection?.id ?? ''}
-                    className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto rounded-[4px]"
+                    className="flex h-full min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto rounded-[4px]"
                   >
-                    {selectedSection &&
-                      (sourceImagesQuery.isLoading ? (
-                        <p className="pt-4 text-center text-sm text-[#999]">원본 이미지를 불러오는 중...</p>
-                      ) : sourceImagesQuery.isError ? (
-                        <p className="pt-4 text-center text-sm text-[#999]">원본 이미지를 불러오지 못했습니다.</p>
-                      ) : (
-                        <SectionCropThumbnail
-                          key={selectedSection.id}
-                          sourceImage={selectedSourceImage}
-                          bbox={selectedSection.bbox}
-                          targetWidth="100%"
-                          alt={`섹션 ${selectedSection.sectionOrder ?? ''} 이미지`}
-                        />
-                      ))}
+                    {selectedSection && (
+                      <div className="my-auto w-full">
+                        {sourceImagesQuery.isLoading ? (
+                          <p className="pt-4 text-center text-sm text-[#999]">원본 이미지를 불러오는 중...</p>
+                        ) : sourceImagesQuery.isError ? (
+                          <p className="pt-4 text-center text-sm text-[#999]">원본 이미지를 불러오지 못했습니다.</p>
+                        ) : (
+                          <SectionCropThumbnail
+                            key={selectedSection.id}
+                            sourceImage={selectedSourceImage}
+                            bbox={selectedSection.bbox}
+                            targetWidth="100%"
+                            alt={`섹션 ${selectedSection.sectionOrder ?? ''} 이미지`}
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="min-h-0 min-w-0">
+                  {/* Figma 1759:11821 — 판정 상세 404×863: 아래 끝(y959)이 이미지 칸보다 61 위다 */}
+                  <div className="min-h-0 min-w-0" style={{ height: `calc(100% - ${N3_DETAIL_BOTTOM_GAP})` }}>
                     <DetailPanel
                       section={selectedSection}
                       detail={detailQuery.data?.id === selectedSection?.id ? detailQuery.data : undefined}
                       isDetailLoading={detailQuery.isLoading}
                       isDetailError={detailQuery.isError}
-                      isMutating={mutation.isPending}
+                      isMutating={isBucketLocked}
                       onChangeBucket={() => selectedSection && changeBucket(selectedSection)}
                     />
                   </div>
@@ -245,17 +315,17 @@ export function N3View({ jobId }: { jobId: string }) {
               <div className="flex min-h-0 min-w-0 flex-col gap-3">
                 <div
                   data-testid="n3-section-list"
-                  className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-[4px] bg-[#f5f5f5] p-7"
+                  className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-[4px] bg-[#f5f5f5] px-7 py-6"
                 >
-                  {/* Figma 1759:11536 — 패널 안 28·28, 높이 28, 아래 12 뒤 첫 카드(y68) */}
-                  {jobMeta && <JobMetaTags meta={jobMeta} testId="n3-job-meta" className="h-7 shrink-0" />}
+                  {/* Figma 1759:11535 — 패널 안 x28 · y24, 높이 28, 아래 12 뒤 첫 카드(y64) */}
+                  {jobMeta && <JobMetaTags meta={jobMeta} testId="n3-job-meta" className="h-7 shrink-0 justify-center" />}
                   {sections.map((section) => (
                     <SectionListCard
                       key={section.id}
                       section={section}
                       sourceImage={findSourceImage(sourceImagesQuery.data, section.sourceImageId)}
                       isSelected={section.id === effectiveSelectedId}
-                      isMutating={mutation.isPending}
+                      isMutating={isBucketLocked}
                       onSelect={() => setSelectedSectionId(section.id ?? null)}
                       onChangeBucket={() => changeBucket(section)}
                     />
@@ -264,6 +334,7 @@ export function N3View({ jobId }: { jobId: string }) {
                 </div>
 
                 <div className="group relative shrink-0">
+                  <SaveRecoveryNotice state={recovery.state} onRetry={recovery.retry} testIdPrefix="n3" />
                   {/* Figma 1437:15953 — CTA 위 orange 말풍선. 서버가 거절한 진행 오류는 계속 보이고, 전 섹션 제외 안내는 hover·focus에만 보인다 */}
                   {proceedError ? (
                     <ProceedBubble role="alert" testId="n3-proceed-notice">

@@ -10,3 +10,13 @@ export const REGULATORY_CLASS_LABELS: Record<ApiRegulatoryClass, string> = {
   combination: '화장품+OTC 복합',
   unknown: '잘 모름',
 };
+
+/**
+ * N3·N5 상단 「검사 기준」 태그 표기(PM 확정 11-30). 잘 모름은 서버가 화장품 기준으로 검사하므로 그 사실을 밝힌다.
+ * 표기만 바꾼다 — Job.regulatoryClass 값('unknown')·서버 판정·저장값은 그대로 두고 화장품으로 덮어쓰지 않는다.
+ * N1 선택지(REGULATORY_CLASS_LABELS)와 N1 안내는 바꾸지 않는다.
+ */
+export const INSPECTION_BASIS_LABELS: Record<ApiRegulatoryClass, string> = {
+  ...REGULATORY_CLASS_LABELS,
+  unknown: '분류 미확인 — 화장품 기준으로 검사됨',
+};

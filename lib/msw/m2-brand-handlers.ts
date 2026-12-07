@@ -1,6 +1,7 @@
 import { delay, http, HttpResponse } from 'msw';
 
 import type { ApiBrand, ApiBrandCreate, ApiBrandLogo, ApiBrandLogoFormat, ApiBrandUpdate } from '@/lib/api/brand-schema';
+import { normalizeBrandName } from '@/lib/brand/m2-adapter';
 import { M2_MOCK_BRAND, M2_MOCK_BRAND_ID, M2_MOCK_LOGOS } from '@/lib/mock-api/m2-brand-fixtures';
 
 // ─────────────────────────────────────────────────────────────────
@@ -13,6 +14,12 @@ import { M2_MOCK_BRAND, M2_MOCK_BRAND_ID, M2_MOCK_LOGOS } from '@/lib/mock-api/m
 //   create-response-lost(서버는 만들었지만 응답 유실) · create-lost-not-created(서버에 닿기 전 유실 — 만들지 않음)
 //   create-lost-list-fail(응답 유실 + 그 뒤 첫 목록 조회 실패) · create-other-tab(입력하는 사이 다른 탭이 등록) · list-fail(목록 조회 500)
 //   create-* 는 브랜드 0개 계정에서 시작한다(신규 등록 흐름).
+// 새 브랜드 오류 계약(BE 합의 · 서버 구현·배포 전)을 흉내 내는 시나리오 — FE 사전 확인으로는 보이지 않는 서버 판정이다:
+//   create-duplicate-fields · save-duplicate-fields: 409 DUPLICATE · details.reason=brand_name_duplicate · 한글명·영문명이 서로 다른 기존 브랜드와 겹침
+//   create-validation-400: 새 계약 400 VALIDATION_ERROR · details.fields[] 두 이름 모두
+//   create-validation-422: 기존 서버 422 VALIDATION_ERROR · details.fields[] 두 이름 모두
+// 브랜드 서버 정렬(PM 12-02 · BE 제안 · 실서버 미배포) — brand-server-order: 최근 작업 변경 순으로 정렬된 응답 + lastJobChangedAt.
+//   updatedAt 순서는 일부러 다르게 둔다(FE 가 다시 정렬하면 드러난다). FE 처리는 sessionStorage 스위치(brand-order-release.ts)가 켤 때만.
 // ─────────────────────────────────────────────────────────────────
 
 type M2Scenario =
@@ -20,6 +27,7 @@ type M2Scenario =
   | 'no-brand'
   | 'multi-brand'
   | 'save-fail'
+  | 'save-conflict'
   | 'save-slow'
   | 'logo-upload-fail'
   | 'logo-delete-fail'
@@ -31,7 +39,12 @@ type M2Scenario =
   | 'create-lost-not-created'
   | 'create-lost-list-fail'
   | 'create-other-tab'
-  | 'list-fail';
+  | 'create-duplicate-fields'
+  | 'save-duplicate-fields'
+  | 'create-validation-400'
+  | 'create-validation-422'
+  | 'list-fail'
+  | 'brand-server-order';
 
 function scenarioOf(referrer: string): M2Scenario | null {
   try {
@@ -44,6 +57,44 @@ function scenarioOf(referrer: string): M2Scenario | null {
 
 function errorJson(status: number, code: string, message: string, retryable = false) {
   return HttpResponse.json({ error: { code, message, retryable, details: null, traceId: `mock-trace-${Date.now()}` } }, { status });
+}
+
+/** 새 계약 409 DUPLICATE — 한글명은 301, 영문명은 302 와 겹친다(서로 다른 기존 브랜드) */
+function duplicateFieldsJson() {
+  return HttpResponse.json(
+    {
+      error: {
+        code: 'DUPLICATE',
+        message: 'brand name duplicate',
+        retryable: false,
+        details: {
+          reason: 'brand_name_duplicate',
+          conflicts: [
+            { field: 'nameKo', loc: ['body', 'nameKo'], brandId: 301, brandNameKo: '겹치는 한글 브랜드', brandNameEn: 'Ko Owner' },
+            { field: 'nameEn', loc: ['body', 'nameEn'], brandId: 302, brandNameKo: '영문 주인 브랜드', brandNameEn: 'En Owner' },
+          ],
+        },
+        traceId: `mock-trace-${Date.now()}`,
+      },
+    },
+    { status: 409 },
+  );
+}
+
+/** 이름 두 칸의 필드 오류 — 새 계약 400 · 기존 서버 422 가 같은 details.fields[].loc 모양이다(msg 는 FE 가 읽지 않는다) */
+function nameFieldsValidationJson(status: 400 | 422) {
+  return HttpResponse.json(
+    {
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'request validation failed',
+        retryable: false,
+        details: { fields: [{ loc: ['body', 'nameKo'], msg: 'invalid' }, { loc: ['body', 'nameEn'], msg: 'invalid' }] },
+        traceId: `mock-trace-${Date.now()}`,
+      },
+    },
+    { status },
+  );
 }
 
 let brand: ApiBrand = { ...M2_MOCK_BRAND };
@@ -91,6 +142,29 @@ async function toDataUrl(file: File, format: ApiBrandLogoFormat): Promise<string
   return `data:${MIME_BY_FORMAT[format]};base64,${btoa(binary)}`;
 }
 
+/** 이 계정이 GET /brands 로 보는 목록(시나리오 반영) */
+/** brand-server-order — 서버 순서 [기본 브랜드, 정보 최근 수정, 작업 없음]. updatedAt 최신순이면 [정보 최근 수정, 작업 없음, 기본 브랜드] 가 된다 */
+function serverOrderedBrands(): (ApiBrand & { lastJobChangedAt: string | null })[] {
+  return [
+    { ...brand, updatedAt: '2026-09-01T00:00:00Z', lastJobChangedAt: '2026-12-01T09:00:00Z' },
+    { ...brand, id: M2_MOCK_BRAND_ID + 1, nameKo: '정보 최근 수정', nameEn: 'Recently Edited', updatedAt: '2026-11-30T00:00:00Z', lastJobChangedAt: '2026-10-01T00:00:00Z' },
+    { ...brand, id: M2_MOCK_BRAND_ID + 2, nameKo: '작업 없음', nameEn: 'No Jobs', updatedAt: '2026-11-01T00:00:00Z', lastJobChangedAt: null },
+  ];
+}
+
+function listedBrands(scenario: M2Scenario | null): ApiBrand[] {
+  if (scenario === 'brand-server-order') return serverOrderedBrands();
+  if (scenario === 'no-brand' || scenario?.startsWith('create-') || (scenario == null && noBaseBrandAccount)) return createdBrands;
+  if (scenario === 'multi-brand') return [brand, { ...brand, id: M2_MOCK_BRAND_ID + 1, nameKo: '두 번째 브랜드', nameEn: 'Second' }, ...createdBrands];
+  return [brand, ...createdBrands];
+}
+
+function hasNameConflict(list: ApiBrand[], names: { nameKo?: string | null; nameEn?: string | null }): boolean {
+  const ko = normalizeBrandName(names.nameKo);
+  const en = normalizeBrandName(names.nameEn);
+  return list.some((b) => (ko !== '' && normalizeBrandName(b.nameKo) === ko) || (en !== '' && normalizeBrandName(b.nameEn) === en));
+}
+
 export const m2BrandHandlers = [
   http.get('/brands', ({ request }) => {
     const scenario = scenarioOf(request.referrer);
@@ -111,6 +185,7 @@ export const m2BrandHandlers = [
     if (scenario === 'no-brand' || scenario?.startsWith('create-') || (scenario == null && noBaseBrandAccount)) return HttpResponse.json(createdBrands);
     if (scenario === 'multi-brand')
       return HttpResponse.json([brand, { ...brand, id: M2_MOCK_BRAND_ID + 1, nameKo: '두 번째 브랜드', nameEn: 'Second' }, ...createdBrands]);
+    if (scenario === 'brand-server-order') return HttpResponse.json(serverOrderedBrands());
     return HttpResponse.json([brand, ...createdBrands]);
   }),
 
@@ -119,6 +194,9 @@ export const m2BrandHandlers = [
     if (scenario === 'create-slow') await delay(1500);
     if (scenario === 'create-fail') return errorJson(500, 'INTERNAL_ERROR', 'mock brand create failure', true);
     if (scenario === 'create-conflict') return errorJson(409, 'CONFLICT', 'brand already exists');
+    if (scenario === 'create-duplicate-fields') return duplicateFieldsJson();
+    if (scenario === 'create-validation-400') return nameFieldsValidationJson(400);
+    if (scenario === 'create-validation-422') return nameFieldsValidationJson(422);
     // 서버에 닿기 전 유실 — 아무것도 만들지 않고 네트워크 오류
     if (scenario === 'create-lost-not-created') return HttpResponse.error();
     const body = (await request.json().catch(() => null)) as Partial<ApiBrandCreate> | null;
@@ -126,6 +204,8 @@ export const m2BrandHandlers = [
     const nameEn = typeof body?.nameEn === 'string' ? body.nameEn.trim() : '';
     if (!nameKo) return errorJson(400, 'VALIDATION_ERROR', 'nameKo is required');
     if (!nameEn) return errorJson(400, 'VALIDATION_ERROR', 'nameEn is required');
+    // 계약 「동일 셀러 중복 시 409」(OpenAPI brandCreate) — FE 와 같은 임시 정규화 기준. 실제 서버(develop)는 아직 409 를 돌려주지 않는다
+    if (hasNameConflict(listedBrands(scenario), { nameKo, nameEn })) return errorJson(409, 'CONFLICT', 'brand already exists');
     nextBrandId += 1;
     const now = new Date().toISOString();
     const created: ApiBrand = {
@@ -158,9 +238,16 @@ export const m2BrandHandlers = [
     const scenario = scenarioOf(request.referrer);
     if (scenario === 'save-slow') await delay(1500);
     if (scenario === 'save-fail') return errorJson(500, 'INTERNAL_ERROR', 'mock brand update failure', true);
+    // FE 사전 확인을 지난 동시 수정 — 서버만 아는 겹침(409)을 흉내 낸다
+    if (scenario === 'save-conflict') return errorJson(409, 'CONFLICT', 'brand name already exists');
+    if (scenario === 'save-duplicate-fields') return duplicateFieldsJson();
     const body = (await request.json()) as ApiBrandUpdate;
     if ('nameEn' in body && (body.nameEn == null || body.nameEn.trim() === '')) return errorJson(400, 'VALIDATION_ERROR', 'nameEn is required');
     const id = Number(params.brandId);
+    // 계약 「동일 셀러 중복 시 409」 — 자기 자신은 빼고 비교한다
+    if (hasNameConflict(listedBrands(scenario).filter((b) => b.id !== id), { nameKo: body.nameKo, nameEn: body.nameEn })) {
+      return errorJson(409, 'CONFLICT', 'brand name already exists');
+    }
     const updated = { ...findBrand(id), ...body, updatedAt: new Date().toISOString() };
     if (id === M2_MOCK_BRAND_ID) brand = updated;
     else createdBrands = createdBrands.map((b) => (b.id === id ? updated : b));

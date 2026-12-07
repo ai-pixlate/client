@@ -81,7 +81,7 @@ function trackPatches(page: Page) {
 /** 조건에 맞는 PATCH 를 제어한다 — window.__patchMode: 'pass' | 'fail' | 숫자(그만큼 지연). fetch 호출 수도 센다 */
 async function controlPatches(page: Page, pattern: 'blocks' | 'sections') {
   await page.evaluate((pattern) => {
-    const w = window as unknown as { __patchMode: 'pass' | 'fail' | number; __patchCalls: number };
+    const w = window as unknown as { __patchMode: 'pass' | 'fail' | 'reject' | number; __patchCalls: number };
     w.__patchMode = 'pass';
     w.__patchCalls = 0;
     const originalFetch = window.fetch.bind(window);
@@ -91,6 +91,14 @@ async function controlPatches(page: Page, pattern: 'blocks' | 'sections') {
       if (init?.method !== 'PATCH' || !matcher.test(url)) return originalFetch(input, init);
       w.__patchCalls += 1;
       const mode = w.__patchMode;
+      if (mode === 'reject') {
+        // 확정 실패 — 저장 계약(093744e · 2026-11-27 lib/api/idempotent-patch.ts)에서 503 SERVICE_UNAVAILABLE 은 「아무것도 적용하지 않음」이다.
+        // 일반 500 은 「결과 불명」이라 재확인 잠금 경로로 간다(그 경로는 저장 계약 spec 이 본다)
+        return new Response(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'mock 실패', retryable: true, traceId: 't' } }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       if (mode === 'fail') {
         return new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'mock 실패', retryable: true, traceId: 't' } }), {
           status: 500,
@@ -103,7 +111,7 @@ async function controlPatches(page: Page, pattern: 'blocks' | 'sections') {
   }, pattern);
 }
 
-const setPatchMode = (page: Page, mode: 'pass' | 'fail' | number) =>
+const setPatchMode = (page: Page, mode: 'pass' | 'fail' | 'reject' | number) =>
   page.evaluate((mode) => {
     (window as unknown as { __patchMode: typeof mode }).__patchMode = mode;
   }, mode);
@@ -116,18 +124,23 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('글자 크기 [+][-]', () => {
-  test('0.05씩 바뀌고 폭이 같은 비율로 바뀌며(높이는 Auto Height) 정렬 정보가 없으면 왼쪽 위를 유지하고 서버 요청이 없다', async ({ page }) => {
+  // PRD v3.6.4 F-CFM-15 — [+][-] 는 현재 영역의 중심을 기준으로 커지고 줄어든다(글자 정렬과 무관 · 이전의 왼쪽 위 고정 규칙을 대체)
+  test('0.05씩 바뀌고 폭이 같은 비율로 바뀌며(높이는 Auto Height) 영역 중심을 유지하고 서버 요청이 없다', async ({ page }) => {
     const patches = trackPatches(page);
     await selectWithToolbar(page, 9112);
     const start = await localBox(page, 9112);
     expect(await fontScale(page, 9112)).toBe('1');
+    // 중심의 기준은 사용자가 보고 조작하는 영역 = 선택 테두리(글자 높이에 맞춘 Auto Height 영역 바깥 12px)다.
+    // 겹친 클릭 영역(overlay)은 서버 저장 박스라 처음 높이가 다를 수 있다
+    const frameBefore = (await page.getByTestId('n5-block-selection-frame').boundingBox())!;
 
     await page.getByTestId('n5-font-scale-increase').click();
     expect(await fontScale(page, 9112)).toBe('1.05');
     const up = await localBox(page, 9112);
     expect(Math.abs(up.width - start.width * 1.05)).toBeLessThanOrEqual(0.01);
-    expect(Math.abs(up.left - start.left)).toBeLessThanOrEqual(0.01);
-    expect(Math.abs(up.top - start.top)).toBeLessThanOrEqual(0.01);
+    const frameAfter = (await page.getByTestId('n5-block-selection-frame').boundingBox())!;
+    expect(Math.abs(frameAfter.x + frameAfter.width / 2 - (frameBefore.x + frameBefore.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(frameAfter.y + frameAfter.height / 2 - (frameBefore.y + frameBefore.height / 2))).toBeLessThanOrEqual(1);
 
     await page.getByTestId('n5-font-scale-increase').click();
     expect(await fontScale(page, 9112)).toBe('1.1');
@@ -219,9 +232,10 @@ test.describe('섹션 이력', () => {
     await expect(redo).toBeDisabled();
 
     expect(patches).toEqual([
-      { path: '/sections/501', body: { action: 'exclude' } },
-      { path: '/sections/501', body: { action: 'restore' } },
-      { path: '/sections/501', body: { action: 'exclude' } },
+      // 섹션 저장은 서버 revision 을 함께 보낸다(sectionPatch — Mock 은 실제로 바뀐 저장마다 +1)
+      { path: '/sections/501', body: { action: 'exclude', revision: 1 } },
+      { path: '/sections/501', body: { action: 'restore', revision: 2 } },
+      { path: '/sections/501', body: { action: 'exclude', revision: 3 } },
     ]);
   });
 
@@ -245,7 +259,7 @@ test.describe('섹션 이력', () => {
     const undo = page.getByTestId('n5-undo');
     const redo = page.getByTestId('n5-redo');
 
-    await setPatchMode(page, 'fail');
+    await setPatchMode(page, 'reject');
     await page.getByTestId('n5-section-exclude-501').click();
     await expect(page.getByTestId('n5-section-save-error-501')).toBeVisible();
     await expect(undo).toBeDisabled();
@@ -254,7 +268,7 @@ test.describe('섹션 이력', () => {
     await page.getByTestId('n5-section-exclude-501').click();
     await expect(page.getByTestId('n5-section-excluded-501')).toBeVisible();
 
-    await setPatchMode(page, 'fail');
+    await setPatchMode(page, 'reject');
     await undo.click();
     await expect(page.getByTestId('n5-history-notice')).toHaveText(NOTICE.undo);
     await expect(page.getByTestId('n5-section-excluded-501')).toBeVisible();
@@ -266,7 +280,7 @@ test.describe('섹션 이력', () => {
     await expect(page.getByTestId('n5-section-excluded-501')).toHaveCount(0);
     await expect(page.getByTestId('n5-history-notice')).toHaveCount(0);
 
-    await setPatchMode(page, 'fail');
+    await setPatchMode(page, 'reject');
     await redo.click();
     await expect(page.getByTestId('n5-history-notice')).toHaveText(NOTICE.redo);
     await expect(page.getByTestId('n5-section-excluded-501')).toHaveCount(0);
@@ -343,7 +357,7 @@ test.describe('번역문 이력', () => {
 
   test('저장 실패 — 초안을 지키고 이력이 늘지 않는다', async ({ page }) => {
     await controlPatches(page, 'blocks');
-    await setPatchMode(page, 'fail');
+    await setPatchMode(page, 'reject');
     await page.getByTestId(`n5-block-editor-${BLOCK}`).fill(B);
     await page.getByTestId(`n5-block-save-${BLOCK}`).click();
     await expect(page.getByTestId(`n5-block-save-${BLOCK}`)).toBeEnabled();

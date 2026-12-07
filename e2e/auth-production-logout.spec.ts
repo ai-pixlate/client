@@ -25,6 +25,9 @@ function authError(route: Route, status: number, code: string, reason: string | 
   return route.fulfill({ status, json: { error: { code, message: 'x', retryable: status === 503, details: reason ? { reason } : null, traceId: 't' } } });
 }
 
+/** stub 셀러의 브랜드(GET /brands) — 테스트용 값 */
+const STUB_BRAND = { id: 1, nameKo: '테스트 브랜드', nameEn: 'Test Brand', overview: null, targetCustomer: null, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z' };
+
 /** 인증·앱 API 를 대신하는 서버. logout 응답은 steps 를 앞에서 하나씩 쓰고, 비면 204 */
 async function stubBackend(page: Page, logoutSteps: LogoutStep[] = []) {
   const calls: { method: string; path: string; auth: string | null }[] = [];
@@ -36,6 +39,8 @@ async function stubBackend(page: Page, logoutSteps: LogoutStep[] = []) {
     const isAuth = pathname.startsWith('/auth/') && !/\.(gif|svg)$/.test(pathname);
     if (!isApi && !isAuth) return route.continue();
     calls.push({ method: request.method(), path: pathname, auth: request.headers()['authorization'] ?? null });
+    // H0 브랜드 카드 → 그 브랜드의 M1 으로 들어가도록 브랜드 1개를 준다(그 밖의 앱 API 는 빈 목록 — 브랜드 M1 은 GET /library 를 부르지 않는다)
+    if (isApi && request.method() === 'GET' && pathname === '/brands') return route.fulfill({ json: [STUB_BRAND] });
     if (isApi) return route.fulfill({ json: [] });
     if (pathname === '/auth/login') return route.fulfill({ json: { accessToken: 'dev-token' } });
     if (pathname.endsWith('/start')) return route.fulfill({ json: { authorizeUrl: '/login/callback/kakao?code=c1&state=s1' } });
@@ -59,11 +64,14 @@ async function stubBackend(page: Page, logoutSteps: LogoutStep[] = []) {
   };
 }
 
-/** G1 → 카카오 → 콜백 → M1 */
+/** G1 → 카카오 → 콜백 → H0(로그인 후 홈, v3.6.4) → 브랜드 카드 → 그 브랜드의 M1 */
 async function loginToM1(page: Page) {
   await page.goto('/login');
   await page.getByTestId('g1-social-kakao').click();
-  await page.waitForURL((url) => url.pathname === '/');
+  await page.waitForURL((url) => url.pathname === '/home');
+  // H0 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=) — 화면 이동(soft navigation)이라 세션을 다시 확인하지 않는다
+  await page.locator('[data-testid^="brand-card-link-"]').first().click();
+  await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
 }
 
@@ -76,7 +84,7 @@ test.describe('unset — 기본 production(dev-login)', () => {
 
   test('dev-login 으로 M1 이 열리고 정식·임시 로그아웃 버튼이 모두 없다', async ({ page }) => {
     const server = await stubBackend(page);
-    await page.goto('/');
+    await page.goto('/archive');
     await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
     await expect.poll(() => server.count('POST', '/auth/login')).toBeGreaterThan(0);
     await page.waitForTimeout(300);
@@ -88,16 +96,20 @@ test.describe('unset — 기본 production(dev-login)', () => {
 test.describe('session — 정식 로그아웃 버튼', () => {
   test.skip(MODE !== 'session', 'session 모드 전용');
 
-  test('M1 우측 상단에 「로그아웃」이 보이고 임시 시험 버튼은 없다·키보드 접근 가능', async ({ page }) => {
+  test('M1 공통 헤더 우측에 「로그아웃」이 보이고 임시 시험 버튼은 없다·키보드 접근 가능', async ({ page }) => {
     await stubBackend(page);
     await loginToM1(page);
     await expect(entry(page)).toBeVisible();
     await expect(entry(page)).toHaveText('로그아웃');
     await expect(tempEntry(page)).toHaveCount(0);
+    // Figma M1 헤더(1806:32280) — 높이 72 안 · 오른쪽 여백 124 의 마지막 항목(이전 임시 위치는 화면 우측 상단 40)
     const box = (await entry(page).boundingBox())!;
+    const header = (await page.getByTestId('app-header').boundingBox())!;
     const viewport = page.viewportSize()!;
-    expect(box.y).toBeLessThan(80);
-    expect(viewport.width - (box.x + box.width)).toBeLessThan(60);
+    await expect(page.getByTestId('app-header').getByTestId('account-logout')).toBeVisible();
+    expect(box.y).toBeGreaterThanOrEqual(header.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(header.y + 72);
+    expect(Math.round(viewport.width - (box.x + box.width))).toBe(124);
     await entry(page).focus();
     await expect(entry(page)).toBeFocused();
   });

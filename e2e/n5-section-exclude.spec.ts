@@ -32,17 +32,39 @@ function countPreviewGets(page: Page) {
   return counter;
 }
 
-/** 섹션 PATCH 를 가로챈다 — mode='fail' 은 500, mode='delay' 는 ms 만큼 늦게 원래 요청을 보낸다 */
-async function interceptSectionPatch(page: Page, mode: 'fail' | 'delay', ms = 0) {
+/**
+ * 섹션 PATCH 를 가로챈다 — mode='fail' 은 500, mode='delay' 는 ms 만큼 늦게 원래 요청을 보낸다.
+ * mode='uncertain' 은 ms 뒤 500 INTERNAL_ERROR(결과 불명 — 503 거절과 다르다)이고, 보낸 Idempotency-Key·본문을 남기며 __restoreSectionFetch 로 풀 수 있다
+ */
+async function interceptSectionPatch(page: Page, mode: 'fail' | 'delay' | 'uncertain', ms = 0) {
   await page.evaluate(
     ({ mode, ms }) => {
-      const w = window as unknown as { __sectionPatchCalls: number };
+      const w = window as unknown as { __sectionPatchCalls: number; __sectionAttempts: { key: string | null; body: string }[]; __restoreSectionFetch: () => void };
       w.__sectionPatchCalls = 0;
+      w.__sectionAttempts = [];
       const originalFetch = window.fetch.bind(window);
+      w.__restoreSectionFetch = () => {
+        window.fetch = originalFetch;
+      };
       window.fetch = (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         if (init?.method === 'PATCH' && /\/sections\/\d+$/.test(url)) {
           w.__sectionPatchCalls += 1;
+          w.__sectionAttempts.push({ key: new Headers(init.headers).get('Idempotency-Key'), body: String(init.body ?? '') });
+          if (mode === 'uncertain') {
+            return new Promise<Response>((resolve) =>
+              setTimeout(
+                () =>
+                  resolve(
+                    new Response(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'mock 결과 불명', retryable: true, traceId: 't' } }), {
+                      status: 500,
+                      headers: { 'Content-Type': 'application/json' },
+                    }),
+                  ),
+                ms,
+              ),
+            );
+          }
           if (mode === 'fail') {
             return Promise.resolve(
               new Response(
@@ -74,13 +96,13 @@ test.describe('N5 섹션 제외·되돌리기 — 서버 저장', () => {
     await page.getByTestId('n5-section-exclude-501').click();
 
     await expect(page.getByTestId('n5-section-excluded-501')).toBeVisible();
-    expect(patches).toEqual([{ sectionId: '501', body: JSON.stringify({ action: 'exclude' }) }]);
+    expect(patches).toEqual([{ sectionId: '501', body: JSON.stringify({ action: 'exclude', revision: 1 }) }]);
     await expect.poll(() => previewGets.count).toBeGreaterThan(0);
     // 재조회 뒤에도(서버 정본) 제외 상태가 유지되고 되돌리기를 낼 수 있다
     await expect(page.getByTestId('n5-section-restore-501')).toBeVisible();
   });
 
-  test('제외 효과는 그 섹션에만 — 섹션 크기의 반투명 회색·블러, 다른 섹션·미리보기 전체에는 없음(Figma 1725:11707)', async ({ page }) => {
+  test('제외 효과는 그 섹션에만 — 섹션 크기의 #707070 24% · 블러 4px, 다른 섹션·미리보기 전체에는 없음(Figma 1821:49608)', async ({ page }) => {
     await page.getByTestId('n5-section-exclude-501').click();
     const overlay = page.getByTestId('n5-section-excluded-501');
     await expect(overlay).toBeVisible();
@@ -88,8 +110,9 @@ test.describe('N5 섹션 제외·되돌리기 — 서버 저장', () => {
       const css = getComputedStyle(el);
       return { bg: css.backgroundColor, backdrop: css.backdropFilter, filter: css.filter, opacity: css.opacity };
     });
-    expect(style).toEqual({ bg: 'rgba(245, 245, 245, 0.4)', backdrop: 'blur(3px)', filter: 'none', opacity: '1' });
-    await expect(overlay).toContainText('저장 시 제외됨 · 위아래가 붙습니다');
+    expect(style).toEqual({ bg: 'rgba(112, 112, 112, 0.24)', backdrop: 'blur(4px)', filter: 'none', opacity: '1' });
+    // 최신 Figma 되돌리기 모달(1898:45712)의 문구 — 요구 F-CFM-14 「저장 시 제외됩니다」
+    await expect(overlay.getByText('저장 시 제외됩니다', { exact: true })).toBeVisible();
     // 크기·위치 = 제외된 섹션(slice) 그대로
     const slice = (await page.getByTestId('n5-slice-translated-501').boundingBox())!;
     const box = (await overlay.boundingBox())!;
@@ -113,6 +136,60 @@ test.describe('N5 섹션 제외·되돌리기 — 서버 저장', () => {
     expect(others.find((o) => o.id === 'n5-slice-translated-502')).toEqual({ id: 'n5-slice-translated-502', found: true, blurred: [] });
   });
 
+  test('N5 제외 섹션은 자리에 남고 제외 전 결과 이미지(renderedUrl)를 흐리게 그대로 보인다 — 이미지 opacity 는 낮추지 않는다', async ({ page }) => {
+    const slice = page.getByTestId('n5-slice-translated-501');
+    const sliceStyle = () =>
+      slice.evaluate((el) => {
+        const css = getComputedStyle(el);
+        return { image: css.backgroundImage, opacity: css.opacity, filter: css.filter };
+      });
+    // 포함 상태 — 이미지가 있다
+    expect((await sliceStyle()).image).not.toBe('none');
+
+    const preview = page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/preview'));
+    await page.getByTestId('n5-section-exclude-501').click();
+    const body = (await (await preview).json()) as { sections: { id: number; excludedStage: string | null; renderedUrl: string | null }[] };
+    const server = body.sections.find((s) => s.id === 501)!;
+    expect(server.excludedStage).toBe('N5');
+    expect(server.renderedUrl).not.toBeNull();
+
+    const overlay = page.getByTestId('n5-section-excluded-501');
+    await expect(overlay).toBeVisible();
+    await expect(slice).toBeVisible();
+    // 서버가 준 제외 전 결과 이미지 — presigned 쿼리는 조회마다 바뀔 수 있어 경로로 비교한다
+    const renderedPath = new URL(server.renderedUrl!, page.url()).pathname;
+    await expect.poll(async () => (await sliceStyle()).image).toContain(renderedPath);
+    expect(await sliceStyle()).toMatchObject({ opacity: '1', filter: 'none' });
+    // 안내 문구와 [되돌리기]는 F-CFM-14 · Figma 1898:45712 그대로다
+    await expect(overlay.getByText('저장 시 제외됩니다', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('n5-section-restore-501')).toHaveText('되돌리기');
+
+    // 되돌리기 → overlay 가 사라지고 포함 표시로 돌아온다
+    await page.getByTestId('n5-section-restore-501').click();
+    await expect(overlay).toHaveCount(0);
+    await expect(page.getByTestId('n5-section-exclude-501')).toBeVisible();
+    expect((await sliceStyle()).image).not.toBe('none');
+  });
+
+  test('N5 제외 섹션에 제외 전 결과 이미지가 없으면(renderedUrl=null) 원본 이미지를 흐리게 보인다', async ({ page }) => {
+    await page.evaluate(() => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const res = await originalFetch(input, init);
+        if (!new URL(url, location.href).pathname.endsWith('/preview')) return res;
+        const body = (await res.json()) as { sections: { id: number; renderedUrl: string | null }[] };
+        body.sections = body.sections.map((s) => (s.id === 501 ? { ...s, renderedUrl: null } : s));
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      };
+    });
+    await page.getByTestId('n5-section-exclude-501').click();
+    await expect(page.getByTestId('n5-section-excluded-501')).toBeVisible();
+    await expect
+      .poll(() => page.getByTestId('n5-slice-translated-501').evaluate((el) => getComputedStyle(el).backgroundImage))
+      .toContain('/mock/n5/sections/501-original.png');
+  });
+
   test('N5에서 제외된 섹션 되돌리기 → SEC-03 restore 저장 → 포함 상태 복구', async ({ page }) => {
     const patches = trackSectionPatches(page);
 
@@ -121,7 +198,7 @@ test.describe('N5 섹션 제외·되돌리기 — 서버 저장', () => {
 
     await expect(page.getByTestId('n5-section-excluded-503')).toHaveCount(0);
     await expect(page.getByTestId('n5-section-exclude-503')).toBeVisible();
-    expect(patches).toEqual([{ sectionId: '503', body: JSON.stringify({ action: 'restore' }) }]);
+    expect(patches).toEqual([{ sectionId: '503', body: JSON.stringify({ action: 'restore', revision: 1 }) }]);
   });
 
   test('제외 → 되돌리기 왕복 후 다시 조회해도 서버 상태와 같다', async ({ page }) => {
@@ -159,6 +236,50 @@ test.describe('N5 섹션 제외·되돌리기 — 서버 저장', () => {
     await expect(page.getByTestId('n5-section-excluded-503')).toBeVisible();
   });
 
+  // PM 2026-12-01 — 결과 불명(500 INTERNAL_ERROR · 연결 끊김)은 같은 키·같은 본문으로 한 번 재확인하고, 그동안 잠근다([저장하러 가기] 비활성).
+  // 재확인도 결과 불명이면 저장 실패 — 섹션은 마지막 확인 상태(서버 /preview)로 두고 안내한다. 제외됐다고 단정하지 않는다
+  for (const c of [
+    { name: '제외', sectionId: 501, button: 'n5-section-exclude-501', action: 'exclude', excludedAfterFailure: false },
+    { name: '되돌리기', sectionId: 503, button: 'n5-section-restore-503', action: 'restore', excludedAfterFailure: true },
+  ] as const) {
+    test(`${c.name} 결과 불명(500) → 같은 키 재확인 · 확인 중 잠금 → 재확인도 실패하면 마지막 확인 상태 · 안내 · 다시 요청 가능(새 키)`, async ({ page }) => {
+      await interceptSectionPatch(page, 'uncertain', 1_500);
+      await page.getByTestId(c.button).click();
+
+      // 확인 중 — 저장 잠금 · [저장하러 가기] 비활성
+      const notice = page.getByTestId('n5-uncertain-save-notice');
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveAttribute('data-status', 'checking');
+      await expect(page.getByTestId('n5-confirm-button')).toBeDisabled();
+
+      // 재확인도 결과 불명 → 저장 실패. 「확인하지 못함」 대기 · [서버 상태 다시 확인]은 없다
+      await expect(page.getByTestId(`n5-section-save-error-${c.sectionId}`)).toHaveText(FAILURE_NOTICE, { timeout: 20_000 });
+      await expect(notice).toHaveCount(0);
+      await expect(page.getByTestId('n5-uncertain-save-retry')).toHaveCount(0);
+      const attempts = await page.evaluate(() => (window as unknown as { __sectionAttempts: { key: string | null; body: string }[] }).__sectionAttempts);
+      expect(attempts).toHaveLength(2); // 첫 전송 + 재확인 1회(500 은 503 거절과 달리 다시 보낸다)
+      expect(new Set(attempts.map((a) => a.key)).size).toBe(1);
+      expect(new Set(attempts.map((a) => a.body)).size).toBe(1);
+      expect(JSON.parse(attempts[0].body).action).toBe(c.action);
+      // 마지막 확인 상태 그대로(제외 성공으로 처리하지 않는다) · 잠금 해제
+      await expect(page.getByTestId(`n5-section-excluded-${c.sectionId}`)).toHaveCount(c.excludedAfterFailure ? 1 : 0);
+      await expect(page.getByTestId(c.button)).toBeEnabled();
+
+      // 다시 요청 — 새 사용자 조작이라 새 키
+      await page.evaluate(() => (window as unknown as { __restoreSectionFetch: () => void }).__restoreSectionFetch());
+      const patches = trackSectionPatches(page);
+      const keys: (string | null)[] = [];
+      page.on('request', (req) => {
+        if (req.method() === 'PATCH' && /\/sections\/\d+$/.test(req.url())) keys.push(req.headers()['idempotency-key'] ?? null);
+      });
+      await page.getByTestId(c.button).click();
+      await expect.poll(() => patches.length).toBe(1);
+      expect(keys[0]).not.toBe(attempts[0].key);
+      await expect(page.getByTestId(`n5-section-excluded-${c.sectionId}`)).toHaveCount(c.excludedAfterFailure ? 0 : 1);
+      await expect(page.getByTestId(`n5-section-save-error-${c.sectionId}`)).toHaveCount(0);
+    });
+  }
+
   test('저장 중에는 같은 섹션 추가 요청이 없고, 다른 섹션은 막지 않는다', async ({ page }) => {
     await interceptSectionPatch(page, 'delay', 1500);
 
@@ -193,8 +314,39 @@ test.describe('N5 섹션 제외·되돌리기 — 서버 저장', () => {
 
     await expect(page.getByTestId('n5-section-excluded-503')).toBeVisible();
     await expect(page.getByTestId('n5-section-restore-503')).toHaveCount(0);
+    // N3 제외 섹션의 이미지는 되살리지 않는다 — 제외 전 이미지 유지는 N5 에서 사용자가 제외한 섹션에만 적용한다
+    await expect.poll(() => page.getByTestId('n5-slice-translated-503').evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
     // N5 에서 제외한 501 은 그대로 되돌릴 수 있다
     await expect(page.getByTestId('n5-section-restore-501')).toBeVisible();
+  });
+
+  test('N3 제외 섹션(계약상 프리뷰에 오지 않음)은 이번 이미지 유지 처리로 N5 좌·우 어디에도 다시 나타나지 않는다', async ({ page }) => {
+    // 504 를 N3 에서 제외된 것처럼 프리뷰·blocks 에서 뺀다(계약: 「N3 제외 제외 · N5 제외는 bucket=exclude 포함」)
+    await page.evaluate(() => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const res = await originalFetch(input, init);
+        const path = new URL(url, location.href).pathname;
+        if (path.endsWith('/preview')) {
+          const body = (await res.json()) as { sections: { id: number }[] };
+          body.sections = body.sections.filter((s) => s.id !== 504);
+          return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (path.endsWith('/blocks')) {
+          const blocks = (await res.json()) as { sectionId: number }[];
+          return new Response(JSON.stringify(blocks.filter((b) => b.sectionId !== 504)), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return res;
+      };
+    });
+    await page.getByTestId('n5-section-exclude-501').click();
+    await expect(page.getByTestId('n5-section-excluded-501')).toBeVisible();
+    await expect(page.getByTestId('n5-slice-translated-504')).toHaveCount(0);
+    await expect(page.getByTestId('n5-section-excluded-504')).toHaveCount(0);
+    await expect(page.getByTestId('n5-section-exclude-504')).toHaveCount(0);
+    await page.getByTestId('n5-view-mode-original').click();
+    await expect(page.getByTestId('n5-slice-original-504')).toHaveCount(0);
   });
 
   test('선택된 블록이 있는 섹션을 제외하면 선택이 정리된다', async ({ page }) => {

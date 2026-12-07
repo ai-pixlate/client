@@ -1,0 +1,350 @@
+{
+  "schema_version": "1",
+  "status": "ok",
+  "slots": [
+    {
+      "slot": 1,
+      "template": "1B",
+      "why": "모델과 손, 제품이 한 화면에 어우러진 사진이 중심을 이루고 있어 1B를 선정했습니다.",
+      "module": {
+        "schema_version": "1",
+        "template": "1B",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Brightening Serum Tone Correcting Body Lotion b.clinicx",
+          "origin_block_keys": [
+            "GS-03_002__sec_1_01/blk_003"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "GS-03_002__sec_1_01",
+          "bbox": {
+            "x": 0,
+            "y": 868,
+            "w": 1000,
+            "h": 1215
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "GS-03_002__sec_1_01"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 2,
+      "template": "2A",
+      "why": "착색 미백과 24시간 톤업이라는 2개의 핵심 효능 포인트 문구로 구성되어 있어 2A를 선정했습니다.",
+      "module": {
+        "schema_version": "1",
+        "template": "2A",
+        "layout": "default",
+        "mode": null,
+        "mirror": true,
+        "label": null,
+        "headline": {
+          "text": "From Pigmentation Brightening to Natural Tone-Up An Innovative Tone-Correcting One-Step Body Lotion",
+          "origin_block_keys": [
+            "GS-03_002__sec_1_05/blk_003"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "GS-03_002__sec_1_05",
+          "bbox": {
+            "x": 45,
+            "y": 759,
+            "w": 910,
+            "h": 1035
+          },
+          "fit": "contain",
+          "cutout": true
+        },
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "2-Week Pigmentation Brightening",
+              "origin_block_keys": [
+                "GS-03_002__sec_1_05/blk_004"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "24H Natural Tone-Up*",
+              "origin_block_keys": [
+                "GS-03_002__sec_1_05/blk_011"
+              ]
+            },
+            "body": null,
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [
+        "GS-03_002__sec_1_05"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 3,
+      "template": "3A",
+      "why": "글루타치온과 비타민 C 핵심 원료와 원료 앰플 사진을 집중 강조하기에 적합한 3A를 선정했습니다.",
+      "module": {
+        "schema_version": "1",
+        "template": "3A",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": {
+          "text": "KEY INGREDIENT",
+          "origin_block_keys": []
+        },
+        "headline": {
+          "text": "BODY BRIGHTENING",
+          "origin_block_keys": [
+            "GS-03_008__sec_1_01/blk_005"
+          ]
+        },
+        "subheadline": null,
+        "body": {
+          "text": "Formulated with glutathione and vitamin C to add brightening energy to dull skin tones.",
+          "origin_block_keys": [
+            "GS-03_008__sec_1_01/blk_006"
+          ]
+        },
+        "image": {
+          "section_key": "GS-03_008__sec_1_01",
+          "bbox": {
+            "x": 265,
+            "y": 110,
+            "w": 470,
+            "h": 432
+          },
+          "fit": "contain",
+          "cutout": true
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [
+        "GS-03_008__sec_1_01"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 4,
+      "template": "4B",
+      "why": "2주 사용 전후의 잡티 흔적 개선 비교 사진 2장을 직관적으로 제시하기 위해 4B 전후 모드를 선정했습니다.",
+      "module": {
+        "schema_version": "1",
+        "template": "4B",
+        "layout": "default",
+        "mode": "before_after",
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Improvement in Blemish Marks on the Back and Chest*",
+          "origin_block_keys": [
+            "GS-03_002__sec_1_06/blk_016"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Before Use",
+              "origin_block_keys": [
+                "GS-03_002__sec_1_06/blk_017"
+              ]
+            },
+            "body": null,
+            "image": {
+              "section_key": "GS-03_002__sec_1_06",
+              "bbox": {
+                "x": 43,
+                "y": 1976,
+                "w": 448,
+                "h": 424
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "After 2 Weeks of Use",
+              "origin_block_keys": [
+                "GS-03_002__sec_1_06/blk_018"
+              ]
+            },
+            "body": null,
+            "image": {
+              "section_key": "GS-03_002__sec_1_06",
+              "bbox": {
+                "x": 501,
+                "y": 1976,
+                "w": 452,
+                "h": 424
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          }
+        ]
+      },
+      "sources": [
+        "GS-03_002__sec_1_06"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 5,
+      "template": null,
+      "why": "옵션 및 라인업에 해당하는 후보 섹션이 없어 비워둡니다.",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 6,
+      "template": "6A",
+      "why": "바디워시, 바디로션, 바디미스트로 이어지는 단계별 루틴과 각 제품 사진이 구성되어 있어 6A를 선정했습니다.",
+      "module": {
+        "schema_version": "1",
+        "template": "6A",
+        "layout": "timeline",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "b.clinicx b3 Body Brightening Routine",
+          "origin_block_keys": [
+            "GS-03_018__sec_1_08/blk_003"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Acne Clear Body Wash",
+              "origin_block_keys": [
+                "GS-03_018__sec_1_08/blk_038"
+              ]
+            },
+            "body": null,
+            "image": {
+              "section_key": "GS-03_018__sec_1_08",
+              "bbox": {
+                "x": 134,
+                "y": 1934,
+                "w": 174,
+                "h": 341
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Daily Tone Correcting Body Lotion",
+              "origin_block_keys": [
+                "GS-03_018__sec_1_08/blk_040"
+              ]
+            },
+            "body": null,
+            "image": {
+              "section_key": "GS-03_018__sec_1_08",
+              "bbox": {
+                "x": 423,
+                "y": 1934,
+                "w": 173,
+                "h": 341
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Intensive Tone-Up Body Mist",
+              "origin_block_keys": [
+                "GS-03_018__sec_1_08/blk_039"
+              ]
+            },
+            "body": null,
+            "image": {
+              "section_key": "GS-03_018__sec_1_08",
+              "bbox": {
+                "x": 732,
+                "y": 1934,
+                "w": 100,
+                "h": 341
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          }
+        ]
+      },
+      "sources": [
+        "GS-03_018__sec_1_08"
+      ],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 7,
+      "template": null,
+      "why": "브랜드 소개에 해당하는 후보 섹션이 없어 비워둡니다.",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    }
+  ],
+  "checked": {
+    "input_fingerprint": "f24a46459d7b5e99ee952209389c4d818f846f88dfffaa213493daf435eda812",
+    "spec_version": "aplus-spec@2026-11-24.3",
+    "llm_called": true
+  },
+  "error": null
+}

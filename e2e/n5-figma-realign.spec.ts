@@ -11,6 +11,16 @@ test.use({ viewport: { width: 1920, height: 1080 } });
 
 // 박스·배율 조작은 N5 에서 local 초안만 바꾼다(PATCH 없음) — 이 spec 은 화면 계산만 본다. [저장하러 가기]의 저장 흐름은 n5-layout-adjust.spec.ts
 
+/** 선택 테두리 · 좌우 손잡이 중심을 한 번의 getBoundingClientRect 묶음으로 읽는다(화면 px) */
+async function sameInstantChrome(page: Page) {
+  return page.evaluate(() => {
+    const r = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+    const f = r('n5-block-selection-frame');
+    const c = (x: DOMRect) => ({ x: x.left + x.width / 2, y: x.top + x.height / 2 });
+    return { frame: { left: f.left, right: f.right, midY: f.top + f.height / 2 }, w: c(r('n5-block-handle-w')), e: c(r('n5-block-handle-e')) };
+  });
+}
+
 const box = async (page: Page, testId: string) => (await page.getByTestId(testId).boundingBox())!;
 const near = (actual: number, expected: number, tolerance = 2) => expect(Math.abs(actual - expected), `${actual} ≈ ${expected}`).toBeLessThanOrEqual(tolerance);
 
@@ -20,14 +30,16 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('1920×1080 — 핵심 container가 Figma 좌표에 있다', async ({ page }) => {
-  const exit = (await page.getByRole('button', { name: '작업 취소' }).boundingBox())!;
-  expect([exit.x, exit.y, exit.width, exit.height]).toEqual([40, 40, 40, 40]);
+  // 12월(PRD F-JOB-07 · F-NAV-01)에는 ✕ 가 없다
+  await expect(page.getByTestId('s0-exit')).toHaveCount(0);
 
-  const stepNav = (await page.getByText('정보 입력', { exact: true }).boundingBox())!;
-  near(stepNav.x + stepNav.width / 2, 58);
+  // 진행단계 라벨은 Figma 525:3023 진행단계(608:1440) x48 · w44 칸 가운데다 — 48 + 44/2 = 70 (s0-steps-figma.spec.ts 와 같은 정본)
+  const stepNav = (await page.getByRole('navigation', { name: '작업 진행 단계' }).getByText('정보 입력', { exact: true }).boundingBox())!;
+  near(stepNav.x + stepNav.width / 2, 70);
 
+  // 최신 Figma(544:3168): 회색 작업 영역은 공통 헤더(0/0/1920/72) 아래 y72 부터 — 헤더와 검사 기준 칩이 겹치지 않는다
   const workspace = await box(page, 'n5-viewport');
-  expect([workspace.x, workspace.y, workspace.width, workspace.height]).toEqual([120, 0, 1255, 1080]);
+  expect([workspace.x, workspace.y, workspace.width, workspace.height]).toEqual([120, 72, 1255, 1008]);
 
   const panel = await box(page, 'n5-panel');
   near(panel.x, 1427, 1);
@@ -35,7 +47,8 @@ test('1920×1080 — 핵심 container가 Figma 좌표에 있다', async ({ page 
 
   const save = await box(page, 'n5-confirm-button');
   near(save.x, 1428);
-  expect([save.y, save.height]).toEqual([955, 45]);
+  // Figma 604:5593 — [저장하러 가기] 1428/975/433×45(아래 60)
+  expect([save.y, save.height]).toEqual([975, 45]);
   near(save.width, 433, 1);
 
   const undo = await box(page, 'n5-undo-redo');
@@ -43,7 +56,8 @@ test('1920×1080 — 핵심 container가 Figma 좌표에 있다', async ({ page 
 
   const zoom = await box(page, 'n5-zoom-controls');
   near(zoom.x + zoom.width, 1347, 1);
-  near(zoom.y, 20, 1);
+  // Figma 602:5437 — 배율 x1281 y92(작업 영역 위 20)
+  near(zoom.y, 92, 1);
   near(zoom.height, 14, 1);
 
   // Figma에 없는 하단 중앙 도구는 없고, 좌측 하단 도구만 남는다
@@ -67,7 +81,8 @@ test('상단 정보는 실제 Job 값이고 Figma 위치에 있다', async ({ pa
   await expect(meta).not.toContainText('OTC');
   await expect(meta).not.toContainText('선크림');
   const rect = await box(page, 'n5-job-meta');
-  expect([rect.x, rect.y]).toEqual([152, 46]);
+  // Figma 1507:21672 「N3 섹션 상단」 x152 y96(헤더 72 아래 24)
+  expect([rect.x, rect.y]).toEqual([152, 96]);
   expect(rect.height).toBeLessThanOrEqual(29); // 채널이 더해져도 한 줄
   const workspace = await box(page, 'n5-viewport');
   expect(rect.x + rect.width).toBeLessThan(workspace.x + workspace.width);
@@ -79,17 +94,26 @@ test('선택 block은 글자 바깥 12px 테두리·번호·핸들 8개·글자�
 
   await expect(page.getByTestId('n5-block-selection-frame')).toHaveCSS('border-top-color', 'rgb(255, 106, 56)');
   await expect(page.getByTestId('n5-block-pin-9112').locator('span')).toHaveCSS('background-color', 'rgb(255, 106, 56)');
+  // 손잡이는 좌우 변 가운데 두 개 — 높이는 Auto Height(Figma 1512:23496 Selection Handle 8×20, 모서리 2)
   const handles = page.locator('[data-testid^="n5-block-handle-"]');
-  await expect(handles).toHaveCount(8);
+  await expect(handles).toHaveCount(2);
   const overlay = await box(page, 'n5-block-overlay-9112');
   const frame = await box(page, 'n5-block-selection-frame');
-  near(frame.x, overlay.x - 12, 1);
-  near(frame.y + frame.height, overlay.y + overlay.height + 12, 1);
-  const nw = await box(page, 'n5-block-handle-nw');
-  const se = await box(page, 'n5-block-handle-se');
-  near(nw.x + nw.width / 2, frame.x, 1);
-  near(se.y + se.height / 2, frame.y + frame.height, 1);
-  near(nw.width, 7.667, 0.5);
+  // 선택 테두리는 그려진 글 박스(Auto Height 표시 박스 — 없으면 클릭 영역)를 따른다(eb3d123). 클릭 영역은 저장 박스라 높이가 다를 수 있다
+  const typeset = page.locator('[data-typeset-render="9112"]');
+  const drawn = (await typeset.count()) > 0 ? (await typeset.boundingBox())! : overlay;
+  near(frame.x, drawn.x - 12, 1);
+  near(frame.y + frame.height, drawn.y + drawn.height + 12, 1);
+  const w = await box(page, 'n5-block-handle-w');
+  // 테두리와 손잡이는 같은 순간에 잰다 — 측정기가 준비되면 Auto Height 로 박스가 한 번 바뀌어, 따로 읽으면 서로 다른 시점 값이 된다
+  const same = await sameInstantChrome(page);
+  near(same.w.x, same.frame.left, 1);
+  near(same.e.x, same.frame.right, 1);
+  near(same.w.y, same.frame.midY, 1);
+  near(same.e.y, same.frame.midY, 1);
+  near(w.width, 8, 0.5);
+  near(w.height, 20, 0.5);
+  await expect(page.getByTestId('n5-block-handle-w')).toHaveCSS('cursor', 'ew-resize');
 
   // 따로 여는 손잡이 없이 툴바가 바로 보인다(Figma 1512:23496)
   await expect(page.getByTestId('n5-font-scale-handle')).toHaveCount(0);
@@ -99,12 +123,36 @@ test('선택 block은 글자 바깥 12px 테두리·번호·핸들 8개·글자�
   const pin = page.getByTestId('n5-block-pin-9112');
   await expect(pin).toHaveCSS('pointer-events', 'none');
   const badge = (await pin.locator('span').boundingBox())!;
-  expect(badge.y + badge.height).toBeLessThan(nw.y);
+  expect(badge.y + badge.height).toBeLessThan(frame.y);
 
-  const firstHandle = await box(page, 'n5-block-handle-nw');
+  const firstHandle = await box(page, 'n5-block-handle-w');
   await page.getByTestId('n5-block-pin-9103').click();
-  await expect(handles).toHaveCount(8);
-  expect((await box(page, 'n5-block-handle-nw')).y).not.toBe(firstHandle.y);
+  await expect(handles).toHaveCount(2);
+  expect((await box(page, 'n5-block-handle-w')).y).not.toBe(firstHandle.y);
+});
+
+test('번호 배지는 확대율과 선택 여부에 상관없이 화면 20px — 선택은 색으로만 구분한다(12-07 dev QA 182%)', async ({ page }) => {
+  const size = async (id: number) => {
+    const b = (await page.getByTestId(`n5-block-pin-${id}`).locator('span').boundingBox())!;
+    return [Math.round(b.width * 10) / 10, Math.round(b.height * 10) / 10];
+  };
+  for (const zoom of ['100', '182', '50']) {
+    await page.getByTestId('n5-zoom-value').fill(zoom);
+    await page.getByTestId('n5-zoom-value').press('Enter');
+    await expect(page.getByTestId('n5-zoom-value')).toHaveValue(zoom);
+    await page.getByTestId('n5-block-row-9103').click({ position: { x: 4, y: 4 } });
+    await expect(page.getByTestId('n5-block-pin-9103').locator('span')).toHaveAttribute('data-selected', 'true');
+    // 선택 · 선택 안 됨 모두 20×20
+    expect(await size(9103), `zoom ${zoom} selected`).toEqual([20, 20]);
+    expect(await size(9104), `zoom ${zoom} unselected`).toEqual([20, 20]);
+    await expect(page.getByTestId('n5-block-pin-9103').locator('span')).toHaveCSS('background-color', 'rgb(255, 106, 56)');
+    await expect(page.getByTestId('n5-block-pin-9104').locator('span')).toHaveCSS('background-color', 'rgb(23, 23, 23)');
+    // 선택 안 된 배지의 오른쪽 아래 모서리는 글자(bbox) 왼쪽 위에 닿는다(화면 px)
+    const overlay = (await page.getByTestId('n5-block-overlay-9104').boundingBox())!;
+    const pin = (await page.getByTestId('n5-block-pin-9104').locator('span').boundingBox())!;
+    expect(Math.abs(pin.x + pin.width - overlay.x), `zoom ${zoom} x`).toBeLessThanOrEqual(1);
+    expect(Math.abs(pin.y + pin.height - overlay.y), `zoom ${zoom} y`).toBeLessThanOrEqual(1);
+  }
 });
 
 test('글자크기 버튼은 서버 요청 없이 동작하고 선택이 풀리지 않는다', async ({ page }) => {
@@ -253,12 +301,15 @@ test('토글 전환에도 zoom·pan·선택이 유지되고 화면 구조가 그
 
 test('우측 패널 위계 — 목록만 스크롤하고 저장 버튼은 하단에 남으며 내용 폭은 433이다', async ({ page }) => {
   const panel = page.getByTestId('n5-panel');
-  for (const text of ['번역 결과', '직접 수정하기', '번역문', '번역근거']) await expect(panel.getByText(text, { exact: true }).first()).toBeVisible();
+  // 최신 Figma(1256:6916 · 1792:34899): 제목 「번역문 확인 및 수정」, 카드는 번역문 칸 · 원문 · 번역근거. 「직접 수정하기」·「번역문」 라벨은 없다
+  for (const text of ['번역문 확인 및 수정', '원문', '번역근거']) await expect(panel.getByText(text, { exact: true }).first()).toBeVisible();
+  for (const text of ['번역 결과', '직접 수정하기', '번역문']) await expect(panel.getByText(text, { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('n5-section-tag-1')).toBeVisible();
   await expect(page.getByTestId('n5-block-save-9101')).toHaveText('확인');
 
+  // Figma Frame 495 — 첫 Section 태그 y154(제목 y96 + 30 + 28)
   const tag = await box(page, 'n5-section-tag-1');
-  near(tag.y, 130, 1);
+  near(tag.y, 154, 1);
   const editor = page.getByTestId('n5-block-editor-9101');
   const card = (await editor.locator('xpath=..').boundingBox())!;
   near(card.width, 433, 1);
@@ -276,7 +327,7 @@ test('우측 패널 위계 — 목록만 스크롤하고 저장 버튼은 하단
   expect(await box(page, 'n5-confirm-button')).toEqual(confirmBefore);
   // 끝까지 내리면 마지막 블록이 페이드에 가려지지 않고 번역근거 박스까지 보인다
   const lastBox = (await page.getByTestId('n5-panel-fade').boundingBox())!;
-  const lastEvidence = (await panel.getByText('번역근거', { exact: true }).last().boundingBox())!;
+  const lastEvidence = (await page.getByTestId('n5-block-evidence-card').last().boundingBox())!;
   expect(lastEvidence.y + lastEvidence.height).toBeLessThanOrEqual(lastBox.y + 1);
 });
 

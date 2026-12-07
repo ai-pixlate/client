@@ -1,0 +1,484 @@
+{
+  "_dev_fixture": "FE 개발용 fixture — AI 모델 출력이 아님. 규격(spec.json) 조건에 맞춰 손으로 만든 렌더 검증용 데이터이며 문구·색은 의미 없는 예시다.",
+  "schema_version": "1",
+  "status": "ok",
+  "slots": [
+    {
+      "slot": 1,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 2,
+      "template": "2B",
+      "why": "2B default · 항목 3 · 세 번째 항목은 이미지 없음",
+      "module": {
+        "schema_version": "1",
+        "template": "2B",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": null,
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "dev-section-2b-main",
+          "bbox": {
+            "x": 0,
+            "y": 0,
+            "w": 800,
+            "h": 1000
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Lightweight texture",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Absorbs quickly without residue",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-2b-icon-1",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 200,
+                "h": 200
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Daily moisture",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Keeps skin hydrated all day",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-2b-icon-2",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 200,
+                "h": 200
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Gentle formula",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Item image intentionally missing",
+              "origin_block_keys": []
+            },
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 3,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 4,
+      "template": "4B",
+      "why": "4B default · 항목 4",
+      "module": {
+        "schema_version": "1",
+        "template": "4B",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Clinically tested results",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Hydration",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": {
+              "section_key": "dev-section-4b-1",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 600,
+                "h": 600
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Elasticity",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": {
+              "section_key": "dev-section-4b-2",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 600,
+                "h": 600
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Brightness",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": {
+              "section_key": "dev-section-4b-3",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 600,
+                "h": 600
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Soothing",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": {
+              "section_key": "dev-section-4b-4",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 600,
+                "h": 600
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 5,
+      "template": "5A",
+      "why": "5A default · 스와치 5개(6개 이하 한 줄)",
+      "module": {
+        "schema_version": "1",
+        "template": "5A",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Available shades",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Ivory",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#F3E5D0"
+          },
+          {
+            "title": {
+              "text": "Beige",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#E2C6A4"
+          },
+          {
+            "title": {
+              "text": "Sand",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#D1A97E"
+          },
+          {
+            "title": {
+              "text": "Honey",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#B98555"
+          },
+          {
+            "title": {
+              "text": "Almond",
+              "origin_block_keys": []
+            },
+            "body": null,
+            "image": null,
+            "color": "#8E5F3A"
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 6,
+      "template": "6A",
+      "why": "6A default · 단계 3 · 누끼 요청 이미지",
+      "module": {
+        "schema_version": "1",
+        "template": "6A",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "Three-step routine",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Cleanse",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Wash gently with lukewarm water",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-6a-1",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 300,
+                "h": 300
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Tone",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Pat onto skin until absorbed",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-6a-2",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 300,
+                "h": 300
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Moisturize",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Finish with an even layer",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-6a-3",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 300,
+                "h": 300
+              },
+              "fit": "contain",
+              "cutout": true
+            },
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 7,
+      "template": "7B",
+      "why": "7B default · 항목 3",
+      "module": {
+        "schema_version": "1",
+        "template": "7B",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "What we believe",
+          "origin_block_keys": []
+        },
+        "subheadline": null,
+        "body": null,
+        "image": null,
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Clean ingredients",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Formulated without unnecessary additives",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-7b-1",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 160,
+                "h": 160
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Thoughtful packaging",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Recyclable materials where possible",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-7b-2",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 160,
+                "h": 160
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Honest testing",
+              "origin_block_keys": []
+            },
+            "body": {
+              "text": "Results shared with conditions",
+              "origin_block_keys": []
+            },
+            "image": {
+              "section_key": "dev-section-7b-3",
+              "bbox": {
+                "x": 0,
+                "y": 0,
+                "w": 160,
+                "h": 160
+              },
+              "fit": "contain",
+              "cutout": false
+            },
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    }
+  ],
+  "checked": {
+    "input_fingerprint": "dev-fixture",
+    "spec_version": "aplus-spec@2026-11-24.3",
+    "llm_called": false
+  },
+  "error": null
+}

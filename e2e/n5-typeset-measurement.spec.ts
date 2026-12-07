@@ -31,7 +31,7 @@ const NARROW = { x: 20, y: 20, width: 120, height: 200 };
 const FIXTURES: Fixture[] = [
   { name: '한국어', input: body('브라우저가 실제로 만든 줄바꿈을 그대로 사용합니다', NARROW) },
   { name: '영어', input: body('The browser decides where each line breaks', NARROW) },
-  // Pretendard(static) 는 가나를 포함하고 한자는 포함하지 않는다 — 한자 문장은 아래 glyph-fallback 실패 경로에서 본다
+  // Pretendard(static) 는 가나를 포함하고 한자는 포함하지 않는다 — 한자는 아래 혼합 글꼴 사례에서 대체 폰트로 본다
   { name: '일본어', input: body('ブラウザがつくったかいぎょうをそのままつかいます', NARROW) },
   { name: '명시적 개행', input: body('hello\nworld', WIDE) },
   { name: '일반 연속 공백', input: body('hello     world', WIDE) },
@@ -42,7 +42,15 @@ const FIXTURES: Fixture[] = [
   { name: '끝 개행', input: body('hello\n', WIDE) },
   { name: '한 줄', input: body('Pixlate', WIDE) },
   { name: 'title 600', input: { text: '조판 제목 Title', role: 'title', sourceImageWidth: 375, bbox: { x: 20, y: 20, width: 400, height: 60 } } },
+  // ── 혼합 글꼴(2026-12-01 GS-01 N6 glyph-fallback) — U+2217 ∗ 는 Pretendard 에 없어 브라우저 대체 폰트로 그린다 ──
+  { name: '혼합 a∗ value', input: body('a\u2217 value', WIDE) },
+  { name: '혼합 줄 첫 글자', input: body('\u2217one \u2217two \u2217three \u2217four', { x: 20, y: 20, width: 70, height: 120 }) },
+  { name: '혼합 줄 중간·끝', input: body('mid \u2217 value end\u2217', NARROW) },
+  { name: '혼합 여러 줄', input: body('a\u2217 value with b\u2217 and c\u2217 across many \u2217 lines', NARROW) },
+  { name: '혼합 title 600', input: { text: '제목 a\u2217 value \u2217', role: 'title', sourceImageWidth: 375, bbox: { x: 20, y: 20, width: 400, height: 60 } } },
+  { name: '혼합 한자', input: body('ブラウザが実際に作った改行', NARROW) },
 ];
+const MIXED = FIXTURES.filter((f) => f.name.startsWith('혼합'));
 
 async function openHarness(page: Page) {
   await page.goto('/spike/typeset-measure');
@@ -140,7 +148,7 @@ test('언어·특수 문자열 줄바꿈은 브라우저 결과를 그대로 쓴
 
 test('baseline 은 실제 DOM 위치에서 얻고, 줄 간격은 CSS line-height 와 일치한다', async ({ page }) => {
   await openHarness(page);
-  for (const name of ['한국어', '영어', '일본어']) {
+  for (const name of ['한국어', '영어', '일본어', '혼합 줄 첫 글자', '혼합 여러 줄', '혼합 한자']) {
     const r = await measure(page, FIXTURES.find((f) => f.name === name)!.input);
     for (const l of r.lines) {
       expect(l.baselineY).toBeGreaterThan(l.rect.top);
@@ -193,7 +201,7 @@ test('가로·세로 ink overflow 를 방향별로 판정하고 +0.115px 도 넘
 test('엔진 ink 경계가 실제 렌더 픽셀 경계와 일치한다(Canvas TextMetrics + DOM baseline)', async ({ page }) => {
   await openHarness(page);
   const host = page.getByTestId('typeset-host');
-  for (const name of ['한국어', '영어', '일본어', 'title 600', '긴 영단어', '하이픈']) {
+  for (const name of ['한국어', '영어', '일본어', 'title 600', '긴 영단어', '하이픈', ...MIXED.map((f) => f.name)]) {
     const r = await measure(page, FIXTURES.find((f) => f.name === name)!.input);
     const ink = r.ink!;
     const hostBox = (await host.boundingBox())!;
@@ -256,7 +264,7 @@ test('같은 HTML·CSS·Pretendard 를 clean 문서에서 별도 측정해도 �
     const r = await measure(page, f.input);
     const blockHtml = await page.evaluate(() => document.querySelector('[data-typeset-block]')!.outerHTML);
     await clean.setContent(
-      `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${PRETENDARD_CSS}">` +
+      `<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="${PRETENDARD_CSS}">` +
         `<style>html,body{margin:0;padding:0;background:#fff}</style></head>` +
         `<body><div id="host" style="position:relative;width:100px;height:100px;margin:40px">${blockHtml}</div></body></html>`,
       { waitUntil: 'load' },
@@ -302,14 +310,173 @@ test('같은 HTML·CSS·Pretendard 를 clean 문서에서 별도 측정해도 �
   await clean.close();
 });
 
-test('지정 폰트에 없는 글자(일본어 한자)는 대체 폰트로 측정하지 않고 실패한다', async ({ page }) => {
+test('지정 폰트에 없는 글자(∗ U+2217 · 한자)는 대체 폰트로 그린 그대로 재고, 원문을 바꾸지 않는다', async ({ page }) => {
   await openHarness(page);
-  const result = await page.evaluate((i) => window.__pixlateTypeset!.measure(i), body('ブラウザが実際に作った改行', NARROW));
-  console.log(`[glyph] ${JSON.stringify(result)}`);
-  expect(result).toMatchObject({ ok: false, reason: 'glyph-fallback' });
-  if (result.ok) return;
-  // 한자만 걸리고 가나는 걸리지 않는다
-  expect(result.fallbackGraphemes!.sort()).toEqual(['作', '実', '改', '行', '際'].sort());
-  // 한국어·영어·가나·NBSP 는 Pretendard 글리프다
-  for (const f of FIXTURES) expect((await page.evaluate((i) => window.__pixlateTypeset!.measure(i), f.input)).ok).toBe(true);
+  for (const f of MIXED) {
+    const r = await page.evaluate((i) => window.__pixlateTypeset!.measure(i), f.input);
+    const fallback = await page.evaluate(() => window.__pixlateTypeset!.lastFallbackGraphemes());
+    console.log(`[glyph] ${f.name}: ok=${r.ok} fallback=${JSON.stringify(fallback)} lines=${r.ok ? JSON.stringify(r.lines.map((l) => l.text)) : `${r.reason} ${r.detail}`}`);
+    expect(r.ok, f.name).toBe(true);
+    // 진단 정보 — 대체 폰트 글자는 지정 폰트에 없는 글자뿐이다(가나·한글·라틴은 Pretendard)
+    if (f.name === '혼합 한자') expect(fallback.sort()).toEqual(['作', '実', '改', '行', '際'].sort());
+    else expect(fallback).toEqual(['\u2217']);
+    // 원문 보존 — U+2217 을 U+002A 로 바꾸지 않는다(그린 DOM · 줄 글자 모두)
+    const drawn = await page.evaluate(() => document.querySelector('[data-typeset-block]')!.textContent);
+    expect(drawn).toBe(f.input.text);
+    if (r.ok && f.input.text.includes('\u2217')) {
+      expect(r.lines.map((l) => l.text).join('')).toContain('\u2217');
+      expect(r.lines.map((l) => l.text).join('')).not.toContain('*');
+    }
+  }
+  // 줄 첫 글자가 대체 폰트 글자인 줄이 실제로 있다(첫 글자 · 중간 구분)
+  const first = await measure(page, FIXTURES.find((f) => f.name === '혼합 줄 첫 글자')!.input);
+  expect(first.lines.filter((l) => l.text.startsWith('\u2217')).length).toBeGreaterThan(1);
+  const mid = await measure(page, FIXTURES.find((f) => f.name === '혼합 줄 중간·끝')!.input);
+  expect(mid.lines.some((l) => l.text.includes('\u2217') && !l.text.startsWith('\u2217'))).toBe(true);
+  // 한국어·영어·가나·NBSP 는 그대로 대체 폰트 글자가 없다
+  for (const f of FIXTURES.filter((x) => !x.name.startsWith('혼합'))) {
+    expect((await page.evaluate((i) => window.__pixlateTypeset!.measure(i), f.input)).ok, f.name).toBe(true);
+    expect(await page.evaluate(() => window.__pixlateTypeset!.lastFallbackGraphemes()), f.name).toEqual([]);
+  }
+});
+
+test('대체 폰트 글자의 ink 넘침도 허용 오차 0 으로 판정한다', async ({ page }) => {
+  await openHarness(page);
+  // 줄 끝 글자가 ∗ 라서 오른쪽 ink 가 대체 폰트 글자로 정해진다. 줄바꿈 기회가 없는 한 단어라 폭을 줄여도 줄이 나뉘지 않는다
+  const plain = await measure(page, body('Value', WIDE));
+  const mixed = await measure(page, body('Value\u2217', WIDE));
+  const ink = mixed.ink!;
+  expect(ink.right).toBeGreaterThan(plain.ink!.right);
+  const edge = { x: 20, y: 20, width: ink.right - 20, height: 60 };
+  const atEdge = await measure(page, body('Value\u2217', edge));
+  expect(atEdge.ink).toEqual(ink);
+  expect(atEdge.overflow.any).toBe(false);
+  const over = await measure(page, body('Value\u2217', { ...edge, width: edge.width - 0.115 }));
+  expect(over.overflow).toMatchObject({ right: true, left: false, top: false, bottom: false, any: true });
+  console.log(`[glyph-overflow] plain.right=${plain.ink!.right} mixed.right=${ink.right}`);
+});
+
+test('어떤 폰트로도 그리지 못하는 글자(.notdef)는 성공으로 처리하지 않는다', async ({ page }) => {
+  await openHarness(page);
+  // U+0379 는 미할당 코드 포인트 — 대체 폰트도 없어 빈 상자로 그려진다
+  const result = await page.evaluate((i) => window.__pixlateTypeset!.measure(i), body('a\u0379 value', WIDE));
+  console.log(`[glyph-missing] ${JSON.stringify(result)}`);
+  expect(result).toMatchObject({ ok: false, reason: 'glyph-missing', missingGraphemes: ['\u0379'] });
+});
+
+// ── baseline 측정이 원래 줄바꿈을 바꾸지 않는다(2026-11-30 baseline-probe-changed-layout 제보 · GS-02_006 · section 13 · block 115) ──
+// 엔진은 측정 블록 DOM 을 바꾸지 않고 별도 한 줄에서 「baseline − 글자 내용 상자 위」를 잰다(lib/n5/typeset-measurement.ts 2)).
+// 아래 OLD_IN_PLACE 는 검증 전용으로 이전 방식(측정 블록 텍스트를 줄 첫 글자마다 나눠 nowrap span · 0×0 inline-block 삽입)을
+// 같은 블록의 복제본에 그대로 실행한다 — 측정에 쓰지 않는다.
+// ⚠ 제보된 실제 입력(GS-02_006 block 115 renderInput)은 아직 받지 못했다. 아래 두 번째 테스트는 같은 기전을 일부러 만든 합성 사례이며
+//   실제 입력의 해결을 뜻하지 않는다.
+
+/** 엔진이 방금 잰 블록을 복제해 이전 in-place 방식으로 baseline 을 잰다. changed = 삽입 뒤 줄 구조가 바뀌었는가 */
+async function oldInPlaceBaselines(page: Page): Promise<{ baselines: number[]; changed: boolean }> {
+  return page.evaluate(() => {
+    const source = document.querySelector<HTMLElement>('[data-typeset-block]')!;
+    const host = source.parentElement!;
+    const block = source.cloneNode(true) as HTMLElement;
+    delete block.dataset.typesetBlock;
+    block.style.visibility = 'hidden';
+    host.appendChild(block);
+    const hostRect = host.getBoundingClientRect();
+    const top = (r: DOMRect) => r.top - hostRect.top;
+    const text = block.textContent ?? '';
+    const node0 = block.firstChild as Text;
+    const range = document.createRange();
+    type G = { index: number; length: number; top: number; bottom: number };
+    const lines: { first: G; last: G; bottom: number }[] = [];
+    for (const g of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)) {
+      range.setStart(node0, g.index);
+      range.setEnd(node0, g.index + g.segment.length);
+      const r = Array.from(range.getClientRects()).find((x) => x.width > 0);
+      if (!r) continue;
+      const glyph = { index: g.index, length: g.segment.length, top: top(r), bottom: r.bottom - hostRect.top };
+      const cur = lines[lines.length - 1];
+      if (cur && (glyph.top + glyph.bottom) / 2 < cur.bottom) {
+        cur.last = glyph;
+        cur.bottom = Math.max(cur.bottom, glyph.bottom);
+      } else lines.push({ first: glyph, last: glyph, bottom: glyph.bottom });
+    }
+    const probes: HTMLElement[] = [];
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const { index, length } = lines[i].first;
+      node0.splitText(index + length);
+      const glyph = node0.splitText(index);
+      const wrap = document.createElement('span');
+      wrap.style.whiteSpace = 'nowrap';
+      const probe = document.createElement('span');
+      Object.assign(probe.style, { display: 'inline-block', width: '0px', height: '0px', verticalAlign: 'baseline' });
+      glyph.parentNode!.insertBefore(wrap, glyph);
+      wrap.append(probe, glyph);
+      probes[i] = probe;
+    }
+    const nodes: Text[] = [];
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+    const topAt = (g: G) => {
+      let offset = 0;
+      for (const n of nodes) {
+        if (g.index < offset + n.length) {
+          range.setStart(n, g.index - offset);
+          range.setEnd(n, g.index - offset + g.length);
+          const r = Array.from(range.getClientRects()).find((x) => x.width > 0);
+          return r ? top(r) : null;
+        }
+        offset += n.length;
+      }
+      return null;
+    };
+    let changed = false;
+    const baselines = lines.map((line, i) => {
+      for (const g of [line.first, line.last]) if (topAt(g) !== g.top) changed = true;
+      return probes[i].getBoundingClientRect().bottom - hostRect.top;
+    });
+    block.remove();
+    return { baselines, changed };
+  });
+}
+
+test('baseline — 측정 블록을 바꾸지 않는 새 방식이 이전 in-place 방식과 같은 baseline 을 낸다(줄 구조가 같을 때)', async ({ page }) => {
+  await openHarness(page);
+  const cases = [
+    ...FIXTURES,
+    { name: '가운데 정렬', input: body('Center aligned body text wraps here', NARROW, { textAlign: 'center' } as Partial<TypesetMeasureInput>) },
+    { name: '오른쪽 정렬', input: body('Right aligned body text wraps here', NARROW, { textAlign: 'right' } as Partial<TypesetMeasureInput>) },
+  ];
+  let compared = 0;
+  for (const { name, input } of cases) {
+    const r = await measure(page, input);
+    const old = await oldInPlaceBaselines(page);
+    console.log(`[baseline-eq] ${name}: new=${JSON.stringify(r.lines.map((l) => l.baselineY))} old=${JSON.stringify(old.baselines)} oldChanged=${old.changed}`);
+    if (old.changed) continue; // 이전 방식이 줄을 바꾼 경우는 비교 기준이 될 수 없다(아래 테스트)
+    expect(r.lines.map((l) => l.baselineY), name).toEqual(old.baselines);
+    compared += 1;
+  }
+  expect(compared).toBeGreaterThanOrEqual(10);
+});
+
+test('baseline — 이전 방식이 줄바꿈을 바꾸는 폭(합성 사례)에서도 새 방식은 원래 줄바꿈 그대로 성공한다', async ({ page }) => {
+  await openHarness(page);
+  // kerning 쌍(To · Wa · Vo · Ye)으로 시작하는 줄이 폭 경계에 걸리는 폭을 찾는다 — 텍스트 노드를 나누면 그 쌍의 kerning 이 끊겨 줄이 넓어질 수 있다
+  const text = 'Pure serum To brighten Wa Vo Ye skin and more To every Ye tone';
+  let found: { width: number; before: string[]; newLines: string[]; oldChanged: boolean } | null = null;
+  for (let w = 80; w <= 260 && !found; w += 0.25) {
+    const input = body(text, { x: 20, y: 20, width: w, height: 300 });
+    const r = await page.evaluate((i) => window.__pixlateTypeset!.measure(i), input);
+    if (!r.ok) throw new Error(`새 방식 측정 실패 w=${w}: ${r.reason} ${r.detail}`);
+    const old = await oldInPlaceBaselines(page);
+    if (old.changed) found = { width: w, before: [], newLines: r.lines.map((l) => l.text), oldChanged: true };
+  }
+  console.log(`[baseline-synthetic] ${JSON.stringify(found)}`);
+  test.skip(!found, '이 글꼴·환경에서는 이전 방식이 줄바꿈을 바꾸는 폭을 찾지 못했다(합성 사례 재현 불가)');
+  // 새 방식은 원래 DOM 의 줄 그대로다 — 측정 뒤 블록의 줄 수가 엔진 결과와 같다
+  const lineCount = await page.evaluate(() => {
+    const block = document.querySelector<HTMLElement>('[data-typeset-block]')!;
+    const range = document.createRange();
+    range.selectNodeContents(block);
+    return new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+  });
+  expect(lineCount).toBe(found!.newLines.length);
 });

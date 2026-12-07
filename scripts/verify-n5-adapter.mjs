@@ -8,6 +8,7 @@
  */
 
 import {
+  toEvidenceHref,
   areAllSectionsExcluded,
   buildAcknowledgedWarnings,
   buildSectionStatus,
@@ -20,6 +21,10 @@ import {
   getSectionStatusRowCount,
   getRevisionConflictLatestBlock,
   getSignalRows,
+  hasPanelSectionStatus,
+  getBlockSourceState,
+  isBlockOverflowing,
+  pickRepresentativeVerdict,
   getSignalTone,
   getTranslationFailure,
   hasSectionStatus,
@@ -365,6 +370,7 @@ console.log('\ntoJobMetaViewModel');
   check('실제 값을 표시 이름으로 바꾼다', full.countryLabel === '미국' && full.regulatoryClassLabel === '화장품' && full.categoryLabel === '선크림');
   const empty = toJobMetaViewModel({ targetCountry: 'JP', regulatoryClass: null, categoryId: null }, countries, categories, labels);
   check('없는 값은 지어내지 않는다', empty.countryLabel === null && empty.regulatoryClassLabel === null && empty.categoryLabel === null);
+  check('판매 사이트 미선택은 서버가 명시적으로 null 을 줄 때만', toJobMetaViewModel({ salesSite: null }, [], [], {}).isSalesSiteUnset === true && toJobMetaViewModel({}, [], [], {}).isSalesSiteUnset === false && toJobMetaViewModel({ salesSite: 'amazon' }, [], [], {}).isSalesSiteUnset === false);
   const loading = toJobMetaViewModel({ targetCountry: 'US', regulatoryClass: 'cosmetic', categoryId: 7 }, [], [], labels);
   check('목록을 받기 전에는 해당 이름만 비운다', loading.countryLabel === null && loading.categoryLabel === null && loading.regulatoryClassLabel === '화장품');
   const channels = [{ id: 3, name: '아마존' }, { id: 4 }];
@@ -374,6 +380,23 @@ console.log('\ntoJobMetaViewModel');
   check('목록에 없는 id → 생략', toJobMetaViewModel({ channelSpecId: 9 }, countries, categories, labels, channels).channelLabel === null);
   check('name 없음 → 생략', toJobMetaViewModel({ channelSpecId: 4 }, countries, categories, labels, channels).channelLabel === null);
   check('채널 목록 조회 전·실패 → 생략', toJobMetaViewModel({ channelSpecId: 3 }, countries, categories, labels).channelLabel === null);
+  // 출력 규격(specType=site) 채널만 「출력 규격: 」 대상 — 원본 규격 채널 표시는 그대로(1.2.0 BE 요청)
+  const aplusSpecs = [...channels, { id: 9, name: '아마존 A+' }];
+  check('specType=site 채널 → 출력 규격', toJobMetaViewModel({ specType: 'site', channelSpecId: 9 }, countries, categories, labels, aplusSpecs).isOutputSpecChannel === true);
+  check('원본 규격(original · 없음) 채널 → 출력 규격 아님', toJobMetaViewModel({ specType: 'original', channelSpecId: 3 }, countries, categories, labels, channels).isOutputSpecChannel === false && withChannel.isOutputSpecChannel === false);
+  check('site 라도 채널 이름을 못 찾으면 출력 규격 표시 없음', toJobMetaViewModel({ specType: 'site', channelSpecId: 9 }, countries, categories, labels).isOutputSpecChannel === false);
+  check('출력 규격과 판매 사이트 미선택은 따로 판단(A+ 선택이 판매 사이트를 정하지 않음)', (() => { const m = toJobMetaViewModel({ specType: 'site', channelSpecId: 9, salesSite: null }, countries, categories, labels, aplusSpecs); const n = toJobMetaViewModel({ specType: 'site', channelSpecId: 9 }, countries, categories, labels, aplusSpecs); return m.isOutputSpecChannel && m.isSalesSiteUnset && n.isOutputSpecChannel && !n.isSalesSiteUnset; })());
+  // OTC 종류(PRD F-LNG-03 · PM 12-04) — 「OTC 의약품 — 선크림」
+  const otcLabels = { cosmetic: '화장품', otc: 'OTC 의약품', combination: '화장품+OTC 복합', unknown: '분류 미확인 — 화장품 기준으로 검사됨' };
+  const otcNames = { M020: '선크림', M006: '여드름', M032: '비듬·지루성 피부염·건선', M016: '피부보호제' };
+  const basis = (regulatoryClass, otcMonograph) => toJobMetaViewModel({ regulatoryClass, otcMonograph }, [], [], otcLabels, [], otcNames).regulatoryClassLabel;
+  check('OTC 의약품 + M020 → 「OTC 의약품 — 선크림」', basis('otc', 'M020') === 'OTC 의약품 — 선크림');
+  check('복합 + M020 → 「화장품+OTC 복합 — 선크림」', basis('combination', 'M020') === '화장품+OTC 복합 — 선크림');
+  check('4종 이름', ['M006', 'M032', 'M016'].map((c) => basis('otc', c)).join('|') === 'OTC 의약품 — 여드름|OTC 의약품 — 비듬·지루성 피부염·건선|OTC 의약품 — 피부보호제');
+  check('미선택(null)·속성 없음 → 분류만', basis('otc', null) === 'OTC 의약품' && basis('combination', undefined) === '화장품+OTC 복합');
+  check('모르는 코드 → 짐작하지 않고 분류만', basis('otc', 'M999') === 'OTC 의약품');
+  check('화장품 · 잘 모름에는 붙이지 않는다', basis('cosmetic', 'M020') === '화장품' && basis('unknown', 'M020') === '분류 미확인 — 화장품 기준으로 검사됨');
+  check('이름 목록을 넘기지 않으면 분류만(기존 호출)', toJobMetaViewModel({ regulatoryClass: 'otc', otcMonograph: 'M020' }, [], [], otcLabels).regulatoryClassLabel === 'OTC 의약품');
 }
 
 console.log('\nN5 오류 상태');
@@ -384,8 +407,18 @@ console.log('\nN5 오류 상태');
     { code: 'width_overflow', reason: 'c' },
     { code: 'empty_block', reason: 'd' },
   ]);
-  check('칸 실패 signal은 행에서 빠진다', getSignalRows(badges).map((b) => b.code).join() === 'prohibited_expression,empty_block');
-  check('톤은 시각 매핑이다', getSignalTone('prohibited_expression') === 'warning' && getSignalTone('empty_block') === 'neutral');
+  // 번역문 경고 행 = 번역문 검사 결과만 — 셀 상태(번역 실패·넘침)와 원문 쪽 신호(empty_block)는 빠진다(F-CFM-05)
+  check('칸 실패·원문 신호는 번역문 경고 행에서 빠진다', getSignalRows(badges).map((b) => b.code).join() === 'prohibited_expression');
+  const emptyBlock = toSignalBadges([{ code: 'empty_block', reason: '원문을 잘못 읽었을 수 있습니다' }]);
+  check('인식 실패 = empty_block + 원문 없음', getBlockSourceState({ badges: emptyBlock, sourceText: '  ' })?.kind === 'recognition-failed');
+  const check1 = getBlockSourceState({ badges: emptyBlock, sourceText: '세안 후' });
+  check('원문이 있으면 원문 확인(사유는 서버 값)', check1?.kind === 'check' && check1.reason === '원문을 잘못 읽었을 수 있습니다');
+  check('빈 원문이라도 empty_block 신호가 없으면 인식 실패로 보지 않는다', getBlockSourceState({ badges: [], sourceText: '' }) === null);
+  const overflowSignal = toSignalBadges([{ code: 'width_overflow', reason: null }]);
+  check('넘침 — 정본은 render.result.overflow', isBlockOverflowing({ serverOverflow: true, badges: [] }) && !isBlockOverflowing({ serverOverflow: false, badges: overflowSignal }));
+  check('넘침 — 현재 결과가 아니면(null) 넘침이 아니다', !isBlockOverflowing({ serverOverflow: null, badges: overflowSignal }));
+  check('넘침 — 계약 키가 없는(legacy) 응답만 width_overflow 로 본다', isBlockOverflowing({ serverOverflow: 'legacy', badges: overflowSignal }));
+  check('톤은 시각 매핑이다', getSignalTone('prohibited_expression') === 'warning' && getSignalTone('empty_block') === 'neutral' && getSignalTone('prohibited_expression', 'conditional') === 'neutral' && getSignalTone('prohibited_expression', 'regulated') === 'warning');
   const t = getTranslationFailure(badges);
   check('번역 실패의 정본은 signal이고 task를 동봉한다', t?.retry?.taskId === 7 && t?.retry?.retryable === true);
   check('번역 실패 signal이 없으면 null', getTranslationFailure([]) === null);
@@ -412,10 +445,19 @@ console.log('\nN5 오류 상태');
     verdicts: [{ verdictType: 'regulatory' }, { verdictType: 'regulatory' }, { verdictType: 'needs_fix' }],
   });
   check('실행 실패 단계', status.failedStages.join() === 'render,inpaint' && status.renderRetry?.taskId === 1);
-  check('되살림·품질·판정 배지(중복 제거)', status.restoredInN3 && status.warningLabel === '품질 주의' && status.verdictLabels.join() === '규제 위반,현지 확인 필요');
+  // 되살린 섹션은 대표 사유 하나(PRD v3.6.4 — 규제 > 채널 정책 > … > 현지, 수정 필수 > 확인 필요)
+  check('되살림·품질·대표 판정 배지 하나', status.restoredInN3 && status.warningLabel === '품질 주의' && status.verdictLabels.join() === '규제 위반');
+  check('대표 사유 — 현지 수정 필수 > 현지 확인 필요', pickRepresentativeVerdict(['needs_fix', 'local_irrelevant']) === 'local_irrelevant');
+  check('대표 사유 — 규제 > 채널 정책 > 현지', pickRepresentativeVerdict(['local_irrelevant', 'channel_policy']) === 'channel_policy' && pickRepresentativeVerdict(['channel_policy', 'regulatory']) === 'regulatory');
+  const included = buildSectionStatus(11, [], [], { exclusionReason: null, verdicts: [{ verdictType: 'regulatory_replaceable' }, { verdictType: 'needs_fix' }] });
+  check('되살리지 않은 섹션의 판정 행은 그대로', included.verdictLabels.join() === '규제 표현,현지 확인 필요');
   const running = buildSectionStatus(20, [], items, undefined);
   check('진행 중은 실패가 아니고, Section을 못 받아도 상태 없음이다', running.failedStages.length === 0 && !hasSectionStatus(running));
-  check('행 3개면 이미지까지 134(Figma 1244:8444)', getSectionStatusRowCount(status) === 3 && getSectionCanvasHeaderHeight(status) === 134);
+  // 실행 실패 · 되살림/판정 두 행(품질 주의는 이후 범위라 보이지 않아 행을 차지하지 않는다) — 28 + 16 + 26·2 + 4 + 4 = 104
+  check('실패·되살림 두 행이면 이미지까지 104(품질 주의 행 없음)', getSectionStatusRowCount(status) === 2 && getSectionCanvasHeaderHeight(status) === 104);
+  check('품질 주의만 있는 섹션은 상태 공간을 쓰지 않는다', !hasSectionStatus(buildSectionStatus(41, [], [], { warningBadge: 'quality_warning', verdicts: [] })));
+  check('우측 패널 섹션 행 — 실패·되살림·판정만 있으면 없다(좌측과 중복)', !hasPanelSectionStatus(status));
+  check('우측 패널 섹션 행 — 섹션 신호는 남는다', hasPanelSectionStatus(buildSectionStatus(42, toSignalBadges([{ code: 'logo_match_failed' }]), [], undefined)));
   check('상태가 없으면 공간도 없다', getSectionCanvasHeaderHeight(running) === 0 && getSectionCanvasHeaderHeight(undefined) === 0);
   check('signal만 있으면 canvas 공간을 쓰지 않는다', getSectionCanvasHeaderHeight(buildSectionStatus(40, toSignalBadges([{ code: 'empty_block' }]), [], undefined)) === 0);
   const label = (id, render, list = items) => buildSectionStatus(id, [], list, undefined, render).progressLabel;
@@ -435,6 +477,12 @@ console.log('\nN5 오류 상태');
   check('인페인팅 실패 행이 없으면 processing_failed 배지는 남긴다', buildSectionStatus(30, [], [], { warningBadge: 'processing_failed', verdicts: [] }).warningLabel === '인페인팅 처리 실패');
   check('품질 주의는 인페인팅 실패와 함께여도 품질 행으로 남는다', status.failedStages.includes('inpaint') && status.warningLabel === '품질 주의');
 }
+
+console.log('\n[14] toEvidenceHref — 규제 근거 [보기]는 서버 evidenceUrl(http·https)만');
+check('https 주소는 그대로', toEvidenceHref('https://example.com/evidence/1?X-Amz-Expires=300') === 'https://example.com/evidence/1?X-Amz-Expires=300');
+check('null·undefined·빈 값은 링크 없음', toEvidenceHref(null) === null && toEvidenceHref(undefined) === null && toEvidenceHref('  ') === null);
+check('javascript: 주소는 링크 없음', toEvidenceHref('javascript:alert(1)') === null);
+check('상대 경로·조문 문자열은 링크 없음(주소를 만들지 않는다)', toEvidenceHref('/evidence/1') === null && toEvidenceHref('표시광고법 제3조') === null);
 
 console.log(`\n총 ${pass + fail}건 — PASS ${pass} / FAIL ${fail}`);
 if (fail > 0) {

@@ -23,8 +23,9 @@ function recordWrites(page: Page) {
 }
 
 test.describe('N3 배치', () => {
-  // Figma 1759:11529 — 작업 영역 x200·y112·1600×920. 오른쪽 목록 688×863 · gap 12 · CTA 688×45(아래 끝 1032).
-  // 왼쪽 묶음(이미지 404 · gap 24 · 상세 404)은 높이 863 으로 작업 영역 세로 가운데(y140.5)라 이미지 아래 끝은 CTA 아래 끝과 같지 않다.
+  // Figma 1759:11529(헤더 도입 뒤) — 목록 1112/72/688/891 · gap 12 · CTA 1112/975/688/45(아래 끝 1020).
+  // 왼쪽 묶음 262/96/832/924 — 이미지 404×924 는 CTA 아래 끝까지, 판정 상세 404×863(상세 버튼 698/902/384/45).
+  // 좌표 전체와 1280 · 데이터 상태별 검증은 e2e/n3-responsive.spec.ts 가 맡는다.
   test('1920×1080 — Figma 수치와 같다', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await reachN3(page);
@@ -35,21 +36,22 @@ test.describe('N3 배치', () => {
     const action = await box(page, 'n3-detail-action');
     const near = (a: number, b: number, label: string) => expect(Math.abs(a - b), `${label}: ${a} ≈ ${b}`).toBeLessThanOrEqual(1);
     near(list.x, 1112, 'list x');
-    near(list.y, 112, 'list y');
+    near(list.y, 72, 'list y');
     near(list.width, 688, 'list w');
-    near(list.height, 863, 'list h');
+    near(list.height, 891, 'list h');
     near(cta.x, 1112, 'cta x');
-    near(cta.y, 987, 'cta y');
+    near(cta.y, 975, 'cta y');
     near(cta.width, 688, 'cta w');
     near(cta.height, 45, 'cta h');
     near(list.y + list.height + 12, cta.y, 'list + 12');
-    near(cta.y + cta.height, 1032, 'cta bottom');
-    near(image.x, 200, 'image x');
-    near(image.y, 140.5, 'image y');
+    near(cta.y + cta.height, 1020, 'cta bottom');
+    near(image.x, 262, 'image x');
+    near(image.y, 96, 'image y');
     near(image.width, 404, 'image w');
-    near(image.height, 863, 'image h');
-    near(image.y + image.height / 2, 112 + 920 / 2, 'image 세로 가운데');
-    near(action.x, 636, 'detail action x');
+    near(image.height, 924, 'image h');
+    near(image.y + image.height, cta.y + cta.height, 'image 아래 끝 = CTA 아래 끝');
+    near(action.x, 698, 'detail action x');
+    near(action.y, 902, 'detail action y');
     near(action.width, 384, 'detail action w');
   });
 
@@ -61,9 +63,9 @@ test.describe('N3 배치', () => {
       const cta = await box(page, 'n3-proceed');
       const image = await box(page, 'n3-section-image');
       const action = await box(page, 'n3-detail-action');
-      // 왼쪽 묶음은 작업 영역(목록 위 ~ CTA 아래) 세로 가운데, 목록과 같은 높이
-      expect(Math.abs(image.y + image.height / 2 - (list.y + cta.y + cta.height) / 2)).toBeLessThanOrEqual(1);
-      expect(Math.abs(image.height - list.height)).toBeLessThanOrEqual(1);
+      // 왼쪽 묶음은 목록보다 24 아래에서 시작해 CTA 아래 끝까지
+      expect(Math.abs(image.y - (list.y + 24))).toBeLessThanOrEqual(1);
+      expect(Math.abs(image.y + image.height - (cta.y + cta.height))).toBeLessThanOrEqual(1);
       expect(image.x + image.width).toBeLessThan(list.x); // 이미지 | 상세 | 목록 가로 순서
       for (const b of [cta, action, image]) {
         expect(b.y + b.height).toBeLessThanOrEqual(height);
@@ -138,7 +140,7 @@ test.describe('Mock 오류 URL', () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
   for (const [scenario, title, step] of [
-    ['n2-error', '분석이 중단되었습니다', '분석중'],
+    ['n2-error', '분석을 완료하지 못했습니다', '분석 중'],
     ['n4-error', '번역을 완료하지 못했습니다', '번역 중'],
   ] as const) {
     test(`?scenario=${scenario} — 오류 화면에 고정되고 다음 단계로 넘어가지 않는다`, async ({ page }) => {
@@ -157,7 +159,7 @@ test.describe('Mock 오류 URL', () => {
 
   test('모르는 scenario 값은 무시하고 정상 처리 화면을 보인다', async ({ page }) => {
     await page.goto('/jobs/1?scenario=unknown');
-    await expect(page.getByTestId('s0-exit')).toBeVisible();
+    await expect(page.getByTestId('s0-steps')).toBeVisible();
     await page.waitForTimeout(1000);
     await expect(page.getByTestId('processing-error')).toHaveCount(0);
   });
@@ -172,22 +174,29 @@ test.describe('N6', () => {
     await page.getByTestId('n5-review-continue').click();
   }
 
-  test('렌더 중 — dim·진행 모달과 비활성 패널이 보이고, 끝나면 완료 화면으로 바뀐다', async ({ page }) => {
+  test('렌더 중 — 뷰어 안 dim·진행 표시와 비활성 저장·다운로드가 보이고, 끝나면 완료 화면으로 바뀐다', async ({ page }) => {
     await confirmToN6(page);
     const dialog = page.getByTestId('n6-render-progress');
     await expect(dialog).toBeVisible({ timeout: 15_000 });
     const writes = recordWrites(page);
 
+    // 진행 표시·dim 은 좌측 뷰어 안에만 있다(뷰어 가운데) — 우측 패널·상단 헤더를 덮지 않는다
     const rect = await box(page, 'n6-render-progress');
+    const viewer = await box(page, 'n6-render-preview');
+    const dim = await box(page, 'n6-render-dim');
     expect(rect.width).toBe(460);
-    expect(Math.abs(rect.x + rect.width / 2 - 960)).toBeLessThanOrEqual(1);
-    expect(Math.abs(rect.y + rect.height / 2 - 540)).toBeLessThanOrEqual(1);
+    expect(dim).toEqual(viewer);
+    expect(Math.abs(rect.x + rect.width / 2 - (viewer.x + viewer.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(rect.y + rect.height / 2 - (viewer.y + viewer.height / 2))).toBeLessThanOrEqual(1);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(dialog).toContainText('최종 렌더 중');
-    await expect(dialog).toContainText('창을 닫아도 렌더는 계속 됩니다');
+    await expect(dialog).toContainText('창을 닫아도 렌더는 계속됩니다');
     await expect(page.getByTestId('n6-render-dim')).toBeVisible();
     await expect(page.getByTestId('n6-preparing-banner')).toContainText('최종 결과물을 만들고 있습니다.');
-    await expect(page.getByRole('heading', { name: '저장 및 내보내기' })).toBeVisible();
-    await expect(page.getByTestId('s0-exit')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '결과물 저장' })).toBeVisible();
+    // 12월(PRD F-JOB-07)에는 ✕ 가 없다 — 렌더 중에도 나가기는 상단 메뉴·뒤로 가기다
+    await expect(page.getByTestId('s0-exit')).toHaveCount(0);
+    await expect(page.getByTestId('job-header-home')).toBeVisible();
     // 렌더 전 샘플 숫자를 쓰지 않는다
     await expect(page.getByTestId('n6-render-percent')).not.toHaveText('72');
 
@@ -202,16 +211,44 @@ test.describe('N6', () => {
     expect(writes).toEqual([]);
   });
 
-  test('닫기 — 모달만 닫히고 렌더는 계속되어 완료 화면으로 바뀌며, 그동안 다운로드는 막혀 있다', async ({ page }) => {
+  test('렌더 중 산출물 선택 — 지원 항목만 고를 수 있고 요약이 바뀌며, ✕·Escape 로 닫히지 않고, 완료 뒤 선택이 이어진다', async ({ page }) => {
     await confirmToN6(page);
-    await expect(page.getByTestId('n6-render-progress')).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId('n6-render-close').click();
-    await expect(page.getByTestId('n6-render-progress')).toHaveCount(0);
-    await expect(page.getByTestId('n6-export-panel-pending')).toBeVisible();
-    await expect(page.getByTestId('n6-pending-export')).toBeDisabled();
-    await expect(page.getByRole('heading', { name: '저장 및 내보내기' })).toBeFocused();
+    const progress = page.getByTestId('n6-render-progress');
+    await expect(progress).toBeVisible({ timeout: 15_000 });
+    const writes = recordWrites(page);
+    await expect(progress.getByRole('button')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(progress).toBeVisible();
+
+    // HTML·PSD 는 렌더 중에도 비활성 · 지원 항목(images/ · content.csv)은 기본 선택에서 바꿀 수 있다(포커스가 갇히지 않는다)
+    await expect(page.locator('#artifact-html')).toBeDisabled();
+    await expect(page.locator('#artifact-psd')).toBeDisabled();
+    const summary = page.getByTestId('n6-selection-summary');
+    await expect(summary).toContainText('선택된 산출물 2개');
+    await page.locator('label[for="artifact-csv"]').click();
+    await expect(page.locator('#artifact-csv')).not.toBeChecked();
+    await expect(page.locator('#artifact-csv')).toBeFocused();
+    await expect(summary).toContainText('선택된 산출물 1개');
+    await expect(summary).toContainText('images/ · export.zip');
+    // 저장·묶음·개별 다운로드는 그대로 막혀 있고 요청도 없다
+    for (const id of ['n6-pending-download-images', 'n6-pending-download-csv', 'n6-pending-export', 'n6-pending-save']) {
+      await expect(page.getByTestId(id)).toBeDisabled();
+    }
+    // 렌더 중 묶음 버튼 문구는 완료 패널과 같은 규칙(n6ExportButtonLabel) — 첫 다운로드 서버 지원을 켠 뒤(2026-11-30)에는 Figma 문구다
+    await expect(page.getByTestId('n6-pending-export')).toHaveText('저장하고 선택 항목 내보내기');
+
+    // 완료 — 렌더 중 고른 값이 남고, 0개면 묶음 버튼만 막힌다(저장은 선택과 무관)
     await expect(page.getByTestId('n6-export-panel')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('n6-render-progress')).toHaveCount(0);
+    await expect(progress).toHaveCount(0);
+    await expect(page.locator('#artifact-csv')).not.toBeChecked();
+    await expect(page.locator('#artifact-images')).toBeChecked();
+    await expect(summary).toContainText('선택된 산출물 1개');
+    await expect(page.getByTestId('n6-export-button')).toHaveText('저장하고 선택 항목 내보내기');
+    await page.locator('label[for="artifact-images"]').click();
+    await expect(summary).toContainText('선택된 산출물 0개');
+    await expect(page.getByTestId('n6-export-button')).toBeDisabled();
+    await expect(page.getByTestId('n6-save-button')).toBeEnabled();
+    expect(writes).toEqual([]);
   });
 
   test('progress 가 없으면 숫자를 만들지 않고 진행 중으로만 보인다', async ({ page }) => {

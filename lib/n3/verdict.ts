@@ -97,8 +97,10 @@ export const VERDICT_BADGE_LABELS: Record<VerdictType, string> = {
 };
 
 /**
- * N3 현재(9월) 화면에 보이는 판정 5종. channel_policy(채널 정책)는 12월 기능이라 뺀다.
- * VerdictType·라벨 map에서는 지우지 않는다 — N3 화면 표시에서만 거른다(N5·12월 화면 영향 없음).
+ * N3 화면에 보이는 판정 6종(PRD v3.6.4 F-SEC-04 — 12월 6종).
+ * channel_policy(채널 정책)는 판매 사이트를 고른 작업에만 서버가 판정해 내려준다(F-LOC-03).
+ * FE는 서버가 준 행만 그리고, 채널 정책 위반 여부를 만들어 내지 않는다.
+ * verdictType이 없거나 계약에 없는 값은 계속 거른다.
  */
 export const N3_VISIBLE_VERDICT_TYPES = [
   'regulatory',
@@ -106,11 +108,12 @@ export const N3_VISIBLE_VERDICT_TYPES = [
   'regulatory_conditional',
   'local_irrelevant',
   'needs_fix',
+  'channel_policy',
 ] as const satisfies readonly VerdictType[];
 
 const N3_VISIBLE_VERDICT_TYPE_SET: ReadonlySet<string> = new Set(N3_VISIBLE_VERDICT_TYPES);
 
-/** 서버 verdicts 중 N3 현재 화면에 그릴 것만 고른다(순서 유지). verdictType 없는 행도 뺀다. */
+/** 서버 verdicts 중 N3 화면에 그릴 것만 고른다(순서 유지). verdictType이 없거나 계약 밖 값인 행은 뺀다. */
 export function filterN3VisibleVerdicts<T extends { verdictType?: VerdictType | null }>(
   verdicts: readonly T[] | null | undefined,
 ): T[] {

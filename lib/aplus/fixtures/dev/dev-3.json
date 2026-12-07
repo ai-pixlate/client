@@ -1,0 +1,195 @@
+{
+  "_dev_fixture": "FE 개발용 fixture — AI 모델 출력이 아님. 규격(spec.json) 조건에 맞춰 손으로 만든 렌더 검증용 데이터이며 문구·색은 의미 없는 예시다.",
+  "schema_version": "1",
+  "status": "ok",
+  "slots": [
+    {
+      "slot": 1,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 2,
+      "template": "2A",
+      "why": "2A single · 항목 없음",
+      "module": {
+        "schema_version": "1",
+        "template": "2A",
+        "layout": "single",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "One standout benefit stated clearly",
+          "origin_block_keys": [
+            "dev-section-2a/blk_001"
+          ]
+        },
+        "subheadline": null,
+        "body": {
+          "text": "A single supporting paragraph explains the benefit in a few sentences without bullet points.",
+          "origin_block_keys": [
+            "dev-section-2a/blk_002",
+            "dev-section-2a/blk_003"
+          ]
+        },
+        "image": {
+          "section_key": "dev-section-2a-single",
+          "bbox": {
+            "x": 0,
+            "y": 0,
+            "w": 800,
+            "h": 800
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": []
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 3,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 4,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 5,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 6,
+      "template": "6B",
+      "why": "6B default · 단계 3",
+      "module": {
+        "schema_version": "1",
+        "template": "6B",
+        "layout": "default",
+        "mode": null,
+        "mirror": false,
+        "label": null,
+        "headline": {
+          "text": "How to apply",
+          "origin_block_keys": [
+            "dev-section-6b/blk_001"
+          ]
+        },
+        "subheadline": null,
+        "body": null,
+        "image": {
+          "section_key": "dev-section-6b-main",
+          "bbox": {
+            "x": 0,
+            "y": 0,
+            "w": 800,
+            "h": 1000
+          },
+          "fit": "cover",
+          "cutout": false
+        },
+        "mark": null,
+        "items": [
+          {
+            "title": {
+              "text": "Take a small amount",
+              "origin_block_keys": [
+                "dev-section-6b/blk_002"
+              ]
+            },
+            "body": {
+              "text": "Dispense a pea-sized amount onto your fingertip.",
+              "origin_block_keys": [
+                "dev-section-6b/blk_003",
+                "dev-section-6b/blk_004"
+              ]
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Warm between fingers",
+              "origin_block_keys": [
+                "dev-section-6b/blk_005"
+              ]
+            },
+            "body": {
+              "text": "Gently warm the product before applying.",
+              "origin_block_keys": [
+                "dev-section-6b/blk_006"
+              ]
+            },
+            "image": null,
+            "color": null
+          },
+          {
+            "title": {
+              "text": "Press onto skin",
+              "origin_block_keys": [
+                "dev-section-6b/blk_007"
+              ]
+            },
+            "body": {
+              "text": "Pat lightly until fully absorbed.",
+              "origin_block_keys": [
+                "dev-section-6b/blk_008"
+              ]
+            },
+            "image": null,
+            "color": null
+          }
+        ]
+      },
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    },
+    {
+      "slot": 7,
+      "template": null,
+      "why": "개발용 fixture — 이 자리는 비워 둠",
+      "module": null,
+      "sources": [],
+      "dropped": [],
+      "flags": [],
+      "errors": []
+    }
+  ],
+  "checked": {
+    "input_fingerprint": "dev-fixture",
+    "spec_version": "aplus-spec@2026-11-24.3",
+    "llm_called": false
+  },
+  "error": null
+}

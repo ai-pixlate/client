@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 import { reachN6 } from './helpers/reach-n6';
+import { useLegacyN6Download } from './helpers/n6-legacy-download';
 import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 
 // ─────────────────────────────────────────────────────────────────
@@ -44,6 +45,13 @@ function track(page: Page): Req[] {
 const exportPosts = (rs: Req[]) => rs.filter((r) => r.method === 'POST' && r.path === `/jobs/${MOCK_JOB_ID}/export`);
 const downloads = (rs: Req[]) =>
   rs.filter((r) => r.method === 'GET' && new RegExp(`^/jobs/${MOCK_JOB_ID}/exports?/`).test(r.path) && r.path.includes('download'));
+
+
+// 첫 다운로드 서버 지원 상수를 켠 뒤(2026-11-30 공동 검증용)에도 이 spec 은 기존 GET 다운로드 흐름(상수를 되돌릴 때의 동작)을 검증한다.
+// 첫 다운로드(POST 완료 기록) 흐름은 e2e/n6-first-download.spec.ts 가 본다
+test.beforeEach(async ({ page }) => {
+  await useLegacyN6Download(page);
+});
 
 test('CSV 를 아직 만들지 않은 상태에서 개별 다운로드가 생성 → artifactId 다운로드 순서로 성공한다', async ({ page }) => {
   const requests = track(page);
@@ -177,7 +185,7 @@ test('GET /exports/{artifactId}/download 가 404 면 오류를 보이고, 다시
   expect(pageErrors).toEqual([]);
 });
 
-test('HTML·PSD 는 비활성·미체크로 "12월 제공 예정"만 보이고 개별 다운로드가 없으며, POST /export 는 html·psd 가 섞이면 400 이다', async ({ page }) => {
+test('HTML·PSD 는 비활성·미체크로 "준비 중"만 보이고 개별 다운로드가 없으며, POST /export 는 html·psd 가 섞이면 400 이다', async ({ page }) => {
   await reachN6(page);
 
   await expect(page.locator('#artifact-html')).toBeDisabled();
@@ -188,9 +196,9 @@ test('HTML·PSD 는 비활성·미체크로 "12월 제공 예정"만 보이고 �
     page
       .locator('[data-testid="n6-export-panel"] div.flex.w-full.items-center.gap-4')
       .filter({ has: page.locator(`#artifact-${type}`) });
-  await expect(page.getByText('12월 제공 예정')).toHaveCount(2);
-  await expect(artifactRow('html')).toContainText('12월 제공 예정');
-  await expect(artifactRow('psd')).toContainText('12월 제공 예정');
+  await expect(page.getByText('준비 중')).toHaveCount(2);
+  await expect(artifactRow('html')).toContainText('준비 중');
+  await expect(artifactRow('psd')).toContainText('준비 중');
   await expect(page.getByTestId('n6-download-row-html')).toHaveCount(0);
   await expect(page.getByTestId('n6-download-row-psd')).toHaveCount(0);
   await expect(artifactRow('html').getByRole('button')).toHaveCount(0);

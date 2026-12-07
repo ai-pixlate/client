@@ -32,7 +32,11 @@ async function loginWith(page: Page, provider: 'kakao' | 'google') {
   await page.goto('/login');
   await expect(page.getByTestId('g1-social')).toBeVisible();
   await page.getByTestId(`g1-social-${provider}`).click();
-  await page.waitForURL((url) => url.pathname === '/');
+  // 로그인 후 H0(v3.6.4) → 브랜드 카드로 그 브랜드의 M1 에 간다 — 아래 시나리오는 보관함의 새 작업(그 브랜드 N1)에서 시작한다
+  await page.waitForURL((url) => url.pathname === '/home');
+  // H0 브랜드 카드 → 그 브랜드의 M1(/archive?brandId=) — 화면 이동(soft navigation)이라 세션을 다시 확인하지 않는다
+  await page.locator('[data-testid^="brand-card-link-"]').first().click();
+  await page.waitForURL((url) => url.pathname === '/archive' && url.searchParams.has('brandId'));
   await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
 }
 
@@ -70,16 +74,22 @@ test.describe('F1 — 이전 인증 세대 요청의 늦은 401', () => {
     await expect.poll(() => a.evaluate(() => !!(window as unknown as { __held: unknown }).__held)).toBe(true);
     const refreshBefore = net.count('POST', '/auth/refresh');
 
-    // 다른 탭이 다른 계정으로 로그인했다는 알림 → A 의 인증 세대가 바뀐다(이전 계정 화면을 버리고 M1)
+    // 다른 탭이 다른 계정으로 로그인했다는 알림 → A 의 인증 세대가 바뀐다(이전 계정 화면을 버리고 H0)
     const b = await context.newPage();
     await b.goto('/login');
     await b.evaluate(() => new BroadcastChannel('pixlate-auth').postMessage({ type: 'account-changed', sellerId: 2 }));
-    await a.waitForURL((url) => url.pathname === '/');
+    await a.waitForURL((url) => url.pathname === '/home');
+    // H0 는 새 세대에서 새 계정 세션을 한 번 확인한다(refresh 1 · /auth/me 1 — 공개 진입 확인과 같은 경로). 그 확인이 끝난 뒤를 기준으로 본다
+    await expect(a.getByTestId('home-workspace')).toBeVisible();
+    expect(net.count('POST', '/auth/refresh')).toBe(refreshBefore + 1);
+    const meAfterSwitch = net.count('GET', '/auth/me');
+    expect(meAfterSwitch).toBe(1);
 
     await a.evaluate(() => (window as unknown as { __held: { release: () => void } }).__held.release());
     await a.waitForTimeout(2_000);
-    expect(net.count('POST', '/auth/refresh')).toBe(refreshBefore);
-    expect(net.count('GET', '/auth/me')).toBe(0);
+    // 이전 세대 요청의 늦은 401 은 refresh·/auth/me 를 더 만들지 않는다
+    expect(net.count('POST', '/auth/refresh')).toBe(refreshBefore + 1);
+    expect(net.count('GET', '/auth/me')).toBe(meAfterSwitch);
   });
 });
 
@@ -100,8 +110,9 @@ test.describe('F2 — 접근 불가 작업의 /tasks 404', () => {
     }
     expect(net.count('GET', '/jobs/999/tasks')).toBe(1);
 
+    // 없는 작업은 브랜드를 모른다 — 브랜드 없는 보관함(/archive)
     await page.getByTestId('job-not-found-library').click();
-    await page.waitForURL((url) => url.pathname === '/');
+    await page.waitForURL((url) => url.pathname === '/archive' && !url.searchParams.has('brandId'));
     await expect(page.getByRole('heading', { name: '보관함' })).toBeVisible();
   });
 

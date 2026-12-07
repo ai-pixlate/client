@@ -1,19 +1,31 @@
 'use client';
 
-import { Fragment, Suspense, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import {
   useCreateJobMutation,
   useAnalyzeJobMutation,
   useMasterCategoriesQuery,
+  useMasterChannelSpecsQuery,
+  useMasterSalesSitesQuery,
   usePatchJobMutation,
+  useJobCancellationRecheck,
+  useN1RestoreQueries,
 } from '@/lib/queries/pixlate';
-import type { ApiRegulatoryClass } from '@/lib/api/job-schema';
+import { ApiRequestError, isJobNotFoundError } from '@/lib/api/pixlate';
+import { isCancelledJob } from '@/lib/api/job-status';
+import type { ApiJobPatch, ApiRegulatoryClass } from '@/lib/api/job-schema';
 import { isApiMockingEnabled } from '@/lib/api/session';
+import { hasBodyFieldError, parseApiFieldErrors } from '@/lib/api/field-errors';
+import { resolveAplusChannel } from '@/lib/aplus/channel';
+import { isAplusLiveEnabled } from '@/lib/aplus/live-release';
+import { ARCHIVE_PATH } from '@/lib/routes';
 import { REGULATORY_CLASS_LABELS } from '@/lib/job/regulatory-class-labels';
 import { MOCK_BRAND_ID } from '@/lib/mock-api/fixtures';
 import { RegulatoryClassDropdown, type RegulatoryClassOption } from './_components/regulatory-class-dropdown';
+import { SalesSiteConfirmDialog } from './_components/sales-site-confirm-dialog';
 import { SizeSelection } from './_components/size-selection';
 import { SourceImageUploadStatus } from './_components/source-image-upload-status';
 import {
@@ -26,9 +38,38 @@ import {
   type CategoryNode,
 } from './_lib/category-tree';
 import { isImeComposingKeyEvent } from './_lib/ime';
-import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, resolveN1BrandId, requiresOtcType } from './_lib/n1-readiness';
-import { INITIAL_SIZE_SELECTION, sizeSelectionReducer } from './_lib/size-selection';
+import { N1_SIZE_CHANGE_BLOCK_LINES, getN1SubmitBlockMessages, isN1Ready, isSizeChangeBlocked, resolveN1BrandId } from './_lib/n1-readiness';
+import { buildRestoredN1, parseRestoreJobId, type RestoredN1 } from './_lib/n1-restore';
+import {
+  SALES_SITE_OPTIONS,
+  buildSalesSiteCreateFields,
+  buildSalesSiteUpdateFields,
+  isSalesSiteFieldError,
+  needsSalesSiteConfirm,
+  parseSalesSite,
+  readJobSalesSite,
+  restoreSalesSite,
+  salesSiteNoteOf,
+  salesSiteSelectOptions,
+  toSalesSiteListState,
+  type JobSalesSiteRead,
+  type SalesSiteListState,
+} from './_lib/sales-site';
+import {
+  type JobOtcMonographRead,
+  OTC_MONOGRAPH_OPTIONS,
+  buildOtcMonographPatchFields,
+  isOtcMonographFieldError,
+  readJobOtcMonograph,
+  requiresOtcType,
+  restoreOtcMonograph,
+} from './_lib/otc-monograph';
+import { isOtcMonographServerEnabled } from './_lib/otc-monograph-release';
+import { isSalesSiteServerEnabled } from './_lib/sales-site-release';
+import { INITIAL_SIZE_SELECTION, resolveSizeChangeChannel, sizeSelectionReducer } from './_lib/size-selection';
 import { useSourceImageUploads } from './_lib/use-source-image-uploads';
+import { JobHeader } from '../_components/job-header';
+import { useJobExitGuard } from '../_components/job-exit-guard';
 import { S0Rail } from '../_components/s0-rail';
 import { TooltipArrow } from '@/app/_components/tooltip-arrow';
 
@@ -76,39 +117,20 @@ const REGULATORY_CLASS_OPTIONS: RegulatoryClassOption[] = (['cosmetic', 'otc', '
 }));
 
 /**
- * 선택값별 검사 기준 안내 (helper text). 복합 문구는 PRD v3.5.10 F-LNG-03 한계 고지(★초안) 그대로다 —
- * PRD는 이 고지를 복합에만 두고 OTC 의약품에는 두지 않는다. Figma(525:3023) 문구와 다르면 PRD를 따른다.
+ * 선택값별 검사 기준 안내 (helper text). PRD F-LNG-03 의 복합 한계 고지는 ★초안이라 화면 문구는 Figma
+ * (1170:7877 Field / 규제 분류) 를 따른다. PRD 는 이 고지를 복합에만 두고 OTC 의약품·화장품·잘 모름에는 두지 않는다.
  */
 const REGULATORY_CLASS_HELPER: Partial<Record<ApiRegulatoryClass, string[]>> = {
-  unknown: ['잘 모름을 선택하면 화장품 기준으로 검사됩니다.'],
   combination: [
-    '복합 제품은 고른 OTC 종류와 같은 기준으로 검사합니다(화장품 규칙 포함).',
-    '제품이 그 OTC 기준(성분 · 함량 · 시험)을 실제로 충족하는지는 확인하지 않습니다.',
+    '선택한 OTC 종류의 기준과 화장품 규칙을 함께 적용해 검사합니다.',
+    '성분·함량·시험 요건의 실제 충족 여부는 확인하지 않습니다.',
   ],
 };
-
-/**
- * OTC 종류 — PRD v3.5.10 F-LNG-03 · 용어집 「OTC 종류(monograph_key)」 미국 4종. 값은 용어집의 열쇠,
- * 라벨은 Figma(525:3023) 태그 표기(한글 이름은 PRD v3.5.10 「비듬·지루성 피부염·건선」).
- * BLOCKED — DATA CONTRACT: OpenAPI v3.4.2 JobPatch에 OTC 종류 필드가 없어 화면 선택만 하고 서버로 보내지 않는다.
- */
-const OTC_TYPE_OPTIONS = [
-  { value: 'M020', label: '선크림 (Sunscreen)' },
-  { value: 'M006', label: '여드름 (Acne)' },
-  { value: 'M032', label: '비듬·지루성 피부염·건선 (Dandruff · Seborrheic Dermatitis · Psoriasis)' },
-  { value: 'M016', label: '피부보호제 (Skin Protectant)' },
-];
 
 /** PRD v3.5.10 F-ACC-04 동의 체크 문구 — 고지를 겸하므로 고지 문장을 따로 두지 않는다. 줄바꿈 위치는 Figma(1170:6002) */
 const RESPONSIBILITY_CONSENT_LINES = [
   '결과물에 쓰는 인증·시험 결과, 광고 문구, 인증 로고의 사용 권한과 그 책임이 사용자에게 있으며,',
   '규제·현지 검사 결과는 참고용 권고이며, 올린 이미지와 문구가 외부 AI 서비스로 전송됨을 확인했습니다.',
-];
-
-/** PRD v3.5.10 F-SRC-08 툴팁 두 줄 — 버튼 상태와 관계없이 같다 */
-const CERTIFICATION_TOOLTIP_LINES = [
-  '사이즈 변경을 고르면 인증 마크를 올릴 수 있어요.',
-  '인증 및 시험 정보의 적용 가능 여부는 사용자가 최종 확인해야 합니다.',
 ];
 
 // ─────────────────────────────────────────────────────────────────
@@ -150,17 +172,6 @@ function CloseIcon({ size = 12 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 12 12" fill="none" aria-hidden="true">
       <path d="M3 3L9 9M9 3L3 9" stroke="#707070" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-// Figma Card/Utility/Info 20(53:1759) — Glyph 박스 inset 15%(3~17) 안의 원 + i
-function InfoIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <circle cx="10" cy="10" r="7" stroke="#171717" strokeWidth="1.25" />
-      <path d="M10 9V13.5" stroke="#171717" strokeWidth="1.25" strokeLinecap="round" />
-      <circle cx="10" cy="6.75" r="0.75" fill="#171717" />
     </svg>
   );
 }
@@ -488,6 +499,80 @@ export default function NewJobPage() {
 }
 
 function NewJobPageInner() {
+  // ?jobId= 가 있으면 기존 작업의 N1 이다(N2 [중단] → 서버 draft/N1 복귀 등) — 서버 값으로 복원한 뒤 같은 작업으로 이어 쓴다.
+  // 없으면 작업이 아직 없는 새 N1 이다(지금까지와 같다)
+  const restoreJobId = parseRestoreJobId(useSearchParams().get('jobId'));
+  return restoreJobId ? <RestoredN1Gate key={restoreJobId} jobId={restoreJobId} /> : <N1Form restored={null} />;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 기존 작업 N1 복원 — JOB-05 로 서버 단계가 N1(draft)인지 먼저 확인하고, JOB-03 · SRC-01 을 서버에서 새로 받은 뒤에만 입력 화면을 연다.
+// - 서버가 N1 이 아니거나 취소된 작업이면 작업 화면(/jobs/{id})으로 옮긴다 — 그 화면이 서버 단계·취소 안내를 그린다.
+// - 받은 값은 입력 화면의 첫 값으로만 쓴다. 한 번 연 뒤의 재조회(창 focus 등)가 입력 중인 값을 덮거나 화면을 닫지 않게 고정한다.
+// - 실패하면 입력 화면을 비운 채 열지 않는다(빈 값으로 저장해 서버 값을 지우지 않게) — 다시 받거나 보관함으로 돌아간다.
+// Figma 에 별도 상태가 없어 작업 화면(/jobs/{id})의 조회 중·없는 작업 문구와 같은 모양을 쓴다.
+// ─────────────────────────────────────────────────────────────────
+
+const RESTORE_LINK_CLASS =
+  'rounded-[6px] border border-[#eaeaea] bg-white px-4 py-2 text-[14px] leading-[17px] text-[#171717] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]';
+
+function RestoredN1Gate({ jobId }: { jobId: string }) {
+  const router = useRouter();
+  const [tasks, job, sources] = useN1RestoreQueries(jobId);
+  const [restored, setRestored] = useState<RestoredN1 | null>(null);
+
+  const isServerN1 = tasks.isSuccess && !isCancelledJob(tasks.data) && tasks.data.currentStep === 'N1';
+  const isElsewhere = tasks.isSuccess && !isServerN1;
+  const queries = [tasks, job, sources];
+  const isFresh = queries.every((q) => q.isSuccess && q.isFetchedAfterMount && !q.isFetching);
+  // 처음 서버 값을 모두 받은 순간 한 번만 고정한다(렌더 중 「이전 값에서 state 조정」 패턴 — effect 안 setState 를 쓰지 않는다)
+  if (!restored && isServerN1 && isFresh && job.data && sources.data) {
+    setRestored(
+      buildRestoredN1(jobId, job.data, sources.data, {
+        countries: COUNTRY_OPTIONS.map((o) => o.value),
+        languages: LANGUAGE_OPTIONS.map((o) => o.value),
+      }),
+    );
+  }
+
+  useEffect(() => {
+    if (!restored && isElsewhere) router.replace(`/jobs/${encodeURIComponent(jobId)}`);
+  }, [restored, isElsewhere, jobId, router]);
+
+  if (restored) return <N1Form restored={restored} />;
+
+  const failed = queries.find((q) => q.isError);
+  const isNotFound = failed ? isJobNotFoundError(failed.error) : false;
+  return (
+    <div className="flex h-screen w-full flex-col items-center justify-center gap-4 bg-white" data-testid="n1-restore">
+      {!failed && <span className="text-sm text-gray-400">작업 정보를 불러오고 있습니다.</span>}
+      {failed && (
+        <div role="alert" className="flex flex-col items-center gap-4">
+          <p className="text-sm text-[#171717]">
+            {isNotFound ? '작업을 찾을 수 없거나 접근할 수 없습니다.' : '작업 정보를 불러오지 못했습니다.'}
+          </p>
+          <div className="flex gap-2">
+            {!isNotFound && (
+              <button
+                type="button"
+                data-testid="n1-restore-retry"
+                className={RESTORE_LINK_CLASS}
+                onClick={() => queries.forEach((q) => void q.refetch())}
+              >
+                다시 불러오기
+              </button>
+            )}
+            <Link href={ARCHIVE_PATH} className={RESTORE_LINK_CLASS}>
+              보관함으로 돌아가기
+            </Link>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function N1Form({ restored }: { restored: RestoredN1 | null }) {
   // Client Component page에 Next.js가 넘겨주는 searchParams prop(Promise)은
   // 최초 진입(하드 로드)에서만 정확하고, 같은 경로에서 쿼리스트링만 바뀌는
   // 클라이언트 사이드(soft) 네비게이션에서는 갱신되지 않는다(Next.js 공식
@@ -497,7 +582,10 @@ function NewJobPageInner() {
   // useSearchParams()로 바꿔 URL을 실제 source of truth로 삼는다.
   const searchParamsObj = useSearchParams();
   // Mock에서만 기존 fixture로 보완한다. 실서버에서 쿼리가 없으면 임의 값을 만들지 않고 안내한다.
-  const brandId = resolveN1BrandId(searchParamsObj.get('brandId'), isApiMockingEnabled() ? MOCK_BRAND_ID : null);
+  // 기존 작업은 그 작업의 브랜드다(주소의 brandId 를 섞지 않는다)
+  const brandId = restored
+    ? (restored.brandId ?? '')
+    : resolveN1BrandId(searchParamsObj.get('brandId'), isApiMockingEnabled() ? MOCK_BRAND_ID : null);
 
   const router = useRouter();
   const createMutation = useCreateJobMutation();
@@ -505,32 +593,85 @@ function NewJobPageInner() {
   const analyzeMutation = useAnalyzeJobMutation();
 
   // ── 폼 상태 ─────────────────────────────────────────────────────
-  const [targetCountry, setTargetCountry] = useState('');
-  const [targetLanguage, setTargetLanguage] = useState('');
-  const [regulatoryClass, setRegulatoryClass] = useState<ApiRegulatoryClass | ''>('');
-  // OTC 종류 — 화면 선택 상태만 둔다(서버 저장 계약 없음, OTC_TYPE_OPTIONS 주석)
-  const [otcType, setOtcType] = useState<string | null>(null);
+  // 기존 작업 복원이면 서버 값이 첫 값이다(_lib/n1-restore.ts — 규격 탭 포함). 책임 동의는 서버 값이 없어 다시 고른다
+  const [targetCountry, setTargetCountry] = useState(restored?.targetCountry ?? '');
+  const [targetLanguage, setTargetLanguage] = useState(restored?.targetLanguage ?? '');
+  const [regulatoryClass, setRegulatoryClass] = useState<ApiRegulatoryClass | ''>(restored?.regulatoryClass ?? '');
+  // OTC 종류 — 서버 저장 연결은 릴리스 범위(_lib/otc-monograph-release.ts)가 켜졌을 때만이다. 꺼져 있으면 화면 선택(진행 조건)만 둔다.
+  // 미선택을 M020 으로 채우지 않는다
+  const [otcMonographServer] = useState(isOtcMonographServerEnabled);
+  const savedOtcMonographRef = useRef<JobOtcMonographRead>(
+    !otcMonographServer ? { kind: 'unsupported' } : (restored?.otcMonograph ?? { kind: 'none' }),
+  );
+  const [otcType, setOtcType] = useState<string | null>(() =>
+    otcMonographServer && restored ? restoreOtcMonograph(restored.otcMonograph, restored.targetCountry, restored.regulatoryClass) : null,
+  );
+  const [otcTypeFieldError, setOtcTypeFieldError] = useState(false);
+  // 선택을 바꾸거나 지우면 이전 입력 오류도 지운다
+  const changeOtcType = (value: string | null) => {
+    setOtcType(value);
+    setOtcTypeFieldError(false);
+  };
   // F-ACC-04 동의 — FE 진행 조건으로만 쓴다. 동의 시각·consentId·/consents 호출은 두지 않는다(PM 결정)
   const [hasAcceptedResponsibility, setHasAcceptedResponsibility] = useState(false);
   // category_master id(leaf). PATCH /jobs/{jobId}의 categoryId로 그대로 보낸다
-  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [categoryId, setCategoryId] = useState<number | null>(restored?.categoryId ?? null);
   // 필수값 오류는 해당 필드를 한 번 건드린 뒤에만 보인다(처음부터 모든 칸을 오류로 칠하지 않는다)
   const [touched, setTouched] = useState({ productName: false, category: false, regulatoryClass: false, size: false });
-  // 사이즈 선택 — 화면 상태만 둔다. 서버로는 보내지 않는다(_lib/size-selection.ts)
-  const [sizeSelection, dispatchSizeSelection] = useReducer(sizeSelectionReducer, INITIAL_SIZE_SELECTION);
+  // 사이즈 선택 — 원본 유지면 original. 사이즈 변경은 A+ 실사용(lib/aplus/live-release.ts)이 켜졌고 채널 목록의 amazon_us_aplus 행이
+  // 활성일 때 Basic A+ 만 site + 그 행 id 로 보낸다(_lib/size-selection.ts resolveSizeChangeChannel). 꺼져 있으면 채널 목록도 받지 않는다
+  const [sizeSelection, dispatchSizeSelection] = useReducer(sizeSelectionReducer, restored?.sizeSelection ?? INITIAL_SIZE_SELECTION);
+  const [aplusLive] = useState(isAplusLiveEnabled);
+  const channelSpecsQuery = useMasterChannelSpecsQuery(aplusLive);
+  const sizeChannel = resolveSizeChangeChannel(sizeSelection, resolveAplusChannel(aplusLive ? channelSpecsQuery.data : null), aplusLive);
+  // 서버에 저장된 channelSpecId — 원본 유지로 돌아갈 때 남은 채널을 비우는(null) 데만 쓴다. 없던 값을 새로 보내지 않는다
+  const savedChannelSpecIdRef = useRef<number | null>(restored?.channelSpecId ?? null);
+  // 400 VALIDATION_ERROR loc = body.channelSpecId — 생성 · 수정 · 분석 시작(채널 없음 · 비활성 · 규격 불일치)
+  const [channelSpecFieldError, setChannelSpecFieldError] = useState(false);
   const sizeSectionRef = useRef<HTMLDivElement>(null);
-  const [keywords, setKeywords] = useState<string[]>([]);
+  // 판매 사이트(F-CH-12) — 규격과 독립, 처음은 미선택. 서버 저장 연결은 릴리스 범위(_lib/sales-site-release.ts)가 켜졌을 때만이다.
+  // 꺼져 있으면 화면 상태만 두고(목록 고정 · 저장 안 함) 서버 값도 읽지 않는다. 켜져 있으면 목록은 GET /master/sales-sites,
+  // 복원은 job.salesSite(N2 중단 뒤 N1), 저장은 PATCH 의 salesSite(바뀌지 않으면 생략 = 유지 · 해제 = null)다.
+  const [salesSiteServer] = useState(isSalesSiteServerEnabled);
+  const salesSitesQuery = useMasterSalesSitesQuery(salesSiteServer);
+  const salesSiteList: SalesSiteListState = !salesSiteServer
+    ? { kind: 'unsupported' }
+    : salesSitesQuery.data
+      ? toSalesSiteListState(salesSitesQuery.data)
+      : { kind: 'loading' };
+  // 서버에 저장돼 있는 값 — 복원한 작업은 job.salesSite, 새 작업은 POST /jobs 응답의 salesSite(속성이 없으면 구형 서버 — 이후 PATCH 에도 싣지 않는다).
+  // 저장에 성공하면 그 값으로 바꾼다
+  const savedSalesSiteRef = useRef<JobSalesSiteRead>(
+    !salesSiteServer ? { kind: 'unsupported' } : (restored?.salesSite ?? { kind: 'none' }),
+  );
+  const [salesSite, setSalesSite] = useState<string | null>(() =>
+    salesSiteServer && restored?.salesSite.kind === 'value' ? restored.salesSite.code : null,
+  );
+  // 목록 밖 저장값 · 목록을 못 받은 저장값은 코드 그대로 보이되 다시 고를 수 없다(이름을 짐작하지 않는다)
+  const restoredSalesSite = restoreSalesSite(salesSiteServer ? (restored?.salesSite ?? { kind: 'none' }) : { kind: 'none' }, salesSiteList);
+  const salesSiteOptions = salesSiteServer
+    ? salesSiteSelectOptions(salesSiteList, restoredSalesSite)
+    : [{ value: '', label: '선택 안 함', disabled: false }, ...SALES_SITE_OPTIONS.map((o) => ({ value: o.value, label: o.label, disabled: false }))];
+  const [salesSiteFieldError, setSalesSiteFieldError] = useState(false);
+  const salesSiteNote = salesSiteServer ? salesSiteNoteOf(salesSiteList, restoredSalesSite, salesSite) : null;
+  const salesSiteDescribedBy =
+    [salesSite && !salesSiteServer ? 'n1-sales-site-unsaved' : null, salesSiteFieldError ? 'n1-sales-site-error' : null, salesSiteNote ? 'n1-sales-site-note' : null]
+      .filter(Boolean)
+      .join(' ') || undefined;
+  const salesSiteSelectRef = useRef<HTMLSelectElement>(null);
+  const [salesSiteConfirmOpen, setSalesSiteConfirmOpen] = useState(false);
+  const [keywords, setKeywords] = useState<string[]>(restored?.keywords ?? []);
   const [keywordInput, setKeywordInput] = useState('');
   // 원본 이미지 — 파일별 업로드 상태(idle/uploading/done/failed)와 서버 sourceImageId는 hook이 소유한다.
-  const { images, notice: uploadNotice, isBusy: isUploadBusy, hasFailed: hasUploadFailed, addFiles, reorderImages, removeImage, uploadPending, retryImage, syncServerOrder } =
-    useSourceImageUploads();
+  const { images, notice: uploadNotice, isBusy: isUploadBusy, hasFailed: hasUploadFailed, addFiles, reorderImages, removeImage, uploadPending, retryImage, syncServerOrder, refreshServerPreview } =
+    useSourceImageUploads(restored?.sourceImages);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // productName/productCode — Figma(525:3023)에서 새로 보이는 입력 필드이자
   // 실제 OpenAPI(JobPatch/Job) 필드명 그대로(CLAUDE.md: productName 필수,
   // productCode 선택). PATCH /jobs/{jobId}로 보낸다.
-  const [productName, setProductName] = useState('');
-  const [productCode, setProductCode] = useState('');
+  const [productName, setProductName] = useState(restored?.productName ?? '');
+  const [productCode, setProductCode] = useState(restored?.productCode ?? '');
 
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -626,6 +767,7 @@ function NewJobPageInner() {
     hasAcceptedResponsibility,
     imageCount: images.length,
     sizeTab: sizeSelection.tab,
+    sizeChangeSupported: sizeChannel.kind === 'aplus',
   };
   const isValid = isN1Ready(readinessInput);
   const isSizeChangeSelected = sizeSelection.tab === 'change';
@@ -642,12 +784,12 @@ function NewJobPageInner() {
     setTargetCountry(value);
     setTargetLanguage(COUNTRY_DEFAULT_LANGUAGE[value] ?? '');
     setRegulatoryClass('');
-    setOtcType(null);
+    changeOtcType(null);
   };
 
   const handleRegulatoryClassChange = (value: ApiRegulatoryClass | '') => {
     setRegulatoryClass(value);
-    if (!requiresOtcType(value)) setOtcType(null);
+    if (!requiresOtcType(targetCountry, value)) changeOtcType(null);
   };
 
   // ── 제출 ────────────────────────────────────────────────────────
@@ -658,9 +800,12 @@ function NewJobPageInner() {
   // PATCH/analyze를 호출하지 않는다. 한 번 만든 draft는 재제출·개별 재시도에서
   // 계속 쓴다(PRD F-SRC-01 — 실패했다고 새 job을 만들지 않는다).
 
-  const [draftJobId, setDraftJobId] = useState<string | null>(null);
+  // 기존 작업 복원이면 그 작업 id 로 시작한다 — [다음]은 POST /jobs 없이 같은 작업에 PATCH · analyze 한다(새 작업을 만들지 않는다)
+  const [draftJobId, setDraftJobId] = useState<string | null>(restored?.jobId ?? null);
   // POST /jobs 네트워크 중복 방지용. 같은 draft 생성 시도(성공 전 재요청)에서만 재사용한다.
   const idempotencyKeyRef = useRef<string | null>(null);
+  // 같은 키의 재요청은 본문도 같아야 한다 — 첫 생성 시도에 실은 판매 사이트를 키와 함께 고정한다. 그 뒤 바꾼 값은 이어지는 PATCH 가 맞춘다
+  const createSalesSiteRef = useRef<{ salesSite?: string } | null>(null);
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -672,8 +817,17 @@ function NewJobPageInner() {
   const submitBlockMessages = getN1SubmitBlockMessages({ ...readinessInput, isUploadBusy });
   const hasSubmitBlock = submitBlockMessages.length > 0;
   const canSubmit = !hasSubmitBlock && !isSubmitting;
+  // 나가기(뒤로 가기 · 상단 메뉴)를 같은 확인으로 묶는다 — 작업이 아직 없으면 미저장 확인, draft 작업이 생겼으면 작업 취소.
+  // [다음] 처리 중(POST /jobs 응답 전 포함)에는 나가기를 막는다 — 나간 뒤 작업이 생겨 남는 것을 피한다
+  const exitGuard = useJobExitGuard({ jobId: draftJobId, brandId: brandId || null, status: 'active', locked: isSubmitting });
+  // draft 작업의 변경 요청(업로드 · 삭제 · 순서 · PATCH · analyze)이 409 INVALID_STATE 로 끝나면 서버 상태를 다시 묻는다. 취소(archived ·
+  // cancelled)로 확인됐을 때만 작업 주소로 옮겨 공통 「취소된 작업입니다」 안내를 보인다(N1 에는 그 안내 자리가 없다 — 나가기도 DELETE 없이
+  // 통과). 취소가 아니거나 재조회가 실패하면 N1 에 그대로 머물고 기존 오류 문구를 보인다
+  useJobCancellationRecheck(draftJobId, () => {
+    if (draftJobId) router.replace(`/jobs/${draftJobId}`);
+  });
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
     if (!isValid) {
       // 막힌 [다음]을 눌렀을 때 비어 있는 필드의 오류 문구를 모두 보여준다
       setTouched({ productName: true, category: true, regulatoryClass: true, size: true });
@@ -681,6 +835,35 @@ function NewJobPageInner() {
       if (isSizeChangeSelected) requestAnimationFrame(() => sizeSectionRef.current?.scrollIntoView({ block: 'nearest' }));
       return;
     }
+    if (!canSubmit || submitInFlightRef.current) return;
+    // 다른 필수 조건이 모두 충족된 뒤에만 확인 모달 ①(F-CH-12) — 진행을 막지 않고 한 번 묻는다
+    if (needsSalesSiteConfirm(salesSite)) {
+      setSalesSiteConfirmOpen(true);
+      return;
+    }
+    void submitJob();
+  };
+
+  // 모달 ① [사이트 고르기] · Escape — 저장 없이 닫고 판매 사이트 칸으로 돌아간다(포커스 복귀는 useModalDialog)
+  const handlePickSalesSite = useCallback(() => {
+    setSalesSiteConfirmOpen(false);
+    salesSiteSelectRef.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
+
+  // 모달 ① [이대로 진행] — 판매 사이트 없이 기존 작업 생성 · 재진행 흐름을 잇는다(아무것도 기억하지 않는다)
+  const handleProceedWithoutSalesSite = () => {
+    setSalesSiteConfirmOpen(false);
+    void submitJob();
+  };
+
+  const handleSalesSiteChange = (value: string) => {
+    setSalesSite(value === '' ? null : value);
+    setSalesSiteFieldError(false);
+    // 고르면 판매처 맞춤의 사이트 칸이 그 사이트로 맞춰진다(F-CH-02 ④ — 규격 화면에 있는 사이트만). 규격 → 판매 사이트 방향은 없다
+    dispatchSizeSelection({ type: 'applySalesSite', salesSite: parseSalesSite(value) });
+  };
+
+  const submitJob = async () => {
     if (!canSubmit || submitInFlightRef.current) return;
     submitInFlightRef.current = true;
     let isLeaving = false;
@@ -690,7 +873,16 @@ function NewJobPageInner() {
       let jobId = draftJobId;
       if (!jobId) {
         idempotencyKeyRef.current ??= createIdempotencyKey();
-        ({ jobId } = await createMutation.mutateAsync({ brandId, idempotencyKey: idempotencyKeyRef.current ?? undefined }));
+        // 판매 사이트 — 서버 지원(릴리스 범위)이고 골랐을 때만 생성 본문에 싣는다. 미선택은 생략(= 미선택) · 구형 서버에는 보내지 않는다
+        createSalesSiteRef.current ??= buildSalesSiteCreateFields(salesSite, salesSiteServer);
+        const created = await createMutation.mutateAsync({
+          brandId,
+          idempotencyKey: idempotencyKeyRef.current ?? undefined,
+          extraBody: createSalesSiteRef.current,
+        });
+        jobId = created.jobId;
+        if (salesSiteServer) savedSalesSiteRef.current = readJobSalesSite(created.job);
+        if (otcMonographServer) savedOtcMonographRef.current = readJobOtcMonograph(created.job);
         setDraftJobId(jobId);
       }
 
@@ -706,22 +898,39 @@ function NewJobPageInner() {
           targetCountry,
           targetLanguage,
           regulatoryClass: regulatoryClass || null,
-          // OpenAPI: 1.0.0 specType은 original만 사용한다(사이즈 변경이면 여기까지 오지 못한다). 이미지 유형은 다중 섹션만 지원한다.
-          specType: 'original',
+          // 규격 — 원본 유지면 original, A+ 채널 경로면 site + 그 채널 id(BE 7b009f2 JobPatch). 막힌 사이즈 변경은 여기까지 오지 못한다.
+          // 판매 사이트(salesSite)와 별개 값이다 — 서로 대신하지 않는다. 이미지 유형은 다중 섹션만 지원한다.
+          specType: sizeChannel.kind === 'aplus' ? 'site' : 'original',
+          ...(sizeChannel.kind === 'aplus'
+            ? { channelSpecId: sizeChannel.channelSpecId }
+            : savedChannelSpecIdRef.current !== null
+              ? { channelSpecId: null }
+              : {}),
           imageType: 'multi_section',
           // GET /master/categories에서 고른 leaf id
           categoryId,
-          // consentId/channelSpecId는 보내지 않는다(동의는 FE 진행 조건만 · 원본 규격은 채널 규격 없음).
-          // OTC 종류도 JobPatch에 필드가 없어 보내지 않는다(BLOCKED — DATA CONTRACT, 화면에 안내).
+          // consentId는 보내지 않는다(동의는 FE 진행 조건만).
           keywords,
+          // OTC 종류 — 서버 지원(릴리스 범위)일 때만 보낸다. 미국 OTC · 복합이 아니면 null(JobPatch 생성 타입 미반영이라 이 한 곳에서만 넓힌다)
+          ...(buildOtcMonographPatchFields(savedOtcMonographRef.current, { targetCountry, regulatoryClass, selected: otcType }, otcMonographServer) as Partial<ApiJobPatch>),
+          // 판매 사이트 — 서버 지원(릴리스 범위)일 때만 보낸다. 바뀌지 않았으면 생략(= 유지), 해제는 null. channelSpecId로 대신하지 않는다.
+          // JobPatch 생성 타입에는 아직 필드가 없다(OpenAPI 미반영) — 생성 타입을 손으로 고치지 않고 이 한 곳에서만 넓힌다
+          ...(buildSalesSiteUpdateFields(savedSalesSiteRef.current, salesSite, salesSiteServer) as Partial<ApiJobPatch>),
         },
       });
+      if (salesSiteServer) savedSalesSiteRef.current = salesSite === null ? { kind: 'none' } : { kind: 'value', code: salesSite };
+      savedChannelSpecIdRef.current = sizeChannel.kind === 'aplus' ? sizeChannel.channelSpecId : null;
       await syncServerOrder(jobId);
       await analyzeMutation.mutateAsync(jobId);
       // analyze가 접수된 뒤에는 이 draft를 다시 고칠 수 없다(PATCH 409). 화면이 바뀔 때까지 [다음]을 막아 둔다
       isLeaving = true;
       router.push(`/jobs/${jobId}`);
     } catch (error) {
+      // 판매 사이트 입력 오류(400 VALIDATION_ERROR · details.fields[].loc = body.salesSite)는 그 칸에 알린다 — 문구로 분기하지 않는다
+      if (error instanceof ApiRequestError && isSalesSiteFieldError(error.status, error.body)) setSalesSiteFieldError(true);
+      if (error instanceof ApiRequestError && isOtcMonographFieldError(error.status, error.body)) setOtcTypeFieldError(true);
+      // 규격 채널 오류(400 loc = body.channelSpecId) — 사이즈 선택 칸에 알린다. msg 로 분기하지 않는다
+      if (error instanceof ApiRequestError && hasBodyFieldError(parseApiFieldErrors(error.status, error.body, [400]), 'channelSpecId', false)) setChannelSpecFieldError(true);
       setSubmitError(error);
     } finally {
       if (!isLeaving) {
@@ -742,36 +951,29 @@ function NewJobPageInner() {
     // globals.css의 body font-family로 전체 화면에 적용한다 — N1에서
     // 별도로 <link>를 넣거나 font-family를 다시 걸지 않는다(body에서
     // 상속받는다).
-    <div className="flex h-screen w-full bg-white">
-      {/* [다음] 처리 중(POST /jobs 응답 전 포함)에는 ✕를 막는다 — 나간 뒤 작업이 생겨 남는 것을 피한다 */}
-      <S0Rail currentStep="N1" jobId={draftJobId} exitDisabled={isSubmitting} />
+    <div className="relative flex h-screen w-full bg-white" data-exit-guard={exitGuard.guarding ? 'on' : 'off'}>
+      {/* 작업용 공통 헤더(Figma 1792:21551) — 화면명 「정보 입력」이 N1 제목 역할을 한다. 겹쳐 놓아 본문을 밀지 않는다 */}
+      <JobHeader step="N1" onLogoutRequest={exitGuard.requestLogout} />
+      <S0Rail currentStep="N1" />
+      {exitGuard.dialog}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* 헤더 — X 버튼이 좌측 rail로 옮겨가면서, 여기는 이제 제목/설명 행만
-            남는다(N1 Figma 재정합 1단계). */}
-        {/* Figma(525:3023) 실측 — rail(x36·w44) 뒤 본문 좌우 여백 60(업로더 x140 · 패널 오른쪽 끝 1860),
-            제목 top 60(h24) → 국가·언어 행 top 108(h39) → 본문 top 162(gap 15). */}
-        <div className="shrink-0 px-[60px] pt-[60px] pb-[15px]">
-          <div className="flex items-center gap-4">
-            <h1 className="text-[20px] leading-[24px] font-semibold tracking-[-0.02em] text-[#171717]">이미지 입력</h1>
-            <p className="text-[14px] tracking-[-0.01em] text-[#707070]">
-              번역할 원본 이미지를 등록하고 작업 조건을 설정합니다.
-            </p>
-          </div>
-
-          {/* 국가선택 / 언어선택 — Figma(525:3023, node 787:6016) 두 필드를
-              한 줄에 배치. 각 필드 그룹은 w-[385px] 고정이고(늘어나 퍼지는
-              구조가 아니다), 두 그룹 사이 gap은 40px다 — 예전엔 flex-1 +
-              justify-between이라 뷰포트가 넓을수록 두 select가 거의 절반씩
-              퍼졌다(N1 Figma 재정합 3단계). */}
-          <div className="mt-6 flex items-center gap-10">
-            <div className="flex w-[385px] shrink-0 items-center gap-5">
+      {/* Figma(525:3023 · 2026-11-30 재확인 — 헤더 아래 24 여백 제거) 실측 — rail(x36·w44) 뒤 본문 좌우 여백 60(업로더 x140 · 패널 오른쪽 끝 1860),
+          위 72(헤더 바로 아래) · 아래 60. 좌측 진행 단계는 y96 그대로다(s0-rail).
+          좌측 열: 국가·언어 행 top 72(h39) → gap 12 → 업로더 top 123 ~ bottom 1020(h897).
+          우측 열(x1344 w516): 필드 패널 top 72 ~ 867 → 동의 체크 907 → [다음] 975~1020.
+          예전 제목·설명 행(이미지 입력)은 최신 Figma 에서 빠졌다 — 작업용 헤더의 화면명이 대신한다. */}
+      <div className="flex min-h-0 min-w-0 flex-1 gap-5 px-[60px] pt-[72px] pb-[60px]">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+          {/* 국가선택 / 언어선택 / 판매 사이트 — 12/3 최종 시안: 업로더와 같은 폭(1184)의 한 줄. 라벨 길이만 다르고 select 폭은 같다.
+              좁은 창에서는 열 폭을 따라 세 칸이 함께 줄어든다(우측 패널을 침범하지 않는다) */}
+          <div data-testid="n1-target-row" className="grid w-full min-w-0 shrink-0 grid-cols-[360fr_358fr_372fr] items-center gap-[clamp(12px,2.45vw,47px)]">
+            <div className="flex min-w-0 items-center gap-5">
               <p className="shrink-0 text-[12px] tracking-[-0.02em] text-[#707070]">국가선택</p>
-              <div className="relative flex-1">
+              <div className="relative min-w-0 flex-1">
                 <select
                   value={targetCountry}
                   onChange={(e) => handleCountryChange(e.target.value)}
-                  className="h-[39px] w-full appearance-none rounded-[6px] border border-[#eaeaea] bg-white px-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
+                  className="h-[39px] w-full appearance-none truncate rounded-[6px] border border-[#eaeaea] bg-white pr-9 pl-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
                 >
                   <option value="">선택하세요</option>
                   {COUNTRY_OPTIONS.map((o) => (
@@ -784,14 +986,14 @@ function NewJobPageInner() {
               </div>
             </div>
 
-            <div className="flex w-[385px] shrink-0 items-center gap-5">
+            <div className="flex min-w-0 items-center gap-5">
               <p className="shrink-0 text-[12px] tracking-[-0.02em] text-[#707070]">언어선택</p>
               {/* 국가 select와 같은 구조 — 국가를 고르면 기본 언어가 자동으로 들어가고, 여기서 다른 언어로 바꿀 수 있다 */}
-              <div className="relative flex-1">
+              <div className="relative min-w-0 flex-1">
                 <select
                   value={targetLanguage}
                   onChange={(e) => setTargetLanguage(e.target.value)}
-                  className="h-[39px] w-full appearance-none rounded-[6px] border border-[#eaeaea] bg-white px-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
+                  className="h-[39px] w-full appearance-none truncate rounded-[6px] border border-[#eaeaea] bg-white pr-9 pl-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
                 >
                   <option value="">선택하세요</option>
                   {LANGUAGE_OPTIONS.map((o) => (
@@ -803,14 +1005,57 @@ function NewJobPageInner() {
                 </div>
               </div>
             </div>
-          </div>
-        </div>
 
-        {/* 본문: 좌 FileUploader + 우 열(필드 패널 · 동의 체크 · 버튼). Figma(525:3023)
-            실측 — 업로더 x140~1324 · 우측 열 x1344(gap 20), 버튼 bottom 1010(아래 70),
-            업로더 bottom 1000. 우측 열은 패널만 스크롤되고 동의 체크와 버튼은 늘 보인다. */}
-        <div className="flex min-h-0 flex-1 gap-5 px-[60px] pb-[70px]">
-          {/* 좌측 — 업로드 영역 */}
+            {/* 판매 사이트(PRD v3.6.4 F-CH-12) — 규격과 독립, 원본 유지에서도 보인다. 선택 사항이라 * 없음. 12/3 최종 시안: 국가·언어와 같은 줄 */}
+            <div className="flex min-w-0 items-center gap-5" data-testid="n1-sales-site">
+              <label htmlFor="n1-sales-site-select" className="shrink-0 text-[12px] tracking-[-0.02em] text-[#707070]">
+                판매 사이트
+              </label>
+              <div className="relative min-w-0 flex-1">
+                <select
+                  id="n1-sales-site-select"
+                  ref={salesSiteSelectRef}
+                  value={salesSite ?? ''}
+                  onChange={(e) => handleSalesSiteChange(e.target.value)}
+                  aria-describedby={salesSiteDescribedBy}
+                  aria-invalid={salesSiteFieldError || undefined}
+                  className="h-[39px] w-full appearance-none truncate rounded-[6px] border border-[#eaeaea] bg-white pr-9 pl-[14px] text-[14px] tracking-[-0.01em] text-[#707070] outline-none focus:border-[#ff6a38]"
+                >
+                  {salesSiteOptions.map((o) => (
+                    <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>
+                  ))}
+                </select>
+                <div className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2">
+                  <ChevronDownIcon />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {((salesSite && !salesSiteServer) || salesSiteFieldError || salesSiteNote) && (
+            <div data-testid="n1-sales-site-notes" className="flex shrink-0 flex-col items-end">
+              {/* 서버에 저장되지 않는 동안에는 사이트 규칙 검사를 한 것처럼 보이지 않게 알린다(Figma 없음 — 보완 문구) */}
+              {salesSite && !salesSiteServer && (
+                <p id="n1-sales-site-unsaved" data-testid="n1-sales-site-unsaved" className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
+                  판매 사이트는 아직 작업에 저장되지 않아 이번 작업에서는 사이트 규칙을 검사하지 않아요.
+                </p>
+              )}
+              {/* 목록 상태 · 목록 밖 저장값 · 입력 오류(Figma 없음 — 같은 보조 문구 모양으로 보완). 채널 정책 판정 완료를 뜻하지 않는다 */}
+              {salesSiteFieldError && <FieldError id="n1-sales-site-error">선택한 판매 사이트를 저장할 수 없어요. 다시 골라 주세요.</FieldError>}
+              {salesSiteNote && (
+                <p id="n1-sales-site-note" data-testid={`n1-sales-site-note-${salesSiteNote.kind}`} className="text-left text-[12px] font-light tracking-[-0.04em] break-keep text-[#999]">
+                  {salesSiteNote.text}
+                  {salesSiteNote.kind === 'list-failed' && (
+                    <button type="button" data-testid="n1-sales-site-retry" onClick={() => void salesSitesQuery.refetch()} className="ml-2 underline underline-offset-2 text-[#707070]">
+                      다시 불러오기
+                    </button>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* 좌측 — 업로드 영역. 우측 열은 패널만 스크롤되고 동의 체크와 버튼은 늘 보인다 */}
           <div
             data-testid="n1-image-dropzone"
             onDragOver={(e) => {
@@ -825,7 +1070,7 @@ function NewJobPageInner() {
             // 확인). 안쪽 스크롤 wrapper(overflow-auto)가 실제 스크롤을
             // 담당하고, 이 div는 그 스크롤 영역이 자기 폭보다 좁아지는
             // 걸 허용만 하면 된다.
-            className={`mb-2.5 flex min-w-0 flex-1 flex-col items-center justify-center gap-10 rounded-[8px] border transition-colors ${
+            className={`flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-10 rounded-[8px] border transition-colors ${
               isDragOver ? 'border-[#ff6a38] bg-[#faf3ed]' : 'border-[#eaeaea] bg-white'
             }`}
           >
@@ -868,9 +1113,12 @@ function NewJobPageInner() {
               // variant를 그대로 "파일 추가" 자리로 쓴다(Figma에 별도
               // "+이미지 추가" 헤더 버튼은 없다). up/down 버튼은 이 카드에
               // 없다(X만 있음) — 대신 드래그 재정렬로 대체한다.
-              <div className="flex h-full w-full flex-col gap-4 overflow-y-auto p-6">
+              // 열 수는 업로더 안쪽 폭(container query)으로 정한다 — 카드가 「파일 추가」 내용(약 208px)보다 좁아지지 않게
+              // 880 이상 4열(1920·1728) · 650 이상 3열(1512·1440) · 그보다 좁으면 2열(1280). 예전 4열 고정은 1280 에서 카드가
+              // 112px 로 줄고 「파일 추가」 문구가 카드 밖으로 넘쳐 그 카드만 키가 커졌다(실측 237 vs 146).
+              <div className="@container flex h-full w-full flex-col gap-4 overflow-y-auto p-6">
                 <p className="text-[14px] text-[#707070]">이미지 {images.length}개</p>
-                <div className="grid grid-cols-4 gap-x-4 gap-y-5">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-5 @min-[650px]:grid-cols-3 @min-[880px]:grid-cols-4">
                   {images.map((img) => {
                     const isDragging = draggingLocalId === img.localId;
                     const isDragOverTarget = dragOverLocalId === img.localId && draggingLocalId !== img.localId;
@@ -922,10 +1170,16 @@ function NewJobPageInner() {
                             없음. 카드 배경이 이미 #eee라 이미지가 축소
                             표시될 때 생기는 여백은 그대로 카드 배경색이
                             채운다(세로형은 좌우, 가로형은 상하 letterbox). */}
-                        {/* eslint-disable-next-line @next/next/no-img-element -- 로컬 blob: objectURL이라 next/image 최적화 대상이 아니다 */}
-                        <img src={img.previewUrl} alt={img.file.name} className="h-full w-full object-contain" />
+                        {/* eslint-disable-next-line @next/next/no-img-element -- 로컬 blob: objectURL·만료되는 presigned URL이라 next/image 최적화 대상이 아니다 */}
+                        <img
+                          src={img.previewUrl || undefined}
+                          alt={img.name}
+                          className="h-full w-full object-contain"
+                          // 기존 작업 원본(presigned)을 불러오지 못하면 SRC-01 로 URL 만 한 번 새로 받는다(hook 이 URL 마다 1회로 제한)
+                          onError={() => void refreshServerPreview(draftJobId, img.localId)}
+                        />
                         <SourceImageUploadStatus
-                          fileName={img.file.name}
+                          fileName={img.name}
                           upload={img.upload}
                           onRetry={() => handleRetryUpload(img.localId)}
                           retryDisabled={isSubmitting || !draftJobId}
@@ -935,7 +1189,7 @@ function NewJobPageInner() {
                           onClick={() => void removeImage(draftJobId, img.localId)}
                           // 업로드 중에는 삭제할 수 없다(서버 결과를 기다린다). 업로드 완료 파일은 서버 DELETE 후 지운다.
                           disabled={img.upload.status === 'uploading' || img.deleting || isSubmitting}
-                          aria-label={`${img.file.name} 삭제`}
+                          aria-label={`${img.name} 삭제`}
                           // top/right를 %로 둬서(12px÷244px≈4.92%) 카드가
                           // 축소돼도 여백 비율이 그대로 유지된다 — 버튼
                           // 자체 크기(24px)는 클릭 타겟 확보를 위해 고정.
@@ -947,15 +1201,19 @@ function NewJobPageInner() {
                     );
                   })}
 
-                  <div className="flex aspect-[244/320] w-full max-w-[244px] flex-col items-center justify-center gap-5 rounded-[8px] border border-[#eaeaea] bg-white px-6 py-8">
+                  <div
+                    data-testid="n1-add-file-card"
+                    className="flex aspect-[244/320] w-full max-w-[244px] min-w-0 flex-col items-center justify-center gap-5 overflow-hidden rounded-[8px] border border-[#eaeaea] bg-white px-4 py-8"
+                  >
                     <div className="flex size-10 items-center justify-center rounded-full border border-[#eaeaea] bg-white">
                       <PlusIcon size={16} />
                     </div>
                     <div className="flex flex-col items-center gap-2 text-center">
-                      <p className="text-[16px] font-medium tracking-[-0.03em] whitespace-nowrap text-[#171717]">
+                      {/* 좁은 카드에서는 단어 단위로 줄바꿈한다(카드 밖으로 넘치지 않게) */}
+                      <p className="text-[16px] font-medium tracking-[-0.03em] break-keep text-[#171717]">
                         파일을 드래그하거나 선택
                       </p>
-                      <p className="text-[12px] tracking-[-0.01em] whitespace-nowrap text-[#707070]">JPG, PNG · 최대 1GB</p>
+                      <p className="text-[12px] tracking-[-0.01em] break-keep text-[#707070]">JPG, PNG · 최대 1GB</p>
                     </div>
                     {/* 기존 빈 상태와 동일한 label 패턴 — htmlFor로 숨은
                         input#image-upload를 직접 연다(accessible name이
@@ -981,6 +1239,7 @@ function NewJobPageInner() {
               id="image-upload"
             />
           </div>
+        </div>
 
           {/* 우측 — 필드 패널 */}
           {/* 우측 필드 패널 — Figma(643:5942) 폭 516px. get_metadata로 4개
@@ -1134,33 +1393,29 @@ function NewJobPageInner() {
                   </div>
 
                   {/* OTC 종류 — OTC 의약품·복합일 때만(PRD F-LNG-03). Tag / flexible(406:6648) 단일 선택 —
-                      Selected는 orange border·text. 서버 저장 필드가 없어 아래 안내로 알린다. */}
-                  {requiresOtcType(regulatoryClass) && (
-                    <div className="flex flex-col gap-2">
-                      <div role="radiogroup" aria-label="OTC 종류" className="flex flex-wrap gap-1" data-testid="n1-otc-type">
-                        {OTC_TYPE_OPTIONS.map((o) => {
-                          const selected = otcType === o.value;
-                          return (
-                            <button
-                              key={o.value}
-                              type="button"
-                              role="radio"
-                              aria-checked={selected}
-                              onClick={() => setOtcType(o.value)}
-                              className={`flex h-7 items-center justify-center rounded-[6px] border bg-white px-2 text-[12px] leading-[14px] transition-colors ${
-                                selected ? 'border-[#ff6a38] text-[#ff6a38]' : 'border-[#eaeaea] text-[#171717] hover:bg-gray-50'
-                              }`}
-                            >
-                              {o.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p data-testid="n1-otc-type-notice" className="text-[12px] font-light tracking-[-0.04em] text-[#999]">
-                        OTC 종류는 아직 작업에 저장되지 않습니다. 저장 기능이 준비되면 반영됩니다.
-                      </p>
+                      Selected는 orange border·text. 미국에서만 보인다(BE 12-03 — 선택지가 있는 국가는 미국뿐). */}
+                  {requiresOtcType(targetCountry, regulatoryClass) && (
+                    <div role="radiogroup" aria-label="OTC 종류" aria-describedby={otcTypeFieldError ? 'n1-otc-type-error' : undefined} aria-invalid={otcTypeFieldError || undefined} className="flex flex-wrap gap-1" data-testid="n1-otc-type">
+                      {OTC_MONOGRAPH_OPTIONS.map((o) => {
+                        const selected = otcType === o.value;
+                        return (
+                          <button
+                            key={o.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => changeOtcType(o.value)}
+                            className={`flex h-7 items-center justify-center rounded-[6px] border bg-white px-2 text-[12px] leading-[14px] transition-colors ${
+                              selected ? 'border-[#ff6a38] text-[#ff6a38]' : 'border-[#eaeaea] text-[#171717] hover:bg-gray-50'
+                            }`}
+                          >
+                            {o.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
+                  {otcTypeFieldError && <FieldError id="n1-otc-type-error">선택한 OTC 종류를 저장할 수 없어요. 다시 골라 주세요.</FieldError>}
                 </div>
               </div>
 
@@ -1180,7 +1435,7 @@ function NewJobPageInner() {
                     aria-checked={false}
                     aria-disabled="true"
                     title="9월 MVP는 다중 섹션 이미지 유형만 지원합니다."
-                    className="flex h-5 w-9 shrink-0 cursor-not-allowed items-center rounded-full border border-[#eaeaea] bg-[#f5f5f5] p-0.5 opacity-60"
+                    className="flex h-5 w-9 shrink-0 cursor-not-allowed items-center rounded-full border border-[#eaeaea] bg-[#eaeaea] p-0.5"
                   >
                     <div className="size-4 rounded-full bg-white shadow-sm" />
                   </div>
@@ -1199,9 +1454,13 @@ function NewJobPageInner() {
                   dispatch={(action) => {
                     dispatchSizeSelection(action);
                     if (action.type === 'selectTab') setTouched((prev) => ({ ...prev, size: false }));
+                    setChannelSpecFieldError(false);
                   }}
                 >
-                  {isSizeChangeSelected && touched.size && (
+                  {channelSpecFieldError && (
+                    <FieldError id="n1-channel-spec-error">선택한 규격을 지금 사용할 수 없습니다. 원본 유지를 선택하거나 잠시 뒤 다시 시도해 주세요.</FieldError>
+                  )}
+                  {isSizeChangeBlocked(readinessInput) && touched.size && (
                     <FieldError id="n1-size-error">
                       {N1_SIZE_CHANGE_BLOCK_LINES[0]}
                       <br />
@@ -1275,9 +1534,10 @@ function NewJobPageInner() {
               </p>
             )}
 
-            {/* 책임 동의 — PRD F-ACC-04, Figma Checkbox(1170:6002): 패널 아래 30 · [다음] 바로 위.
+            {/* 책임 동의 — PRD F-ACC-04, Figma Checkbox(1170:6002): 패널(72~867) 아래 40(y907) · [다음] 위 40.
+                2026-11-30 디자인 결정으로 패널이 y72 에서 시작하고 높이 795 는 그대로라 패널 ↔ 동의 간격이 16 → 40 이 됐다.
                 Checkbox / Compact(1063:5156) 18px 박스, Checked는 orange border + check. */}
-            <label className="mt-[30px] flex shrink-0 cursor-pointer items-center gap-3" data-testid="n1-consent">
+            <label className="mt-10 flex shrink-0 cursor-pointer items-center gap-3" data-testid="n1-consent">
               {/* 필수 * — Figma(525:3023): Checkbox x1344·y913, * x1363·y909(8×19, Pretendard Regular 16 · -3%). checkbox ↔ 문구 gap 12. 체크박스 바로 오른쪽 위의 별도 표시다.
                   별표는 시각 보조라 aria-hidden이고, 필수 여부는 input의 aria-required와 sr-only 문구로 전달한다. */}
               <span className="relative flex size-5 shrink-0 items-center justify-center">
@@ -1307,37 +1567,11 @@ function NewJobPageInner() {
               </span>
             </label>
 
-            {/* 하단 버튼 — Figma(1089:10035): 인증 마크 업로드(Secondary + info) · 다음(Primary 148), gap 8.
-                인증 마크 업로드는 PRD F-SRC-08 12월 기능이고 9월은 원본 규격뿐이라 비활성이다(업로드 없음).
-                툴팁은 버튼 상태와 관계없이 hover·focus에 두 줄(PRD). 키보드로도 닿도록 disabled 대신
-                aria-disabled를 쓴다. 툴팁 위치는 Figma(1090:10048) — 버튼 왼쪽에서 64 · 버튼 위 3px 겹침, 화살표가 info를 가리킨다. */}
-            <div className="mt-6 flex shrink-0 items-center justify-end gap-2">
-              <div className="group relative">
-                <button
-                  type="button"
-                  aria-disabled="true"
-                  aria-describedby="n1-certification-tooltip"
-                  onClick={(e) => e.preventDefault()}
-                  data-testid="n1-certification-upload"
-                  className="flex h-[45px] cursor-not-allowed items-center justify-center rounded-[6px] border border-[#eaeaea] bg-white py-3.5 pr-6 pl-4 outline-none focus-visible:border-[#ff6a38]"
-                >
-                  <span className="flex items-center opacity-40">
-                    <span className="-mr-1 px-3 text-[14px] font-medium tracking-[-0.03em] text-[#171717]">인증 마크 업로드 하기</span>
-                    <InfoIcon />
-                  </span>
-                </button>
-                <div
-                  id="n1-certification-tooltip"
-                  role="tooltip"
-                  className="invisible absolute bottom-[calc(100%-3px)] left-16 z-10 flex w-[193px] flex-col gap-1 rounded-[8px] break-keep border border-[#ff6a38] bg-white p-2.5 text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#ff6a38] group-focus-within:visible group-hover:visible"
-                >
-                  {CERTIFICATION_TOOLTIP_LINES.map((line) => (
-                    <p key={line}>- {line}</p>
-                  ))}
-                  <TooltipArrow className="left-[90px]" />
-                </div>
-              </div>
-              {/* 막힌 이유를 hover·focus에 보여주려고 인증 마크 버튼과 같이 disabled 대신 aria-disabled를 쓴다.
+            {/* 하단 버튼 — [다음](Primary 148)만 오른쪽에 둔다. 인증 마크 업로드(PRD v3.6.4 F-SRC-08)는 「이후」 기능이라
+                이번 릴리스에서는 버튼·툴팁·업로드 진입을 두지 않는다(자리도 남기지 않음 — 2026-11-30 로컬 검수).
+                원본 이미지에 이미 있는 인증 마크 처리(F-SEC-04)와 서버 데이터 모델은 그대로다. */}
+            <div className="mt-10 flex shrink-0 items-center justify-end gap-2">
+              {/* 막힌 이유를 hover·focus에 보여주려고 disabled 대신 aria-disabled를 쓴다.
                   처리 조건은 handleSubmit이 막는다. 툴팁 모양은 Figma 1090:10048 패턴을 그대로 쓴다. */}
               <div className="group relative">
                 <button
@@ -1345,7 +1579,7 @@ function NewJobPageInner() {
                   onClick={handleSubmit}
                   aria-disabled={!canSubmit}
                   aria-describedby={hasSubmitBlock ? 'n1-next-tooltip' : undefined}
-                  className="h-[45px] w-[148px] shrink-0 rounded-[6px] bg-[#171717] px-8 py-3.5 text-[14px] leading-[normal] font-medium tracking-[-0.03em] text-white transition-opacity aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+                  className="h-[45px] w-[148px] shrink-0 rounded-[6px] bg-[#171717] px-8 py-3.5 text-[14px] leading-[normal] font-medium tracking-[-0.03em] text-white aria-disabled:cursor-not-allowed aria-disabled:bg-[#f5f5f5] aria-disabled:text-[#999]"
                 >
                   {isSubmitting ? '생성 중...' : '다음'}
                 </button>
@@ -1365,8 +1599,15 @@ function NewJobPageInner() {
               </div>
             </div>
           </div>
-        </div>
       </div>
+
+      {salesSiteConfirmOpen && (
+        <SalesSiteConfirmDialog
+          onPickSite={handlePickSalesSite}
+          onProceed={handleProceedWithoutSalesSite}
+          returnFocusRef={salesSiteSelectRef}
+        />
+      )}
 
       {/* 카테고리 선택 모달 (Figma 381:6293) */}
       {categoryModalOpen && (

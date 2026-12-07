@@ -11,6 +11,7 @@ import type { SocialProvider } from '@/lib/auth/constants';
 import { socialLoginErrorMessage, type SocialLoginErrorKind } from '@/lib/auth/errors';
 import { splitGraphemes } from '@/lib/auth/login-gif-contrast';
 import { releaseSocialLoginStart, startSocialLogin } from '@/lib/auth/social-login';
+import { LEGAL_LINK_TARGET, LEGAL_PRIVACY_URL, LEGAL_TERMS_URL } from '@/lib/legal-links';
 
 import { LogoutPendingNotice } from './logout-pending-notice';
 import { useLoginGifContrast } from './use-login-gif-contrast';
@@ -167,11 +168,20 @@ function SocialButtons({ buttonProps }: { buttonProps: ReturnType<typeof useSoci
 }
 
 /**
- * 이용약관·개인정보 처리방침 표기(Figma 1667:14345 의 밑줄 강조). 문서 페이지가 아직 없어 링크를 만들지 않는다.
- * 페이지가 생기면 이 요소만 같은 스타일의 링크로 바꾼다.
+ * 이용약관·개인정보 처리방침 표기(Figma 1667:14345 의 밑줄 강조) — 문서(lib/legal-links.ts, PRD F-ACC-09)로 가는 링크다.
+ * 글자 크기·색·굵기·밑줄은 기존 표기 그대로 두고, 키보드 포커스만 보이게 한다. 새 탭으로 연다(target _blank · rel noopener noreferrer).
  */
-function LegalTerm({ children }: { children: string }) {
-  return <span className="font-medium underline decoration-solid [text-underline-position:from-font]">{children}</span>;
+function LegalTerm({ children, href, testId }: { children: string; href: string; testId: string }) {
+  return (
+    <a
+      href={href}
+      {...LEGAL_LINK_TARGET}
+      data-testid={testId}
+      className="rounded-[2px] font-medium underline decoration-solid [text-underline-position:from-font] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff6a38]"
+    >
+      {children}
+    </a>
+  );
 }
 
 /** 소셜 버튼 아래 동의 고지. 체크박스 없이 계속 진행하면 동의한 것으로 본다(Figma 2줄, 가운데 정렬) */
@@ -179,7 +189,15 @@ function ConsentNotice() {
   return (
     <p data-testid="g1-consent" className="text-center text-[14px] leading-[22px] tracking-[-0.42px] text-[#707070]">
       <span className="block">
-        계속하면 픽슬레이트 <LegalTerm>이용약관</LegalTerm>과 <LegalTerm>개인정보 처리방침</LegalTerm>에
+        계속하면 픽슬레이트{' '}
+        <LegalTerm href={LEGAL_TERMS_URL} testId="g1-consent-terms">
+          이용약관
+        </LegalTerm>
+        과{' '}
+        <LegalTerm href={LEGAL_PRIVACY_URL} testId="g1-consent-privacy">
+          개인정보 처리방침
+        </LegalTerm>
+        에
       </span>{' '}
       <span className="block">동의하는 것으로 봅니다.</span>
     </p>

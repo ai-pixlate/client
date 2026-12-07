@@ -5,6 +5,8 @@ import {
   compareFingerprintsAB,
   deriveSectionFingerprintA,
   diagnosePreviewSection,
+  parsePreviewPendingBlockIds,
+  resolvePreviewBlockReflection,
   resolvePreviewInputState,
   resolvePreviewRenderState,
   resolvePreviewSectionDisplay,
@@ -335,6 +337,52 @@ console.log('\n[연결] 지문 A=B 인 섹션만 renderInput 을 블록에 잇�
   delete legacy.inputError;
   const legacyPreview = toPreviewViewModel({ maxOriginalWidth: 1000, originalHeight: 500, previewWidth: 500, previewHeight: 250, scale: 0.5, align: 'left', sections: [legacy] });
   check('키가 없는 응답의 넘침은 기존 signal 표시(legacy)', getServerOverflow(legacyPreview.sections[0], 11) === 'legacy');
+}
+
+console.log('\n[pendingBlockIds] 결과에 반영되지 못한 변경 블록 — 실패 원인 블록이 아니다(BE 3bb23ed 계약 · 배포 대기)');
+{
+  check('필드 없음 → absent(배포 전 서버)', parsePreviewPendingBlockIds({ taskId: 1 }).kind === 'absent');
+  check('null → unknown(서버가 추측하지 않음) — absent 와 구분', parsePreviewPendingBlockIds({ pendingBlockIds: null }).kind === 'unknown');
+  const empty = parsePreviewPendingBlockIds({ pendingBlockIds: [] });
+  check('빈 배열 → ids [] — null·없음과 구분', empty.kind === 'ids' && empty.ids.length === 0);
+  const ids = parsePreviewPendingBlockIds({ pendingBlockIds: [101, 102] });
+  check('ID 목록은 그대로(순서 유지)', ids.kind === 'ids' && ids.ids.join() === '101,102');
+  check('배열 아님·정수 아님 → invalid', parsePreviewPendingBlockIds({ pendingBlockIds: '101' }).kind === 'invalid' && parsePreviewPendingBlockIds({ pendingBlockIds: [1.5] }).kind === 'invalid' && parsePreviewPendingBlockIds({ pendingBlockIds: ['101'] }).kind === 'invalid');
+
+  const at = (status, pendingBlockIds, inputFingerprint = FP_B, taskId = 8) => {
+    const a = { ...attempt(status, taskId), inputFingerprint };
+    if (pendingBlockIds !== 'absent') a.pendingBlockIds = pendingBlockIds;
+    return a;
+  };
+  const reflect = (render, blockId = 11, over = {}) => resolvePreviewBlockReflection(section({ render, ...over }), RENDERER, blockId);
+  const failedPending = reflect({ attempt: at('failed', [11]), result: result(FP_OLD, null), isCurrent: false });
+  check('실패한 시도 + 블록이 목록에 있음 → not-reflected · 섹션 실패는 따로', failedPending.kind === 'not-reflected' && failedPending.sectionRenderFailed === true);
+  const failedOther = reflect({ attempt: at('failed', [12]), result: result(FP_OLD, null), isCurrent: false });
+  check('실패한 시도 + 다른 블록만 목록에 있음 → 이 블록은 reflected(원인 블록으로 표시하지 않음) · 섹션 실패는 유지', failedOther.kind === 'reflected' && failedOther.sectionRenderFailed === true);
+  // 서버 목록은 시도·결과 입력 블록의 합집합 중 다른 것만 낸다 — 렌더 대상이 아닌 블록도 목록에 없다. 그 블록을 반영됨으로 보지 않는다
+  const nonTarget = reflect({ attempt: at('failed', [12]), result: result(FP_OLD, null), isCurrent: false }, 99);
+  check('목록에 없지만 renderInput.blocks 에도 없는 블록(예: 제품 라벨) → not-applicable(반영됨 아님)', nonTarget.kind === 'not-applicable' && nonTarget.reason === 'not-render-target');
+  const failedEmpty = reflect({ attempt: at('failed', []), result: result(FP_OLD, null), isCurrent: false });
+  check('실패 + 빈 배열(렌더러·배경만 바뀐 시도) → 블록은 reflected · 섹션 단위 실패만', failedEmpty.kind === 'reflected' && failedEmpty.sectionRenderFailed);
+  check('진행 중(running) + 목록에 있음 → refreshing', reflect({ attempt: at('running', [11]), result: result(FP_OLD, null), isCurrent: false }).kind === 'refreshing');
+  check('대기(pending) + 목록에 있음 → refreshing', reflect({ attempt: at('pending', [11]), result: null, isCurrent: false }).kind === 'refreshing');
+  check('채택 대기(done · 결과 taskId 다름) + 목록에 있음 → not-reflected', reflect({ attempt: at('done', [11]), result: result(FP_OLD, null), isCurrent: false }).kind === 'not-reflected');
+  check('isCurrent=true → reflected', reflect(section().render).kind === 'reflected');
+  for (const [label, v] of [['없음', 'absent'], ['null', null], ['형식 밖', 'x']]) {
+    const r = reflect({ attempt: at('failed', v), result: result(FP_OLD, null), isCurrent: false });
+    check(`pendingBlockIds ${label} → unknown(실패를 블록에 붙이지 않음) · 섹션 실패는 유지`, r.kind === 'unknown' && r.sectionRenderFailed);
+  }
+  const later = reflect({ attempt: at('failed', [12], FP_OLD), result: result(FP_OLD, null), isCurrent: false });
+  check('시도 뒤 입력이 또 바뀜(시도 지문 ≠ 섹션 지문) → unknown', later.kind === 'unknown' && later.reason === 'attempt-not-for-current-input');
+  check('시도 지문 null(입력 오류 기록 시도) → unknown', reflect({ attempt: at('failed', null, null), result: null, isCurrent: false }).kind === 'unknown');
+  check('시도 없음 → unknown', reflect({ attempt: null, result: result(FP_OLD, null), isCurrent: false }).kind === 'unknown');
+  check('제외 섹션 → not-applicable', resolvePreviewBlockReflection(section({ bucket: 'exclude', render: null, renderInput: null, inputFingerprint: null }), RENDERER, 11).kind === 'not-applicable');
+  // 새 필드가 기존 렌더 판정을 바꾸지 않는다
+  const withNew = renderOf(section({ render: { attempt: at('failed', [11]), result: result(FP_OLD, null), isCurrent: false } }));
+  const withoutNew = renderOf(section({ render: { attempt: attempt('failed', 8), result: result(FP_OLD, null), isCurrent: false } }));
+  check('pendingBlockIds 유무와 관계없이 섹션 렌더 판정(kind·refetch)은 같다', withNew.kind === withoutNew.kind && withNew.refetch === withoutNew.refetch && withNew.kind === 'failed');
+  check('형식 밖 pendingBlockIds 는 진단 경고만', diagnosePreviewSection(resolvePreviewInputState(section()), renderOf(section({ render: { attempt: at('failed', 'x'), result: null, isCurrent: false } }))).some((p) => /pendingBlockIds/.test(p)));
+  check('필드가 없는 응답(현재 Mock·배포 전)은 진단 경고 없음', diagnosePreviewSection(resolvePreviewInputState(section()), renderOf(section({ render: { attempt: attempt('failed', 8), result: null, isCurrent: false } }))).every((p) => !/pendingBlockIds/.test(p)));
 }
 
 console.log(`\n결과: PASS ${pass} / FAIL ${fail}\n`);

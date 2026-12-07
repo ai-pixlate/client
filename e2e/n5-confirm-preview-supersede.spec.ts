@@ -12,6 +12,9 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 // Mock 은 ?mockRender=supersede(앞선 task 를 /tasks 에서 뺀다 — 계약상 cancelled 제외) ·
 // supersede-cancelled(cancelled 로 남긴다) · mockRenderHold=<sectionId>(그 섹션 현재 시도를 running 에 붙잡는다)로 그 동작을 흉내 낸다.
 // 이 모드에서는 /tasks polling 없이도 /preview 조회만으로 시도가 진행된다. 실서버 검증이 아니다.
+//
+// 저장 대상(f078916 · PRD F-CFM-09): [저장하러 가기]는 [확인]하지 않은 번역문 초안을 저장하지 않고 배치 초안만 저장한다.
+// 그래서 「최종 저장에서 같은 섹션을 이어서 저장」은 배치 초안(박스 이동)으로 만들고, 번역문은 필요하면 [확인]으로 먼저 저장한다.
 // ─────────────────────────────────────────────────────────────────
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium 기준이다');
@@ -100,6 +103,29 @@ async function editDraft(page: Page, blockId: number, text: string) {
   await editor.fill(text);
 }
 
+/** 번역문을 [확인]으로 저장하고 PATCH 응답을 기다린다(최종 저장 전에 미리 저장한 문장) */
+async function saveTranslation(page: Page, blockId: number, text: string) {
+  await editDraft(page, blockId, text);
+  await page.getByTestId(`n5-block-save-${blockId}`).click();
+  await expect.poll(async () => (await rec(page)).log.some((entry) => entry.startsWith(`PATCH ok ${blockId} `)), { timeout: 20_000 }).toBe(true);
+  await expect(page.getByTestId(`n5-block-save-${blockId}`)).toHaveText('확인');
+}
+
+/** 배치 초안 — 박스를 옮긴다(아직 PATCH 없음). [저장하러 가기]가 블록 순서대로 하나씩 저장한다 */
+async function moveBox(page: Page, blockId: number, dx = 20, dy = 10) {
+  const overlay = page.getByTestId(`n5-block-overlay-${blockId}`);
+  // 이미 선택된 block(예: 방금 [확인]한 칸)은 번호가 pointer-events-none 이라 누를 수 없다 — 선택돼 있지 않을 때만 번호로 고른다
+  if ((await overlay.getAttribute('aria-pressed')) !== 'true') await page.getByTestId(`n5-block-pin-${blockId}`).click();
+  await expect(overlay).toHaveAttribute('aria-pressed', 'true');
+  await overlay.scrollIntoViewIfNeeded();
+  const before = (await overlay.boundingBox())!;
+  await page.mouse.move(before.x + before.width * 0.4, before.y + before.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width * 0.4 + dx, before.y + before.height * 0.6 + dy, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await overlay.boundingBox())!.x - before.x)).not.toBe(0);
+}
+
 async function expectN6(page: Page) {
   await expect(page.getByTestId('n5-panel')).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByText('번역이 완료되었습니다.')).toBeVisible({ timeout: 30_000 });
@@ -112,12 +138,10 @@ const serverBlocks = (page: Page) =>
     return (await res.json()) as { id: number; trans1: string; layoutAdjust: { box: { x: number; y: number; w: number; h: number } | null; fontScale: number | null } | null }[];
   }, MOCK_JOB_ID);
 
-test('A — 같은 섹션 번역문 3 block: 앞선 task 2개가 /tasks 에서 사라져도 현재 미리보기 완료로 confirm 1회 · N6', async ({ page }) => {
+test('A — 같은 섹션 배치 3 block: 앞선 task 2개가 /tasks 에서 사라져도 현재 미리보기 완료로 confirm 1회 · N6', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page);
-  await editDraft(page, S501[0], 'Supersede A');
-  await editDraft(page, S501[1], 'Supersede B');
-  await editDraft(page, S501[2], 'Supersede C');
+  for (const id of S501) await moveBox(page, id);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
@@ -141,7 +165,8 @@ test('A — 같은 섹션 번역문 3 block: 앞선 task 2개가 /tasks 에서 �
 test('B — 같은 섹션 혼합(번역 · 박스 · 번역+배율): 최종 current 미리보기로 진행 · 서버 최종값에 모두 반영', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page);
-  await editDraft(page, S501[0], 'Mixed translation A');
+  // A — 번역문([확인]으로 미리 저장 · 최종 저장 전에 그 섹션 미리보기가 다시 만들어지는 중)
+  await saveTranslation(page, S501[0], 'Mixed translation A');
   // B — 박스 이동
   await page.getByTestId(`n5-block-pin-${S501[1]}`).click();
   await expect(page.getByTestId('n5-block-selection')).toBeVisible();
@@ -158,11 +183,16 @@ test('B — 같은 섹션 혼합(번역 · 박스 · 번역+배율): 최종 curr
   await expect(page.getByTestId('n5-font-scale-toolbar')).toBeVisible();
   await page.getByTestId('n5-font-scale-increase').click();
   await expect(page.getByTestId(`n5-block-overlay-${S501[2]}`)).toHaveAttribute('data-font-scale', '1.05');
-  await editDraft(page, S501[2], 'Mixed translation C');
+  // C 의 번역문도 [확인]으로 저장한다(배율 초안은 남아 [저장하러 가기]가 저장한다)
+  await saveTranslation(page, S501[2], 'Mixed translation C');
 
+  // 최종 저장 PATCH 만 세도록 [저장하러 가기] 직전에 기준을 잡는다(앞선 [확인] 저장 A · C 는 제외)
+  const beforeConfirm = (await rec(page)).log.length;
   await page.getByTestId('n5-confirm-button').click();
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
-  expect((await patchTasks(page)).map((t) => t.blockId)).toEqual([...S501]);
+  // 최종 저장이 보낸 PATCH 는 배치 초안이 있는 B · C 뿐이다(A 번역문은 [확인]으로 이미 저장됐다)
+  const finalPatches = (await rec(page)).log.slice(beforeConfirm).filter((entry) => entry.startsWith('PATCH start')).map((entry) => Number(entry.split(' ')[2]));
+  expect(finalPatches).toEqual([S501[1], S501[2]]);
   await expectN6(page);
 
   const latest = await serverBlocks(page);
@@ -176,9 +206,9 @@ test('B — 같은 섹션 혼합(번역 · 박스 · 번역+배율): 최종 curr
 test('C — 여러 섹션: 501 완료 · 502 진행 중이면 confirm 0 → 502 도 current 가 된 뒤 confirm 1회', async ({ page }) => {
   await open(page, { mockRender: 'supersede', mockRenderHold: '502' });
   await instrument(page);
-  await editDraft(page, S501[0], 'Multi 501 A');
-  await editDraft(page, S501[1], 'Multi 501 B');
-  await editDraft(page, B502, 'Multi 502');
+  await moveBox(page, S501[0]);
+  await moveBox(page, S501[1]);
+  await moveBox(page, B502);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(async () => (await patchTasks(page)).length, { timeout: 20_000 }).toBe(3);
@@ -196,9 +226,7 @@ test('C — 여러 섹션: 501 완료 · 502 진행 중이면 confirm 0 → 502 
 test('D — 앞선 task 가 cancelled 로 남아도(supersede-cancelled) 현재 미리보기가 current 면 진행한다', async ({ page }) => {
   await open(page, { mockRender: 'supersede-cancelled' });
   await instrument(page);
-  await editDraft(page, S501[0], 'Cancelled A');
-  await editDraft(page, S501[1], 'Cancelled B');
-  await editDraft(page, S501[2], 'Cancelled C');
+  for (const id of S501) await moveBox(page, id);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
@@ -210,9 +238,7 @@ test('E — 마지막 PATCH 응답 taskId 를 최신 시도로 쓰지 않는다(
   await open(page, { mockRender: 'supersede' });
   // 마지막 응답만 존재하지 않는 task 로, 첫 응답은 가장 큰 번호로 바꾼다 — max(taskId)·마지막 응답 추정이면 영원히 기다리거나 틀린다
   await instrument(page, { patchTaskId: { [S501[0]]: 999_999, [S501[2]]: 1 } });
-  await editDraft(page, S501[0], 'Order A');
-  await editDraft(page, S501[1], 'Order B');
-  await editDraft(page, S501[2], 'Order C');
+  for (const id of S501) await moveBox(page, id);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
@@ -225,7 +251,7 @@ test('E — 마지막 PATCH 응답 taskId 를 최신 시도로 쓰지 않는다(
 test('F — no-op: PATCH 응답 rerenderTaskId=null 이어도 그 섹션의 /preview 를 확인하고 current 면 진행한다', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page, { patchTaskId: { [S501[0]]: null } });
-  await editDraft(page, S501[0], 'No task A');
+  await moveBox(page, S501[0]);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
@@ -236,9 +262,10 @@ test('F — no-op: PATCH 응답 rerenderTaskId=null 이어도 그 섹션의 /pre
 test('G — 현재 시도 실패: 이전 성공 결과가 있어도 confirm 0 · N5 유지 · polling 이 멈춘다', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page);
-  await editDraft(page, S501[0], 'Before failure A');
-  // 같은 섹션의 마지막 저장이 현재 시도 — 이 블록의 렌더가 실패한다(Mock hook)
-  await editDraft(page, S501[1], '실패유도 B');
+  // 「실패유도」 문장인 block 이 일으킨 렌더 시도는 실패한다(Mock hook — 시도를 만든 task.blockId 의 trans1 로 판정) — 그 문장은 [확인]으로
+  // 먼저 저장하고, 최종 저장은 같은 block 의 배치 초안을 저장해 실패하는 「현재 시도」를 만든다
+  await saveTranslation(page, S501[1], '실패유도 B');
+  await moveBox(page, S501[1]);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect(page.getByTestId('n5-confirm-error')).toContainText('미리보기를 다시 만들지 못한 칸', { timeout: 30_000 });

@@ -11,6 +11,7 @@ import type { SectionInputSync } from '@/lib/n5/adapter';
 import { resolvePreviewSectionDisplay, type PreviewSectionDisplaySource } from '@/lib/n5/preview-state';
 import type { TypesetFontGate } from './use-typeset-font-gate';
 import { sectionImageKind, useStableSectionImages, type SectionImageRequest } from './use-stable-section-images';
+import { computeJudgeBoxOverlaps } from '@/lib/n5/auto-height';
 import { computeBlockOverlaps, type BlockOverlap } from '@/lib/n5/overlap';
 import { JobMetaTags } from '../job-meta-tags';
 import type { BlockViewModel, JobMetaViewModel, PreviewSectionViewModel, PreviewViewModel, SectionStatusViewModel } from '@/lib/n5/adapter';
@@ -60,6 +61,7 @@ import {
   FitControls,
   UndoRedoControls,
 } from './n5-toolbar';
+import { isN5GeneralHistoryEnabled } from '@/lib/n5/release-scope';
 import { isTypingTarget, type N5EditSessionApi } from './use-n5-edit-session';
 
 // ─────────────────────────────────────────────────────────────────
@@ -155,6 +157,8 @@ interface CanvasSlice {
   isExcluded: boolean;
   /** N5 [되돌리기] 가능 여부. N3 에서 제외된 섹션은 false(canRestoreSectionInN5) */
   canRestore: boolean;
+  /** 서버가 기록한 제외 단계 — N5 에서 사용자가 제외한 섹션('N5')만 제외 전 이미지를 흐리게 남긴다 */
+  excludedStage: PreviewSectionViewModel['excludedStage'];
 }
 
 /**
@@ -182,6 +186,7 @@ function buildSectionSlices(
     display: displayOf(section),
     isExcluded: section.render.status === 'excluded',
     canRestore: canRestoreSectionInN5(section),
+    excludedStage: section.excludedStage,
   }));
 }
 
@@ -258,11 +263,13 @@ function SectionStatusHeader({
 /** n5-panel.tsx BlockNumberBadge와 같은 규칙 — leading-none으로 폰트
  *  line-height가 만드는 수직 오프셋을 없애 숫자를 정중앙에 둔다(N5 3차
  *  디테일 정렬, 좌/우 배지가 같은 컴포넌트 톤을 공유하므로 동일하게 고친다). */
+// Figma Icon Button Circle(20) — 기본 #171717(602:5025) · 선택 #FF6A38(602:5019), 숫자는 흰색. 좌우 배지가 같은 규칙이다(n5-panel.tsx BlockNumberBadge)
 function BlockPinBadge({ index, isSelected }: { index: number; isSelected: boolean }) {
   return (
     <span
-      className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] leading-none ${
-        isSelected ? 'bg-[#ff6a38] text-white' : 'border border-[#eaeaea] bg-white text-[#171717]'
+      data-selected={isSelected ? 'true' : 'false'}
+      className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] leading-none text-white ${
+        isSelected ? 'bg-[#ff6a38]' : 'bg-[#171717]'
       }`}
     >
       {index}
@@ -403,7 +410,14 @@ function BlockOverlay({
                 transform: `scale(${1 / zoom})`,
                 transformOrigin: '0 0',
               }
-            : { left: Math.round(visualRect.left - UNSELECTED_BADGE_OFFSET), top: Math.round(visualRect.top - UNSELECTED_BADGE_OFFSET) }
+            : {
+                // 선택 여부로 크기가 바뀌지 않게 선택 안 된 배지도 화면 20px 로 고정한다(12-07 dev QA — 182% 에서 선택한 번호가 더 작아 보였다).
+                // 위치는 화면 px 정수로 스냅한다(배율 1 이면 이전 Math.round 와 같은 값)
+                left: Math.round((visualRect.left - UNSELECTED_BADGE_OFFSET / zoom) * zoom) / zoom,
+                top: Math.round((visualRect.top - UNSELECTED_BADGE_OFFSET / zoom) * zoom) / zoom,
+                transform: `scale(${1 / zoom})`,
+                transformOrigin: '0 0',
+              }
         }
       >
         <BlockPinBadge index={index} isSelected={isSelected} />
@@ -412,27 +426,25 @@ function BlockOverlay({
   );
 }
 
+/**
+ * 손잡이 — 최신 Figma 1512:23496 「Selection」(Selection Handle 1507:21823 · 1507:21824): 좌우 변 세로 가운데 두 개(8×20, 모서리 2,
+ * 흰 바탕 · #FF6A38 테두리). 높이는 Auto Height 가 정하므로(PRD v3.6.5 F-CFM-15) 위아래 · 모서리 손잡이는 없다.
+ */
 const HANDLE_POSITIONS: { key: ResizeHandle; x: number; y: number; cursor: string }[] = [
-  { key: 'nw', x: 0, y: 0, cursor: 'nwse-resize' },
-  { key: 'n', x: 0.5, y: 0, cursor: 'ns-resize' },
-  { key: 'ne', x: 1, y: 0, cursor: 'nesw-resize' },
   { key: 'w', x: 0, y: 0.5, cursor: 'ew-resize' },
   { key: 'e', x: 1, y: 0.5, cursor: 'ew-resize' },
-  { key: 'sw', x: 0, y: 1, cursor: 'nesw-resize' },
-  { key: 's', x: 0.5, y: 1, cursor: 'ns-resize' },
-  { key: 'se', x: 1, y: 1, cursor: 'nwse-resize' },
 ];
 
 /** 이만큼 움직여야 클릭이 아니라 끌기로 본다(화면 px) */
 const BLOCK_DRAG_START_DISTANCE_PX = 3;
-// Figma 544:3168 / 1512:23496 「Selection」 실측(화면 px, zoom과 무관). 선택 테두리(Selected Crop Fragment)와 손잡이 8개의 중심은
+// Figma 544:3168 / 1512:23496 「Selection」 실측(화면 px, zoom과 무관). 선택 테두리(Selected Crop Fragment)와 좌우 손잡이의 중심은
 // 글자(bbox) 바깥 12에 있다(16은 손잡이 절반까지 포함한 인스턴스 경계다). 보이는 여백일 뿐 저장하는 bbox·layoutAdjust는 바꾸지 않는다.
 // 글자 기준으로 번호 배지는 왼쪽 32·위 40, 글자크기 툴바(34 높이)는 왼쪽 8·위 58 — 테두리 기준으로 아래 offset이다.
 // 툴바는 선택 즉시 보이고, 배지(테두리 -20 ~ 0)와 툴바(테두리 +4부터)는 서로 겹치지 않는다.
 const SELECTION_CHROME_PADDING_PX = 12;
 const SELECTED_BADGE_OFFSET_PX = { left: 20, top: 28 };
 const FONT_TOOLBAR_OFFSET_PX = { left: 4, top: 46 };
-/** 선택 안 된 번호 배지 — 글자 왼쪽 위 바깥(배지 오른쪽 아래 모서리가 글자 왼쪽 위에 닿는다, Figma 544:3168). canvas px라 배지와 함께 확대된다 */
+/** 선택 안 된 번호 배지 — 글자 왼쪽 위 바깥(배지 오른쪽 아래 모서리가 글자 왼쪽 위에 닿는다, Figma 544:3168). 화면 px — 선택 배지처럼 확대율과 상관없이 20px 이다 */
 const UNSELECTED_BADGE_OFFSET = 20;
 /** 툴바 꼬리(Figma Group 11) — 툴바 왼쪽에서 22~30, 아래로 테두리를 가리킨다 */
 const FONT_TOOLBAR_TAIL_CENTER_PX = 26;
@@ -441,7 +453,8 @@ const FONT_TOOLBAR_TAIL_CENTER_PX = 26;
  * 선택 block의 선택 테두리·핸들 8개·글자크기 툴바(Figma 1512:23496). section 밖 canvas overlay에 그려서
  * section 경계와 무관하고, canvas transform을 함께 받아 zoom·pan을 그대로 따라간다. 화면 크기는 zoom과 무관하다.
  *
- * 핸들 8개(F-CFM-15)는 영역 크기만 바꾸고 section 밖으로 넓히지 못한다. [+][-]는 글자 배율과 박스를 함께 바꾼다.
+ * 핸들 8개(PRD v3.6.5 F-CFM-15 · PM 11-30 N5 9차)는 박스 폭만 바꾸고 section 밖으로 넓히지 못한다. 높이는 줄바꿈·조판 결과(Auto Height)가 정한다 —
+ * 세로 손잡이(n·s)는 아무것도 바꾸지 않고, 모서리는 가로 성분만 쓴다. [+][-]는 글자 배율과 박스를 함께 바꾼다(영역 중심).
  * 둘 다 이 세션의 local 초안만 바꾼다 — 저장 계약이 없어 서버 요청을 만들지 않는다. 캔버스의 글자는 서버 렌더 이미지라
  * 재렌더 계약이 생기기 전에는 이미지 속 글자 크기가 바뀌지 않는다.
  * 테두리·손잡이는 bbox에서 화면 12px 바깥에 그린다. 손잡이를 끈 거리는 그대로 bbox 크기 변화로 옮긴다(시작 위치만 바깥이다).
@@ -450,6 +463,7 @@ const FONT_TOOLBAR_TAIL_CENTER_PX = 26;
 function BlockSelectionChrome({
   adjustable,
   bbox,
+  displayBbox,
   section,
   scale,
   onResize,
@@ -459,7 +473,7 @@ function BlockSelectionChrome({
   fontScale,
   onFontScaleChange,
   fitAutoHeight,
-  isManualHeight,
+  getMinResizeWidth,
   autoHeightOverflow,
   rect,
   zoom,
@@ -468,15 +482,20 @@ function BlockSelectionChrome({
 }: {
   /** 조정 가능(editable) — false 면 선택 테두리만 그리고 손잡이·글자크기 툴바는 그리지 않는다(읽기 전용·번역 제외 block) */
   adjustable: boolean;
-  /** 현재 표시 중인 bbox(section-local 원본 px) */
+  /** 논리 bbox(section-local 원본 px) — 사용자 초안 > 서버 기준 박스. 실행 취소의 「이전 값」·취소 복원에 쓴다 */
   bbox: BoundingBox;
+  /**
+   * 화면에 실제로 그려진 글 박스(Auto Height 표시 박스 — 없으면 bbox). 테두리(rect)와 끌기 시작값이 이것을 쓴다.
+   * 표시용 파생값이라 선택만으로는 초안·이력·PATCH 를 만들지 않는다(움직였을 때만 onResize·onResizeCommit).
+   */
+  displayBbox: BoundingBox;
   /** 소속 section 크기(원본 px) */
   section: Size;
   /** preview scale */
   scale: number;
   onResize: (next: BoundingBox) => void;
-  /** 손을 놓았을 때 한 번 — 실행 취소 한 단계. manualHeight = 이 조작이 세로 높이를 직접 정했다 */
-  onResizeCommit: (before: BoundingBox, after: BoundingBox, manualHeight: boolean) => void;
+  /** 손을 놓았을 때 한 번 — 실행 취소 한 단계(가로로 움직이지 않았으면 before 와 같아 이력이 생기지 않는다) */
+  onResizeCommit: (before: BoundingBox, after: BoundingBox) => void;
   /** 서버 실행 취소·다시 실행 진행 중 — 새 조작을 시작하지 않는다 */
   isEditLocked: boolean;
   /** 끄는 동안 실행 취소·다시 실행이 끼어들지 않게 알린다 */
@@ -485,13 +504,15 @@ function BlockSelectionChrome({
   fontScale: number;
   onFontScaleChange: (direction: 'increase' | 'decrease') => void;
   /**
-   * Auto Height(Figma Text) — 조판이 요구하는 높이로 맞춘 박스. 잴 수 없는 block은 null이고 8방향 자유 조절을 그대로 쓴다.
-   * 가로만 바꾸는 조작(e·w, 세로로 움직이지 않은 모서리)은 폭만 사용자가 정하고 높이는 줄바꿈 결과로 다시 맞춘다.
-   * n·s 손잡이나 세로로 끈 모서리는 사용자가 높이를 직접 정한다(manual height) — 그 뒤로는 Auto Height 가 높이를 덮지 않는다.
+   * Auto Height(Figma Text) — 조판이 요구하는 높이로 맞춘 박스. 손잡이는 폭만 사용자가 정하고 높이는 줄바꿈 결과로 다시 맞춘다.
+   * 잴 수 없는 block(빈 글·측정기 준비 전 등)은 null — 폭만 바꾸고 높이는 그대로 둔다(사용자가 높이를 정하는 경로는 없다)
    */
   fitAutoHeight: ((box: BoundingBox) => BoundingBox | null) | null;
-  /** 사용자가 이미 높이를 정한 block — 가로 조절에도 높이를 다시 맞추지 않는다 */
-  isManualHeight: boolean;
+  /**
+   * 손잡이 폭 하한(가장 긴 단어 폭, PRD F-CFM-15 ⑮ — 손잡이가 거기서 멈춘다). 잴 수 없으면 null(하한 없음).
+   * 측정기 공용 요소를 쓰므로 렌더 중에 재지 않고 손잡이를 누르는 순간 한 번만 잰다
+   */
+  getMinResizeWidth: () => number | null;
   /** 줄바꿈 결과가 section 아래를 넘어 박스에 다 들어가지 않는다(글자를 줄이거나 자르지 않는다) */
   autoHeightOverflow: boolean;
   /** canvas 기준 block 위치 */
@@ -509,10 +530,14 @@ function BlockSelectionChrome({
     handle: ResizeHandle;
     startClient: { x: number; y: number };
     startBbox: BoundingBox;
+    /** 끌기 시작 때의 논리 bbox — 실행 취소 「이전 값」·취소 복원 */
+    logicalStartBbox: BoundingBox;
     startZoom: number;
     lastBbox: BoundingBox;
-    /** 이번 끌기에서 세로로 움직였다(n·s·모서리) — 사용자가 높이를 정한 조작이다 */
-    verticalTouched: boolean;
+    /** 이번 끌기에서 가로로 1px 이상 움직였다 — 그 전에는 박스를 바꾸지 않는다(세로로만 끈 것은 조작이 아니다) */
+    horizontalMoved: boolean;
+    /** 누르는 순간 잰 폭 하한(가장 긴 단어 폭) */
+    minWidth: number | null;
   } | null>(null);
   // 끌기 중 선택 UI가 사라지면 pointerup을 받지 못한다 — 잠금이 남지 않게 함께 푼다
   useEffect(() => () => onDragActiveChange(false), [onDragActiveChange]);
@@ -529,10 +554,13 @@ function BlockSelectionChrome({
       pointerId: e.pointerId,
       handle,
       startClient: { x: e.clientX, y: e.clientY },
-      startBbox: bbox,
+      // 끌기는 보이는 박스에서 시작한다(세로 손잡이가 서버 박스 높이로 튀지 않게). 움직이지 않으면 lastBbox 는 논리 bbox 그대로라 이력이 생기지 않는다
+      startBbox: displayBbox,
+      logicalStartBbox: bbox,
       startZoom: zoom,
       lastBbox: bbox,
-      verticalTouched: false,
+      horizontalMoved: false,
+      minWidth: getMinResizeWidth(),
     };
   }
 
@@ -545,13 +573,16 @@ function BlockSelectionChrome({
       scale,
       drag.startZoom,
     );
-    // 세로 성분이 있는 손잡이를 세로로 1px 이상 움직이면 그 순간부터 사용자가 높이를 정한다(손을 놓을 때까지 유지)
-    if (drag.handle !== 'e' && drag.handle !== 'w' && Math.abs(e.clientY - drag.startClient.y) >= 1) drag.verticalTouched = true;
-    const autoHeight = fitAutoHeight && !isManualHeight && !drag.verticalTouched ? fitAutoHeight : null;
-    // null이면 폭·높이가 0 이하가 되는 위치다 — 직전 유효한 박스를 그대로 둔다
-    const next = resizeBoxWithinSection(drag.startBbox, drag.handle, autoHeight ? { x: delta.x, y: 0 } : delta, section);
+    // 손잡이는 폭만 바꾼다(PRD v3.6.5 F-CFM-15) — 세로 손잡이(n·s)는 가로 성분이 없어 아무것도 바꾸지 않고, 모서리는 가로 성분만 쓴다.
+    // 가로로 1px 이상 움직이기 전에는 박스를 건드리지 않는다 — 세로로만 끈 것은 초안·이력·저장 대상이 아니다
+    if (drag.handle === 'n' || drag.handle === 's') return;
+    if (!drag.horizontalMoved && Math.abs(e.clientX - drag.startClient.x) < 1) return;
+    drag.horizontalMoved = true;
+    // null이면 폭이 0 이하가 되는 위치다 — 직전 유효한 박스를 그대로 둔다
+    const next = resizeBoxWithinSection(drag.startBbox, drag.handle, { x: delta.x, y: 0 }, section, drag.minWidth);
     if (next) {
-      const fitted = autoHeight?.(next) ?? next;
+      // 높이는 새 폭으로 다시 줄바꿈한 결과(Auto Height). 잴 수 없으면 높이를 그대로 둔다
+      const fitted = fitAutoHeight?.(next) ?? next;
       drag.lastBbox = fitted;
       onResize(fitted);
     }
@@ -566,8 +597,8 @@ function BlockSelectionChrome({
     setActiveDragMode(null);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     // 시스템이 끌기를 취소하면 시작 전 상태로 돌리고 이력에 남기지 않는다
-    if (e.type === 'pointercancel') onResize(drag.startBbox);
-    else onResizeCommit(drag.startBbox, drag.lastBbox, drag.verticalTouched);
+    if (e.type === 'pointercancel') onResize(drag.logicalStartBbox);
+    else onResizeCommit(drag.logicalStartBbox, drag.lastBbox);
   }
 
   const inverseScale = `scale(${1 / zoom})`;
@@ -591,15 +622,14 @@ function BlockSelectionChrome({
   // 위치는 block 높이와 무관하다
   const blockScreenHeight = rect.height * zoom;
   // compact — 낮게 보이는 Auto Height block은 오른쪽 손잡이(ne·e·se)를 따로 잡지 않고 오른쪽 변 전체가 가로 resize(e)를 받는다.
-  // 높이는 줄바꿈이 정하므로 세 손잡이의 차이는 폭뿐이다. 잴 수 없는 block은 모서리가 높이를 바꾸므로 기존 방식을 쓴다
+  // 높이는 줄바꿈이 정하므로 세 손잡이의 차이는 폭뿐이다. 잴 수 없는 block 은 높이를 재지 못해 compact 판단을 하지 않는다(기존 방식)
   const isCompact = activeDragMode ? activeDragMode === 'compact' : fitAutoHeight != null && isCompactResizeHeight(blockScreenHeight);
   const compactZone = adjustable && isCompact ? getCompactRightResizeZone(chrome, zoom) : null;
   const stopPropagation = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
     <div
       data-testid="n5-block-selection"
-      data-auto-height={fitAutoHeight && !isManualHeight ? 'true' : 'false'}
-      data-manual-height={isManualHeight ? 'true' : 'false'}
+      data-auto-height={fitAutoHeight ? 'true' : 'false'}
       data-auto-height-overflow={autoHeightOverflow}
       data-resize-mode={isCompact ? 'compact' : 'normal'}
       data-adjustable={adjustable ? 'true' : 'false'}
@@ -626,7 +656,7 @@ function BlockSelectionChrome({
           data-testid={`n5-block-handle-${key}`}
           // 8px는 잡기에 작아 before로 잡는 영역만 넓힌다. pointer만 쓰는 조작이라 aria-hidden을 유지한다
           // compact의 오른쪽 손잡이는 보이기만 하고, 누르는 것은 오른쪽 resize 영역이 받는다
-          className={`${isCompact && x === 1 ? 'pointer-events-none' : 'pointer-events-auto'} absolute z-[5] box-border size-[7.667px] touch-none rounded-[1.355px] border border-[#ff6a38] bg-white before:absolute before:-inset-[4px]`}
+          className={`${isCompact && x === 1 ? 'pointer-events-none' : 'pointer-events-auto'} absolute z-[5] box-border h-[20px] w-[8px] touch-none rounded-[2px] border border-[#ff6a38] bg-white before:absolute before:-inset-[4px]`}
           style={{
             left: chrome.left + chrome.width * x,
             top: chrome.top + chrome.height * y,
@@ -843,6 +873,9 @@ function sectionImageOf(
     return result ? { identity: `render:${result.taskId}:${result.inputFingerprint}`, url: slice.renderedUrl } : byUrl(slice.renderedUrl);
   }
   if (display === 'original-image') return original;
+  // N5 에서 사용자가 제외한 섹션 — 자리에 남아 제외 전 이미지를 흐리게 보인다(Figma 1821:49608). 계약상 N5 제외 섹션의 renderedUrl 은
+  // 「제외 전 이미지가 있으면 낸다」이고 없으면 원본이다. N3 제외(계약상 프리뷰에 오지 않는다)·단계 미기록 제외는 이전처럼 이미지를 되살리지 않는다
+  if (display === 'excluded') return slice.excludedStage === 'N5' ? byUrl(slice.renderedUrl ?? slice.originalUrl) : byUrl(null);
   return byUrl(slice.render.status === 'ready' ? slice.render.url : options.renderFailed ? slice.originalUrl : null);
 }
 
@@ -871,7 +904,16 @@ function ImageLayer({
   selectedSectionId,
   onSelectBlock,
   onSelectSection,
+  productLabelsBySection,
+  highlightedLabelSectionId,
+  onSelectProductLabel,
 }: {
+  /** 제품 라벨 블록(isExcluded=true · role=product_label) — 번역하지 않고 원본을 유지한다. 번호·편집·끌기 대상이 아니다 */
+  productLabelsBySection: ReadonlyMap<number, BlockViewModel[]>;
+  /** 패널 「제품 라벨 N개」 요약으로 강조 중인 섹션 */
+  highlightedLabelSectionId: number | null;
+  /** 캔버스의 제품 라벨을 누르면 패널의 그 섹션 요약으로 간다 */
+  onSelectProductLabel: (sectionId: number) => void;
   slices: CanvasSlice[];
   blocksBySection: Map<number, BlockViewModel[]>;
   /** 우측 panel과 같은 번호(BlockNumberBadge)를 canvas 배지에도 쓰기 위한 공유 인덱스 */
@@ -908,7 +950,8 @@ function ImageLayer({
   zoom: number;
   selectedBlockId: number | null;
   selectedSectionId: number | null;
-  onSelectBlock: (block: BlockViewModel) => void;
+  /** 캔버스 글 박스 선택. intent='edit' 은 클릭·Enter·번호 배지 — 패널의 그 번역문 칸에 포커스를 넣는다(F-CFM-13 ④). 끌기 시작은 'none' */
+  onSelectBlock: (block: BlockViewModel, intent?: N5CanvasSelectIntent) => void;
   onSelectSection: (sectionId: number) => void;
 }) {
   // 섹션 × 보기(번역 후·번역 전)마다 마지막으로 받은 이미지를 둔다 — 같은 asset 의 새 presigned URL 로는 다시 받지 않는다
@@ -946,7 +989,7 @@ function ImageLayer({
           ? []
           : buildBlockRects(blocksBySection.get(slice.sectionId) ?? [], scale, zoom, slice);
         const selectHandlerOf = (block: BlockViewModel) => () => {
-          if (!consumeDragClick()) onSelectBlock(block);
+          if (!consumeDragClick()) onSelectBlock(block, 'edit');
         };
         return (
           <Fragment key={slice.sectionId}>
@@ -972,7 +1015,7 @@ function ImageLayer({
             tabIndex={0}
             // Figma(544:3168)는 section마다 테두리로 구획을 나눈다. border는 안쪽 원점을 1px 밀어 bbox·이미지·중앙선이
             // 어긋나므로, 크기에 영향이 없는 inset 그림자로 그린다.
-            className="relative shrink-0 cursor-pointer shadow-[inset_0_0_0_1px_#eaeaea]"
+            className="group/slice relative shrink-0 cursor-pointer shadow-[inset_0_0_0_1px_#eaeaea]"
             onClick={() => {
               if (!consumeDragClick()) onSelectSection(slice.sectionId);
             }}
@@ -1020,6 +1063,32 @@ function ImageLayer({
                 blockIndexById={blockIndexById}
               />
             )}
+            {/* 제품 라벨 — 블록 클릭 층(z-1)보다 먼저 그려 겹치면 번역 블록이 우선한다. 강조 모양은 Figma 에 없어 선택 색(주황) 테두리로만 보완한다 */}
+            {!isExcluded &&
+              (productLabelsBySection.get(slice.sectionId) ?? []).map((label) => {
+                if (!label.bbox) return null;
+                const rect = getBlockDisplayRect(label.bbox, 0, scale);
+                const highlighted = highlightedLabelSectionId === slice.sectionId;
+                return (
+                  <div
+                    key={label.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label="제품 라벨 — 원본 유지"
+                    data-testid={`n5-product-label-${label.id}`}
+                    data-highlighted={highlighted ? 'true' : 'false'}
+                    onClick={stopAndRun(() => onSelectProductLabel(slice.sectionId))}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' && e.key !== ' ') return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onSelectProductLabel(slice.sectionId);
+                    }}
+                    className={`absolute z-[1] cursor-pointer ${highlighted ? 'outline-2 outline-[#ff6a38] outline-solid' : ''}`}
+                    style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+                  />
+                );
+              })}
             {orderForHitLayer(blockRects).map(({ block, hitRect }) => (
               <BlockHitArea key={block.id} blockId={block.id} hitRect={hitRect} onSelect={selectHandlerOf(block)} />
             ))}
@@ -1043,34 +1112,43 @@ function ImageLayer({
             {isExcluded ? (
               // F-CFM-14: slice의 height/width는 절대 건드리지 않는다 — 오버레이는
               // 같은 slice 내부에 absolute로 얹을 뿐이라, 스택 재배치가 일어나지 않는다.
-              // Figma 1725:11707 「제외된 섹션 오버레이」 — 아래 결과 이미지는 Layer Blur 6(CSS blur 3px)으로 흐리게 남기고
-              // 그 위에 BG/subtle(#F5F5F5) 40% 를 얹는다. 결과 이미지를 가리는 불투명 판이 아니다. 범위는 섹션 하나(slice) 그대로다
+              // Figma 1821:49608 「N5 / 제외하기」 — 아래 이미지는 흐리게(CSS blur 4px) 그대로 두고 그 위에 #707070 24% 를 얹는다.
+              // 이미지 자체 opacity 는 낮추지 않는다. 결과 이미지를 가리는 불투명 판이 아니다. 범위는 섹션 하나(slice) 그대로다
+              // key — 아래 [제외하기] 묶음(opacity 전환)과 같은 DOM 을 재사용하면 제외 직후 오버레이가 그 전환을 이어받아 반투명하게 보인다
               <div
+                key="excluded"
                 data-testid={`n5-section-excluded-${slice.sectionId}`}
-                className="absolute inset-0 flex flex-col items-center justify-center gap-2 overflow-hidden"
-                style={{ backgroundColor: 'rgba(245, 245, 245, 0.4)', backdropFilter: 'blur(3px)', WebkitBackdropFilter: 'blur(3px)' }}
+                className="absolute inset-0 z-[3] flex items-center justify-center overflow-hidden"
+                style={{ backgroundColor: 'rgba(112, 112, 112, 0.24)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
               >
-                <p className="text-[14px] leading-[normal] tracking-[-0.14px] whitespace-nowrap text-[#171717]">저장 시 제외됨 · 위아래가 붙습니다</p>
-                {/* N3 에서 제외된 섹션은 N5 에서 되살리지 않는다(SEC-03: 409 INVALID_STATE) — 버튼을 내지 않는다 */}
-                {slice.canRestore && (
-                  // Figma Button Secondary · XS(57:1440)
-                  <button
-                    type="button"
-                    data-testid={`n5-section-restore-${slice.sectionId}`}
-                    disabled={isSaving || isEditLocked}
-                    aria-busy={isSaving}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRestoreSection(slice.sectionId);
-                    }}
-                    className="rounded-[4px] border border-[#eaeaea] bg-white px-3 py-[5px] text-[12px] leading-[normal] tracking-[-0.24px] text-[#171717] hover:bg-[#f5f5f5] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white"
-                  >
-                    되돌리기
-                  </button>
-                )}
+                {/* 되돌리기 모달(1898:45712) — 흰 바탕 radius 4 · 위 16 · 아래 12 · 좌우 28 · 간격 12. 제목 SemiBold 20 · 버튼 Primary 12 */}
+                <div data-testid={`n5-section-excluded-card-${slice.sectionId}`} className="flex w-max flex-col items-stretch gap-3 rounded-[4px] bg-white px-7 pt-4 pb-3 leading-[normal]">
+                  <p className="text-center text-[20px] font-semibold tracking-[-0.4px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
+                  {/* N3 에서 제외된 섹션은 N5 에서 되살리지 않는다(SEC-03: 409 INVALID_STATE) — 버튼을 내지 않는다 */}
+                  {slice.canRestore && (
+                    <button
+                      type="button"
+                      data-testid={`n5-section-restore-${slice.sectionId}`}
+                      disabled={isSaving || isEditLocked}
+                      aria-busy={isSaving}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRestoreSection(slice.sectionId);
+                      }}
+                      className="flex h-[30px] items-center justify-center rounded-[4px] bg-[#171717] px-5 text-[12px] tracking-[-0.24px] whitespace-nowrap text-white disabled:cursor-not-allowed disabled:bg-[#f5f5f5] disabled:text-[#999]"
+                    >
+                      되돌리기
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="absolute top-2 right-2 z-10">
+              // Figma 1860:48214 — 섹션 오른쪽 위 12 · 81×30 · 흰 바탕 radius 4 · 12 Regular #171717.
+              // 섹션에 마우스를 올렸거나 키보드 포커스가 섹션·버튼에 있을 때만 보인다(opacity 로만 숨겨 자리·tab 순서는 그대로다).
+              <div
+                key="exclude-action"
+                className="absolute top-3 right-3 z-10 opacity-0 transition-opacity group-focus-within/slice:opacity-100 group-hover/slice:opacity-100"
+              >
                 <button
                   type="button"
                   data-testid={`n5-section-exclude-${slice.sectionId}`}
@@ -1080,7 +1158,7 @@ function ImageLayer({
                     e.stopPropagation();
                     onExcludeSection(slice.sectionId);
                   }}
-                  className="rounded-full bg-white/90 px-3 py-1.5 text-[12px] font-medium text-[#171717] shadow-[2px_2px_24px_0px_rgba(0,0,0,0.06)] hover:bg-white disabled:cursor-not-allowed disabled:hover:bg-white/90"
+                  className="flex h-[30px] items-center justify-center rounded-[4px] bg-white px-5 text-[12px] leading-[normal] tracking-[-0.24px] whitespace-nowrap text-[#171717] disabled:cursor-not-allowed disabled:text-[#999]"
                 >
                   제외하기
                 </button>
@@ -1156,6 +1234,9 @@ interface Transform {
 
 const INITIAL_TRANSFORM: Transform = { zoom: 1, pan: { x: 0, y: 0 } };
 
+/** 캔버스에서 글 박스를 고른 방식 — 'edit'(클릭·Enter·번호 배지)만 패널 번역문 칸 포커스를 요청한다 */
+export type N5CanvasSelectIntent = 'edit' | 'none';
+
 export function N5Viewport({
   preview,
   blocks: serverBlocks,
@@ -1170,9 +1251,20 @@ export function N5Viewport({
   editSession,
   syncBySection,
   isFontReady,
+  productLabels,
+  highlightedLabelSectionId,
+  productLabelReveal,
+  onSelectProductLabel,
 }: {
   preview: PreviewViewModel;
   blocks: BlockViewModel[];
+  /** 제품 라벨 블록(F-CFM-01 — 개별 번역 카드가 아니라 섹션 요약으로 보인다). 원본 bbox 그대로 그린다 */
+  productLabels: BlockViewModel[];
+  /** 패널 요약으로 강조 중인 섹션(없으면 null) */
+  highlightedLabelSectionId: number | null;
+  /** 「제품 라벨 N개」 요약을 누를 때마다 새 seq — 그 섹션의 첫 라벨을 보이게 한다 */
+  productLabelReveal: { sectionId: number; seq: number } | null;
+  onSelectProductLabel: (sectionId: number) => void;
   /** 섹션별 지문 A/B 일치(N5View) — 같은 저장 입력으로 연결된 섹션만 renderInput 조판을 쓴다 */
   syncBySection: ReadonlyMap<number, SectionInputSync>;
   /** 서버 style 글꼴 준비 여부 */
@@ -1191,7 +1283,8 @@ export function N5Viewport({
    * 이 값을 기준으로 "재실행해야 하는지"를 판단한다.
    */
   revealRequestSeq: number;
-  onSelectBlock: (block: BlockViewModel) => void;
+  /** 캔버스 글 박스 선택. intent='edit' 은 클릭·Enter·번호 배지 — 패널의 그 번역문 칸에 포커스를 넣는다(F-CFM-13 ④). 끌기 시작은 'none' */
+  onSelectBlock: (block: BlockViewModel, intent?: N5CanvasSelectIntent) => void;
   onSelectSection: (sectionId: number) => void;
   /** N5 편집 세션(N5Loaded 소유) — 이력·박스 초안·섹션 저장의 정본이다 */
   editSession: N5EditSessionApi;
@@ -1257,8 +1350,7 @@ export function N5Viewport({
   // 보내지 않고, 새로고침하면 사라진다. F-CFM-15 조정은 「번역 후」 화면의 것이라 「번역 전」에는 원본 bbox를 보인다.
   const { layoutBoxes, bboxDrafts, setBboxDraft, commitBoxEdit, setLayoutDragging, isEditLocked, fitAutoHeight } = editSession;
   // 「번역 후」 선택·클릭 박스 = 사용자 배치 초안 > 저장 입력(renderInput 적용 박스) > 저장 layoutAdjust > 원본 bbox.
-  // 선택 테두리는 서버 박스를 보여 주는 영역이다 — 글 높이로 잰 Auto Height 표시 박스(layoutBoxes)는 글자 조판(typesetModelsBySection)에만 쓰고
-  // 여기에는 쓰지 않는다. 그래야 블록마다 조판 가능 여부(역할·글꼴·측정기)에 따라 테두리가 글자에 붙었다 떨어졌다 하지 않는다.
+  // 이 blocks 의 bbox 는 논리 박스다(클릭 영역·번호 배지). 선택 테두리만 아래 selectedBlockDisplayBbox(실제로 그려진 글 박스)를 쓴다.
   const blocks = useMemo(
     () =>
       viewMode !== 'translated'
@@ -1279,6 +1371,16 @@ export function N5Viewport({
     }
     return map;
   }, [blocks]);
+
+  const productLabelsBySection = useMemo(() => {
+    const map = new Map<number, BlockViewModel[]>();
+    for (const label of productLabels) {
+      const list = map.get(label.sectionId);
+      if (list) list.push(label);
+      else map.set(label.sectionId, [label]);
+    }
+    return map;
+  }, [productLabels]);
 
   // 번호는 section-local index다(section마다 1부터 다시 시작) — job 전체
   // 기준으로 계속 증가하는 전역 번호를 화면 번호로 쓰지 않는다. 우측
@@ -1324,17 +1426,23 @@ export function N5Viewport({
 
   // 선택 UI는 section 밖 canvas overlay에 그린다.
   const selectedBlockBbox = blocks.find((b) => b.id === selectedBlockId)?.bbox ?? null;
+  // 선택 테두리 = 화면에 실제로 그려진 글 박스. 「번역 후」에서 Auto Height 표시 박스(layoutBoxes — 글 높이로 잰 파생값)가 있으면 그것을,
+  // 없으면(잴 수 없음·글꼴/측정기 준비 전) 논리 박스를 쓴다. 글꼴이 준비되면 측정기가 열리며 다시 계산된다.
+  // 표시 보정일 뿐 저장 배치값(bboxDrafts·layoutAdjust)을 바꾸지 않고 PATCH 도 보내지 않는다 — 넘침·경계 진단도 그대로다(2026-11-30 로컬 검수:
+  // 처음 선택한 테두리가 글을 다 감싸지 못하고 한 번 조작해야 맞던 문제. ac8188d 의 「서버 박스만」 기준을 표시 박스로 바꾼다)
+  const selectedBlockDisplayBbox =
+    selectedBlockBbox && selectedBlockId != null && viewMode === 'translated' ? (layoutBoxes.get(selectedBlockId) ?? selectedBlockBbox) : selectedBlockBbox;
   const selectedBlockCanvasRect = useMemo<DisplayRect | null>(() => {
     const block = blocks.find((b) => b.id === selectedBlockId);
-    if (!block?.bbox) return null;
+    if (!block?.bbox || !selectedBlockDisplayBbox) return null;
     const slice = slices.find((s) => s.sectionId === block.sectionId);
     if (!slice || slice.isExcluded) return null;
-    const rect = getBlockDisplayRect(block.bbox, 0, preview.scale);
+    const rect = getBlockDisplayRect(selectedBlockDisplayBbox, 0, preview.scale);
     return {
       ...rect,
       top: rect.top + (sliceOffsetYById.get(slice.sectionId) ?? 0),
     };
-  }, [blocks, selectedBlockId, slices, sliceOffsetYById, preview.scale]);
+  }, [blocks, selectedBlockId, selectedBlockDisplayBbox, slices, sliceOffsetYById, preview.scale]);
 
   // canvas(원본, zoom과 무관한) 크기 — fit 계산의 기준값. 매 렌더 다시 측정하지 않는다.
   const canvasSize = useMemo<Size>(
@@ -1473,6 +1581,24 @@ export function N5Viewport({
     hasInteractedRef.current = true;
     setTransform((prev) => ({ ...prev, pan: clampPan(nextPan, canvasSizeRef.current, prev.zoom, usable) }));
   }, [selectedBlockId, selectedSectionId, revealRequestSeq, blocks, slices, sliceOffsetYById, preview.scale]);
+
+  // 패널 「제품 라벨 N개 — 원본 유지」 요약 → 그 섹션의 첫 라벨(블록 순서)을 위 선택 이동과 같은 최소 reveal 로 보이게 한다
+  const lastHandledLabelRevealSeqRef = useRef(productLabelReveal?.seq ?? 0);
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || !productLabelReveal || productLabelReveal.seq === lastHandledLabelRevealSeqRef.current) return;
+    lastHandledLabelRevealSeqRef.current = productLabelReveal.seq;
+    const first = (productLabelsBySection.get(productLabelReveal.sectionId) ?? []).find((label) => label.bbox != null);
+    if (!first?.bbox) return;
+    const local = getBlockDisplayRect(first.bbox, 0, preview.scale);
+    const targetRect = { left: local.left, top: (sliceOffsetYById.get(first.sectionId) ?? 0) + local.top, width: local.width, height: local.height };
+    const usable = computeUsableViewportSize(el.clientWidth, el.clientHeight, readPadding(el));
+    const { zoom, pan } = transformRef.current;
+    const nextPan = computeMinimalRevealPan(pan, zoom, targetRect, usable);
+    if (nextPan === pan) return;
+    hasInteractedRef.current = true;
+    setTransform((prev) => ({ ...prev, pan: clampPan(nextPan, canvasSizeRef.current, prev.zoom, usable) }));
+  }, [productLabelReveal, productLabelsBySection, sliceOffsetYById, preview.scale]);
 
   // ── Space 키 상태 추적 — 텍스트 입력창에 focus가 있으면 pan을 발동하지 않는다 ──
   useEffect(() => {
@@ -1733,16 +1859,27 @@ export function N5Viewport({
   // 선택 block의 Auto Height 가능 여부와 지금 박스의 넘침. 잴 수 없으면 null이고 자유 크기 조절을 쓴다
   const selectedAutoFit =
     viewMode === 'translated' && selectedBlockForOverlap?.bbox ? fitAutoHeight(selectedBlockForOverlap, selectedBlockForOverlap.bbox) : null;
-  const overlapDiagnostic =
-    isOverlapDebug && selectedBlockForOverlap?.bbox
-      ? {
-          sectionId: selectedBlockForOverlap.sectionId,
-          overlaps: computeBlockOverlaps(
-            { id: selectedBlockForOverlap.id, bbox: selectedBlockForOverlap.bbox },
-            blocks.filter((b) => b.sectionId === selectedBlockForOverlap.sectionId),
-          ),
-        }
-      : null;
+  // 「번역 후」는 BE 와 같은 자동 높이 판정 박스(0.5px 규칙 없음)로 겹침을 본다 — 렌더 대상 블록만(제외 섹션 · 편집 불가 · 빈 번역문 제외).
+  // 화면 확인용이며 확정 차단 조건이 아니다(서버 겹침 판정 필드 없음)
+  const overlapDiagnostic = (() => {
+    if (!isOverlapDebug || !selectedBlockForOverlap?.bbox) return null;
+    const sectionId = selectedBlockForOverlap.sectionId;
+    if (viewMode !== 'translated') {
+      return {
+        sectionId,
+        overlaps: computeBlockOverlaps(
+          { id: selectedBlockForOverlap.id, bbox: selectedBlockForOverlap.bbox },
+          blocks.filter((b) => b.sectionId === sectionId),
+        ),
+      };
+    }
+    const judged = blocks.flatMap((b) => {
+      if (b.sectionId !== sectionId || !b.bbox) return [];
+      const judgeBox = editSession.autoHeightJudgeBoxOf(b, b.bbox);
+      return judgeBox ? [{ id: b.id, savedBox: b.bbox, judgeBox }] : [];
+    });
+    return { sectionId, overlaps: computeJudgeBoxOverlaps(selectedBlockForOverlap.id, judged).overlaps };
+  })();
 
   const consumeDragClick = useCallback(() => {
     const pending = dragClickPendingRef.current;
@@ -1788,7 +1925,8 @@ export function N5Viewport({
             if (!drag.moved) {
               if (Math.hypot(screenDelta.x, screenDelta.y) < BLOCK_DRAG_START_DISTANCE_PX) return; // 아직 클릭이다
               drag.moved = true;
-              if (drag.block.id !== selectedBlockId) onSelectBlock(drag.block);
+              // 끌기는 배치 조작이다 — 선택은 바꾸되 번역문 칸으로 입력 포커스를 옮기지 않는다
+              if (drag.block.id !== selectedBlockId) onSelectBlock(drag.block, 'none');
             }
             const delta = screenDeltaToBboxDelta(screenDelta, preview.scale, drag.zoom);
             const toOriginal = (px: number) => screenDeltaToBboxDelta({ x: px, y: 0 }, preview.scale, drag.zoom).x;
@@ -1848,9 +1986,17 @@ export function N5Viewport({
     <div
       ref={viewportRef}
       data-testid="n5-viewport"
-      // 위 여백은 canvas 시작 위치다(Figma 1080에서 y156). 그 위로 상단 정보와 Section 태그가 놓인다
-      className="group/viewport relative h-full min-w-0 flex-1 touch-none overflow-hidden select-none rounded-[6px] bg-[#f5f5f5] px-6 pt-[clamp(110px,14.45vh,156px)] pb-6"
+      // Figma 544:3168 — 회색 작업 영역은 공통 헤더(0/0/1920/72) 아래 y72 에서 시작한다(헤더와 검사 기준 칩이 겹치지 않는다).
+      // 위 여백은 canvas 시작 위치다(1080 에서 y156 = 72 + 84). 그 위로 검사 기준(y96)과 Section 태그가 놓인다
+      className="group/viewport relative mt-[72px] h-[calc(100%-72px)] min-w-0 flex-1 touch-none overflow-hidden select-none rounded-[6px] bg-[#f5f5f5] px-6 pt-[clamp(56px,7.78vh,84px)] pb-6"
       style={{ cursor }}
+      // 캔버스 조작(클릭·끌기·크기 조정·pan)을 시작하면 패널 번역문 칸의 입력 포커스를 먼저 내려놓는다 — 이후 Space·Ctrl/⌘+Z 가
+      // 캔버스 단축키로 동작한다(칸 안에서는 글자 입력·글자 실행 취소). 글 박스 클릭 선택은 그 뒤 다시 그 칸에 포커스를 넣는다(F-CFM-13 ④).
+      // capture 단계라 손잡이·글 박스가 전파를 멈춰도 먼저 실행된다. 초안은 패널 상태에 남는다(blur 처리 없음)
+      onPointerDownCapture={() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && isTypingTarget(active) && !viewportRef.current?.contains(active)) active.blur();
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endPan}
@@ -1870,8 +2016,8 @@ export function N5Viewport({
               버튼이 있는 두 컴포넌트 루트에만 pointer-events-auto를 다시
               켜서(n5-toolbar.tsx), 빈 영역은 클릭이 아래 canvas로 그대로
               통과하게 한다. */}
-          {/* workspace 좌상단 정보(Figma 「N3 섹션 상단」 1507:21672, x152 y46) */}
-          <JobMetaTags meta={jobMeta} testId="n5-job-meta" className="pointer-events-none absolute top-[46px] left-8 z-10" />
+          {/* workspace 좌상단 검사 기준(Figma 「N3 섹션 상단」 1507:21672, x152 y96 = 작업 영역 위 24) */}
+          <JobMetaTags meta={jobMeta} testId="n5-job-meta" className="pointer-events-none absolute top-6 left-8 z-10" />
           {isSnapDebug && <SnapDebugHud values={snapDebug} />}
           {isTypesetQa && viewMode === 'translated' && (
             <div
@@ -1939,24 +2085,28 @@ export function N5Viewport({
           {/* Figma 544:3168 「After」(1512:23333) — 캔버스 좌하단 독립 그룹. 캔버스 왼쪽 24px(viewport
               padding과 같은 값), 화면 아래 31px. viewport 기준이라 우측 검수 패널 폭과 무관하다.
               viewport의 pointer·pan·zoom 처리에는 연결하지 않는다. */}
-          <div data-testid="n5-undo-redo-wrap" className="absolute bottom-[31px] left-6 z-10">
-            {/* Figma에 실패 표현이 없어 섹션 저장 실패 안내와 같은 형식으로 버튼 위에 둔다 */}
-            {editSession.notice && (
-              <p
-                role="alert"
-                data-testid="n5-history-notice"
-                className="absolute bottom-[56px] left-0 w-[280px] rounded-[6px] border border-[#eaeaea] bg-white px-3 py-2 text-[11px] text-red-500"
-              >
-                {N5_SAVE_NOTICE_MESSAGES[editSession.notice]}
-              </p>
-            )}
-            <UndoRedoControls
-              canUndo={editSession.canUndo}
-              canRedo={editSession.canRedo}
-              onUndo={editSession.undo}
-              onRedo={editSession.redo}
-            />
-          </div>
+          {/* 일반 실행 취소·다시 실행(F-CFM-03 · 12월 범위 — lib/n5/release-scope.ts). 섹션 제외 뒤 [되돌리기]는 섹션 카드 쪽 동작이고,
+              그 자체도 이력의 한 단계다 */}
+          {isN5GeneralHistoryEnabled() && (
+            <div data-testid="n5-undo-redo-wrap" className="absolute bottom-[31px] left-6 z-10">
+              {/* Figma에 실패 표현이 없어 섹션 저장 실패 안내와 같은 형식으로 버튼 위에 둔다 */}
+              {editSession.notice && (
+                <p
+                  role="alert"
+                  data-testid="n5-history-notice"
+                  className="absolute bottom-[56px] left-0 w-[280px] rounded-[6px] border border-[#eaeaea] bg-white px-3 py-2 text-[11px] text-red-500"
+                >
+                  {N5_SAVE_NOTICE_MESSAGES[editSession.notice]}
+                </p>
+              )}
+              <UndoRedoControls
+                canUndo={editSession.canUndo}
+                canRedo={editSession.canRedo}
+                onUndo={editSession.undo}
+                onRedo={editSession.redo}
+              />
+            </div>
+          )}
 
           <div
             data-testid="n5-canvas"
@@ -1998,6 +2148,9 @@ export function N5Viewport({
               selectedSectionId={selectedSectionId}
               onSelectBlock={onSelectBlock}
               onSelectSection={onSelectSection}
+              productLabelsBySection={productLabelsBySection}
+              highlightedLabelSectionId={highlightedLabelSectionId}
+              onSelectProductLabel={onSelectProductLabel}
             />
             {/* 조정 UI는 「번역 후」 화면에만 있다(F-CFM-15). 「번역 전」은 선택 테두리·번호만 남는다 */}
             {viewMode === 'translated' && selectedBlockCanvasRect && selectedBlockBbox && selectedBlockId != null && selectedSection && (
@@ -2005,10 +2158,11 @@ export function N5Viewport({
                 key={selectedBlockId}
                 adjustable={serverBlocks.find((candidate) => candidate.id === selectedBlockId)?.editable === true}
                 bbox={selectedBlockBbox}
+                displayBbox={selectedBlockDisplayBbox ?? selectedBlockBbox}
                 section={selectedSection}
                 scale={preview.scale}
                 onResize={(next) => setBboxDraft(selectedBlockId, next)}
-                onResizeCommit={(before, after, manualHeight) => commitBoxEdit('box-resize', selectedBlockId, before, after, manualHeight)}
+                onResizeCommit={(before, after) => commitBoxEdit('box-resize', selectedBlockId, before, after)}
                 isEditLocked={isEditLocked}
                 onDragActiveChange={setLayoutDragging}
                 fontScale={baseFontScaleById(selectedBlockId)}
@@ -2017,8 +2171,12 @@ export function N5Viewport({
                     ? (box) => fitAutoHeight(selectedBlockForOverlap, box)?.box ?? null
                     : null
                 }
-                isManualHeight={editSession.manualHeightIds.has(selectedBlockId)}
                 autoHeightOverflow={selectedAutoFit?.overflow ?? false}
+                getMinResizeWidth={() =>
+                  selectedBlockForOverlap?.bbox && viewMode === 'translated'
+                    ? editSession.minResizeWidthOf(selectedBlockForOverlap, selectedBlockForOverlap.bbox)
+                    : null
+                }
                 onFontScaleChange={(direction) => {
                   const block = serverBlocks.find((candidate) => candidate.id === selectedBlockId);
                   if (block) editSession.changeFontScale(block, direction);

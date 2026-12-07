@@ -12,6 +12,10 @@ import { MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 // 「다른 탭」은 같은 Mock 서버 상태에 화면 캐시를 거치지 않는 직접 PATCH 로 흉내 낸다. 이전·더 큰 revision 의 /preview,
 // 입력 오류는 화면이 받는 응답을 테스트에서 바꿔 만든다(page.route 는 Service Worker 응답을 가로채지 못해 window.fetch 를 감싼다).
 // Mock 이다 — 실서버 검증이 아니다.
+//
+// 저장 대상(f078916 · PRD F-CFM-09): [저장하러 가기]는 [확인]하지 않은 번역문 초안을 저장하지 않는다 — 배치 초안만 저장한다.
+// 그래서 「이번 최종 저장의 revision 정합」(장벽 기대값 = 이번 저장 PATCH 응답)은 배치 초안(박스 이동)으로 검사하고,
+// 번역문은 필요할 때 [확인]으로 먼저 저장한다. 14(확인창 중 다른 탭 저장)는 결정 45(여러 탭의 확정 상태는 맞추지 않는다 — 다중 탭 기능은 범위 밖)를 따른다.
 // ─────────────────────────────────────────────────────────────────
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium 기준이다');
@@ -123,6 +127,34 @@ async function editDraft(page: Page, blockId: number, text: string) {
   await editor(page, blockId).fill(text);
 }
 
+/** 번역문을 [확인]으로 저장한다(PRD F-CFM-09 — [저장하러 가기]는 [확인]하지 않은 번역문 초안을 저장하지 않는다) */
+async function saveTranslation(page: Page, blockId: number, text: string) {
+  await editDraft(page, blockId, text);
+  await page.getByTestId(`n5-block-save-${blockId}`).click();
+  await expect.poll(async () => (await log(page)).some((entry) => entry.startsWith(`PATCH ok ${blockId}`)), { timeout: 20_000 }).toBe(true);
+  await expect(page.getByTestId(`n5-block-save-${blockId}`)).toHaveText('확인');
+  await expect(page.getByTestId(`n5-block-save-${blockId}`)).toBeDisabled();
+}
+
+/**
+ * 배치 초안 — 박스를 옮긴다(local 초안 · 아직 PATCH 없음). [저장하러 가기]가 이 초안을 PATCH 로 저장하고, 그 응답 revision 을
+ * 확정 장벽의 기대값으로 쓴다(n5-panel expectedSavedRef). 번역문 초안은 [저장하러 가기]가 저장하지 않으므로(PRD F-CFM-09)
+ * 「이번 최종 저장의 revision 정합」은 배치 초안으로 검사한다.
+ */
+async function moveBox(page: Page, blockId: number, dx = 20, dy = 10) {
+  const overlay = page.getByTestId(`n5-block-overlay-${blockId}`);
+  // 이미 선택된 block(예: 방금 [확인]한 칸)은 번호가 pointer-events-none 이라 누를 수 없다 — 선택돼 있지 않을 때만 번호로 고른다
+  if ((await overlay.getAttribute('aria-pressed')) !== 'true') await page.getByTestId(`n5-block-pin-${blockId}`).click();
+  await expect(overlay).toHaveAttribute('aria-pressed', 'true');
+  await overlay.scrollIntoViewIfNeeded();
+  const before = (await overlay.boundingBox())!;
+  await page.mouse.move(before.x + before.width * 0.4, before.y + before.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width * 0.4 + dx, before.y + before.height * 0.6 + dy, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await overlay.boundingBox())!.x - before.x)).not.toBe(0);
+}
+
 /** 다른 탭의 저장 — 화면 캐시·감싼 fetch 를 거치지 않고 같은 서버(Mock)에 PATCH 한다 */
 async function externalSave(page: Page, blockId: number, text: string) {
   return page.evaluate(
@@ -169,12 +201,21 @@ async function forceInput(page: Page, blockId: number, text: string) {
 test('1 — 같은 섹션 3 block: 확정 직전 /preview renderInput 이 세 PATCH 응답 revision 을 모두 담고 isCurrent', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page);
-  await editDraft(page, A, 'Revision A');
-  await editDraft(page, B, 'Revision B');
-  await editDraft(page, C, 'Revision C');
+  const before = new Map((await serverBlocks(page)).map((block) => [block.id, block]));
+  // 세 block 의 배치 초안 — [저장하러 가기]가 같은 섹션 PATCH 3회로 저장한다
+  await moveBox(page, A);
+  await moveBox(page, B);
+  await moveBox(page, C);
+  expect(Object.keys((await rec(page)).patchRevisions)).toEqual([]); // 조작만으로는 PATCH 가 없다
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
+  // 배치만 저장했다 — trans1 은 서버에 저장된 문장 그대로(초안을 끼워 보내지 않는다)
+  const after = new Map((await serverBlocks(page)).map((block) => [block.id, block]));
+  for (const id of [A, B, C]) {
+    expect(after.get(id)!.trans1).toBe(before.get(id)!.trans1);
+    expect(after.get(id)!.layoutAdjust?.box ?? null).not.toBeNull();
+  }
   const { patchRevisions, lastPreview } = await rec(page);
   const s501 = lastPreview!.sections.find((section) => section.id === 501)!;
   expect(s501.render!.isCurrent).toBe(true);
@@ -186,7 +227,7 @@ test('1 — 같은 섹션 3 block: 확정 직전 /preview renderInput 이 세 PA
 test('4 — 다른 탭 저장(내 PATCH 뒤 revision +1) → 미리보기가 current 여도 confirm 0 · N5 유지 · 그 칸 선택', async ({ page }) => {
   await open(page, { mockRender: 'supersede', mockRenderHold: '501' });
   await instrument(page);
-  await editDraft(page, A, 'Mine A');
+  await moveBox(page, A);
   await page.getByTestId('n5-confirm-button').click();
   await expect.poll(async () => (await log(page)).some((entry) => entry.startsWith(`PATCH ok ${A}`)), { timeout: 20_000 }).toBe(true);
   const mine = (await rec(page)).patchRevisions[String(A)];
@@ -200,19 +241,20 @@ test('4 — 다른 탭 저장(내 PATCH 뒤 revision +1) → 미리보기가 cur
   expect(await confirms(page)).toBe(0);
   await expect(page.getByTestId('n5-panel')).toBeVisible();
   await expect(page.getByTestId(`n5-block-row-${A}`)).toHaveAttribute('aria-pressed', 'true');
-  // 서버 최신값으로 덮어쓰거나 지우지 않고, 다른 탭 값이 서버 정본으로 보인다(내 초안은 이미 저장됐다)
+  // 서버 최신값으로 덮어쓰거나 지우지 않고, 다른 탭 값이 서버 정본으로 보인다(내 배치는 이미 저장됐다)
   await expect(editor(page, A)).toHaveValue('Other tab A');
   await page.waitForTimeout(1_000);
   expect(await confirms(page)).toBe(0);
   await expect(page.getByTestId('n5-confirm-button')).toBeEnabled();
 });
 
-test('5·6 — 저장 중(PATCH 대기) 번역 입력 · 박스 이동 · 배율 · 실행 취소가 시작되지 않고, 이미 있던 초안만 저장된 뒤 N6', async ({ page }) => {
+test('5·6 — 저장 중(PATCH 대기) 번역 입력 · 박스 이동 · 배율 · 실행 취소가 시작되지 않고, 이미 있던 배치 초안만 저장된 뒤 N6', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page, { holdBlock: A, preview: null });
-  await editDraft(page, A, 'Locked A');
-  await editDraft(page, B, 'Locked B');
   const before = new Map((await serverBlocks(page)).map((block) => [block.id, block]));
+  // [저장하러 가기]가 저장하는 것은 배치 초안이다(번역문 초안은 저장하지 않는다 — PRD F-CFM-09)
+  await moveBox(page, A);
+  await moveBox(page, B);
   await page.getByTestId('n5-confirm-button').click();
   await expect.poll(async () => (await log(page)).includes(`PATCH start ${A}`), { timeout: 20_000 }).toBe(true);
   await expect(page.getByTestId('n5-confirm-button')).toHaveText('저장하는 중…');
@@ -243,8 +285,10 @@ test('5·6 — 저장 중(PATCH 대기) 번역 입력 · 박스 이동 · 배율
   expect(patched).toEqual([A, B]);
   await expectN6(page);
   const after = new Map((await serverBlocks(page)).map((block) => [block.id, block]));
-  expect(after.get(A)!.trans1).toBe('Locked A');
-  expect(after.get(B)!.trans1).toBe('Locked B');
+  for (const id of [A, B]) {
+    expect(after.get(id)!.trans1).toBe(before.get(id)!.trans1);
+    expect(after.get(id)!.layoutAdjust?.box ?? null).not.toBeNull();
+  }
   // C 는 저장 중 시작된 어떤 수정도 남기지 않았다(서버 그대로 · local 초안이 남은 채 N6 로 가지 않았다)
   expect(after.get(C)!.trans1).toBe(before.get(C)!.trans1);
   expect(after.get(C)!.revision).toBe(before.get(C)!.revision);
@@ -254,12 +298,16 @@ test('5·6 — 저장 중(PATCH 대기) 번역 입력 · 박스 이동 · 배율
 test('7 — 빈 번역 저장: renderInput 에서 빠진 것을 정상 완료로 보고 상한 polling 없이 N6', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page);
-  await editDraft(page, A, '');
+  // 빈 번역은 [확인]으로 저장한다(서버 trans1 = '' · 그 섹션 재렌더 시작). [저장하러 가기]는 번역문 초안을 저장하지 않고(F-CFM-09),
+  // 빈 번역 block 의 배치 저장은 렌더 대상이 아니라 409 not_render_target 이므로 이 block 에 「이번 저장 기대 revision」은 생기지 않는다 —
+  // 앞선 [확인] 저장의 섹션 미리보기를 기다리고, A 가 renderInput 에서 빠진 것을 정상 완료로 보는지 본다.
+  // 기대 revision 이 있는 block 이 빠지는 판정(renderExpectation 'absent')은 scripts/verify-n5-confirm-preview-barrier.mjs 가 본다
+  await saveTranslation(page, A, '');
   const started = Date.now();
   await page.getByTestId('n5-confirm-button').click();
   const dialog = page.getByTestId('n5-review-dialog');
   await expect.poll(async () => (await confirms(page)) > 0 || (await dialog.isVisible()), { timeout: 30_000 }).toBe(true);
-  if (await dialog.isVisible()) await dialog.getByRole('button', { name: '확인하고 저장' }).click();
+  if (await dialog.isVisible()) await dialog.getByRole('button', { name: '저장하러 가기' }).click();
   await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
   expect(Date.now() - started).toBeLessThan(40_000);
   const { patchRevisions, lastPreview } = await rec(page);
@@ -274,7 +322,7 @@ test('7 — 빈 번역 저장: renderInput 에서 빠진 것을 정상 완료로
 test('9 — /preview 가 current 인데 아직 이전 revision 이면 기다렸다가 기대 revision 이 된 뒤 confirm', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page, { holdBlock: null, preview: { kind: 'lag', blockId: A, count: 6 } });
-  await editDraft(page, A, 'Lagging A');
+  await moveBox(page, A);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect.poll(() => confirms(page), { timeout: 40_000 }).toBe(1);
@@ -293,7 +341,7 @@ test('9 — /preview 가 current 인데 아직 이전 revision 이면 기다렸�
 test('10 — /preview renderInput 이 기대보다 큰 revision → 다른 저장으로 보고 confirm 0', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page, { holdBlock: null, preview: { kind: 'newer', blockId: A } });
-  await editDraft(page, A, 'Newer A');
+  await moveBox(page, A);
   await page.getByTestId('n5-confirm-button').click();
 
   await expect(page.getByTestId('n5-confirm-error')).toContainText('다른 곳에서 내용이 바뀌어', { timeout: 30_000 });
@@ -305,7 +353,8 @@ test('10 — /preview renderInput 이 기대보다 큰 revision → 다른 저�
 test('11 — inputError → 바로 멈춘다(confirm 0 · 무한 polling 없음)', async ({ page }) => {
   await open(page, { mockRender: 'supersede' });
   await instrument(page, { holdBlock: null, preview: { kind: 'input-error', sectionId: 501 } });
-  await editDraft(page, A, 'Input error A');
+  await moveBox(page, A);
+  const saved = await editor(page, A).inputValue();
   await page.getByTestId('n5-confirm-button').click();
 
   await expect(page.getByTestId('n5-confirm-error')).toContainText('미리보기를 다시 만들지 못한 칸', { timeout: 20_000 });
@@ -315,11 +364,11 @@ test('11 — inputError → 바로 멈춘다(confirm 0 · 무한 polling 없음)
   await page.waitForTimeout(6_000);
   expect((await log(page)).filter((entry) => entry === 'GET preview').length - gets).toBeLessThanOrEqual(1);
   expect(await confirms(page)).toBe(0);
-  await expect(editor(page, A)).toHaveValue('Input error A');
+  await expect(editor(page, A)).toHaveValue(saved); // 화면 값(서버 저장 문장)을 바꾸지 않는다
 });
 
-test('14 — 확인창이 열린 사이 다른 탭 저장 → [확인하고 저장]에서 다시 확인해 confirm 0', async ({ page }) => {
-  // 기본 fixture 는 확인 항목이 있어 장벽 통과 뒤 확인창이 열린다
+test('14 — 확인창이 열린 사이 다른 탭 저장(내 저장 대상 밖) → 결정 45: 여러 탭을 맞추지 않고 서버 정본으로 확정 · 내 미저장 초안은 저장하지 않는다', async ({ page }) => {
+  // 기본 fixture 는 확인 항목이 있어 장벽 통과 뒤 확인창이 열린다. A 의 「Dialog A」는 [확인]하지 않은 번역문 초안이다(확인창 항목 · 자동 저장 안 함)
   await open(page, { mockRender: 'supersede' }, null);
   await instrument(page);
   await editDraft(page, A, 'Dialog A');
@@ -328,12 +377,20 @@ test('14 — 확인창이 열린 사이 다른 탭 저장 → [확인하고 저�
   await expect(dialog).toBeVisible({ timeout: 30_000 });
   expect(await confirms(page)).toBe(0);
 
+  // 다른 탭이 같은 블록을 저장한다 — 이번 최종 저장의 PATCH 대상(배치 초안)이 아니라 revision 장벽의 기대값에 없다
   const other = await externalSave(page, A, 'Other tab during dialog');
   expect(other.status).toBe(200);
-  await dialog.getByRole('button', { name: '확인하고 저장' }).click();
+  await dialog.getByRole('button', { name: '저장하러 가기' }).click();
 
-  await expect(page.getByTestId('n5-confirm-error')).toContainText('다른 곳에서 내용이 바뀌어', { timeout: 20_000 });
-  await page.waitForTimeout(1_000);
-  expect(await confirms(page)).toBe(0);
-  await expect(page.getByTestId('n5-panel')).toBeVisible();
+  // 장벽은 그대로 돈다(다른 탭 저장으로 생긴 미리보기가 현재가 될 때까지 기다린 뒤) — 다른 탭 상태를 맞추는 별도 충돌 처리는 없다(결정 45)
+  await expect.poll(() => confirms(page), { timeout: 30_000 }).toBe(1);
+  await expect(page.getByTestId('n5-confirm-error')).toHaveCount(0);
+  // 내 미저장 초안은 PATCH 하지 않았다 — 서버 정본은 다른 탭이 저장한 값이다
+  expect((await log(page)).some((entry) => entry.startsWith(`PATCH ok ${A}`))).toBe(false);
+  const serverText = await page.evaluate(async (id) => {
+    const base = location.pathname.replace(/\/$/, '');
+    const blocks = (await (await fetch(`${base}/blocks`)).json()) as { id: number; trans1: string | null }[];
+    return blocks.find((b) => b.id === id)?.trans1 ?? null;
+  }, A);
+  expect(serverText).toBe('Other tab during dialog');
 });
