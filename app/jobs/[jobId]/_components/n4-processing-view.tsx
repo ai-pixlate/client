@@ -255,8 +255,12 @@ export function N4ProcessingView({
   // 마지막으로 관측한 시작 상태 — 시작 뒤 다시 미관측인 응답이 와도 준비 중 · 모든 묶음 대기로 돌아가지 않는다(렌더 중 state 조정 패턴)
   const [lastStarted, setLastStarted] = useState<ReturnType<typeof resolveN4Presentation> | null>(null);
   if (observed.activeGroup !== null && observed !== lastStarted && JSON.stringify(observed) !== JSON.stringify(lastStarted)) setLastStarted(observed);
-  // 새로고침 전에 이미 시작해 표시 % 가 오른 실행 — 준비 중 · 0% 로 되돌리지 않는다(시작 전에는 0 에서 오르지 않으므로 0 초과는 시작 뒤 값이다)
-  const [resumedStarted] = useState(() => (readDisplayedProgress(n4DisplayedProgressKey(jobId), Date.now())?.value ?? 0) > 0);
+  // 새로고침 전에 이미 시작한 실행 — 준비 중 · 0% 로 되돌리지 않는다. 시작 전에는 값 0 · 상한 0 으로만 저장되므로
+  // 값이 0 초과이거나(시작 뒤 오른 값) 상한이 0 초과이면(시작을 관측했지만 아직 첫 tick 전) 시작 뒤 값이다.
+  const [resumedStarted] = useState(() => {
+    const stored = readDisplayedProgress(n4DisplayedProgressKey(jobId), Date.now());
+    return stored !== null && (stored.value > 0 || stored.ceiling > DISPLAY_CEILING_NOT_STARTED);
+  });
   const { rows, activeGroup, captionStage } = observed.activeGroup === null && lastStarted ? lastStarted : observed;
   const started = activeGroup !== null || resumedStarted;
   const logStatus = captionStage ? LOG_STATUS_BY_N4_STAGE[captionStage] : started ? LOG_STATUS_UNOBSERVED : LOG_STATUS_NOT_STARTED;

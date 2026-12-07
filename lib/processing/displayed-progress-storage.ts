@@ -17,8 +17,9 @@ export interface StoredDisplayedProgress {
 }
 
 export const n2DisplayedProgressKey = (jobId: string | number) => `n2:v1:${jobId}`;
-// v2 키를 그대로 쓴다 — 이전 형식({stageKey, maxShown})은 아래 검사에서 버려진다.
-export const n4DisplayedProgressKey = (jobId: string | number) => `n4:v2:${jobId}`;
+// v3 — v2 까지는 실제 시작 전에도 표시 % 가 먼저 올랐다(최대 39). 그 값이 남아 있으면 N4 가 「시작 뒤 값」으로
+// 오인하므로(n4-processing-view.tsx resumedStarted) v2 값은 이전하지 않고 읽지 않는다. v1 형식은 원래 검사에서 버려진다.
+export const n4DisplayedProgressKey = (jobId: string | number) => `n4:v3:${jobId}`;
 
 const storageKeyOf = (persistKey: string) => `${STORAGE_PREFIX}${persistKey}`;
 
