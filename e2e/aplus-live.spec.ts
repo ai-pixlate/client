@@ -139,6 +139,10 @@ test('3. N1 A+ 선택 → N5 A+ 모듈 검수: 조회 · 문구 저장 · 모듈
   await page.getByTestId('aplus-live-module-exclude-2').click();
   expect((await modPatch).postDataJSON()).toEqual({ action: 'exclude', revision: 0 });
   await expect(page.getByTestId('aplus-live-module-excluded-2')).toContainText('저장 시 제외됩니다');
+  // 원본 규격 N5 와 같은 되돌리기 모달(Figma 2132:144865) — 제목 Medium 18 −0.54
+  const excludedTitle = page.getByTestId('aplus-live-module-excluded-2').getByText('저장 시 제외됩니다', { exact: true });
+  await expect(excludedTitle).toHaveCSS('font-size', '18px');
+  await expect(excludedTitle).toHaveCSS('font-weight', '500');
   await expect(page.getByTestId('aplus-review-ui-layer-2')).toHaveCount(0);
   await expect(page.getByTestId('aplus-review-group-2')).toHaveAttribute('data-excluded', 'true');
   // 되돌리기

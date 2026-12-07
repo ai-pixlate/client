@@ -950,7 +950,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                             style={{ backgroundColor: 'rgba(112, 112, 112, 0.24)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
                           >
                             <div className="flex w-max flex-col items-stretch gap-3 rounded-[4px] bg-white px-7 pt-4 pb-3 leading-[normal]">
-                              <p className="text-center text-[20px] font-semibold tracking-[-0.4px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
+                              <p className="text-center text-[18px] font-medium tracking-[-0.54px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
                               <button
                                 type="button"
                                 data-testid={`aplus-live-module-restore-${r.review.slot}`}
