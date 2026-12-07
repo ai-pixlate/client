@@ -9,6 +9,7 @@ import {
   areAllSectionsExcluded,
   buildAcknowledgedWarnings,
   getSignalRows,
+  isLlmUncheckable,
   getTranslationFailure,
   getBlockSourceState,
   isBlockOverflowing,
@@ -23,6 +24,7 @@ import {
 } from '@/lib/n5/adapter';
 import type { BlockTaskFailures, BlockViewModel, PreviewSectionViewModel, RetryTarget, SectionStatusViewModel } from '@/lib/n5/adapter';
 import { PanelSectionStatus, SignalRows } from './n5-section-status';
+import { TranslationBasisContent } from './translation-basis-content';
 import { TaskRetryButton } from './n5-task-retry';
 import {
   groupExpectedBySection,
@@ -33,6 +35,7 @@ import {
   type ConfirmSaveBarrierResult,
   type ExpectedSavedBlock,
 } from '@/lib/n5/confirm-preview-barrier';
+import type { TranslationBasisView } from '@/lib/n5/translation-basis';
 import { type N5FitView, n5FitDisplay } from '@/lib/n5/fit-judgement';
 import { buildN5ReviewIssues, formatN5ReviewIssueLocation, groupN5ReviewIssues, type N5ReviewIssue, type N5ReviewIssueKind } from '@/lib/n5/review-issues';
 
@@ -223,41 +226,39 @@ function SourceField({ text, isDisabled = false }: { text: string; isDisabled?: 
 }
 
 /**
- * 번역근거 — Figma(903:7265/7274-7276): 제목과 내용 박스는 번역문 모드에서 항상 보인다. 번역근거 전용 API 필드가
- * 없어 지어낸 문구를 넣지 않고 "—"로 둔다. 번역이 생성되지 않은 block만 Figma 1244:8238 문구를 보여 준다.
+ * 번역근거 — Figma(903:7265/7274-7276): 제목과 내용 박스는 번역문 모드에서 항상 보인다. 근거가 없으면 지어낸 문구를 넣지 않고
+ * "—"로 둔다. 서버 상태가 not_applicable 이면 검사 신호와 관계없이 번역 실패 안내(Figma 1244:8238)를 보인다.
+ * 서버 근거 값이 없을 때만 번역 실패 · 인식 실패 신호로 안내 문구를 정한다(translation-basis-content.tsx).
  * 번역근거는 처음 그렇게 번역한 이유(읽기 전용)다 — 사용자가 번역문을 고쳐도 바꾸지 않는다(PM 11-30 N5 9차 14번).
- * 사용자 수정 여부는 번호 행 오른쪽 「사용자 수정」으로 따로 보인다(Figma 1898:36696). 최초 번역근거 연결은 BE 계약 대기.
+ * 사용자 수정 여부는 번호 행 오른쪽 「사용자 수정」으로 따로 보인다(Figma 1898:36696).
+ * evidence 는 BlockViewModel.translationEvidence(lib/n5/translation-basis.ts — 실제 API 연결은 배포 후보 브랜치에서 켠다).
+ * 규제 검사 근거(signals[])는 번호 아래 규제 행(SignalRows)이 보이므로 여기에 넣지 않는다.
  */
 function EvidenceSection({
+  evidence,
   translationFailed,
   recognitionFailed = false,
   isDisabled = false,
 }: {
+  /** 최초 번역근거 — null 이면 「—」 */
+  evidence: TranslationBasisView;
   translationFailed: boolean;
   /** 인식 실패 블록 — 번역 근거가 없다(PRD v3.6.4 「번역 실패 · 인식 실패 블록의 근거는 근거 없음만」) */
   recognitionFailed?: boolean;
   isDisabled?: boolean;
 }) {
-  const text = translationFailed
-    ? '번역문이 생성되지 않아 번역 근거가 없습니다.'
-    : recognitionFailed
-      ? '원문을 읽지 못해 번역 근거가 없습니다.'
-      : null;
   return (
     <div
       data-testid="n5-block-evidence-card"
       className={`flex flex-col gap-1 rounded-[6px] border border-[#eaeaea] px-5 py-4 leading-[normal] ${isDisabled ? 'bg-[#f5f5f5]' : 'bg-white'}`}
     >
       <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">번역근거</p>
-      {text ? (
-        <p data-testid="n5-block-evidence" className={`text-[14px] tracking-[-0.01em] ${isDisabled ? 'text-[#999]' : 'text-[#707070]'}`}>
-          {text}
-        </p>
-      ) : (
-        <p data-testid="n5-block-evidence" className="text-[14px] tracking-[-0.01em] text-[#999]">
-          —
-        </p>
-      )}
+      <TranslationBasisContent
+        basis={evidence}
+        testId="n5-block-evidence"
+        failure={translationFailed ? 'translation' : recognitionFailed ? 'recognition' : null}
+        muted={isDisabled}
+      />
     </div>
   );
 }
@@ -444,8 +445,10 @@ function TranslationEditor({
   // 저장 중([확인] → 저장 중…)에는 내지 않는다. 저장 실패(오류 문구 · 409 충돌)에는 입력을 남긴 채 함께 보인다
   // (PRD v3.6.6 F-CFM-02 「번역문 저장이 실패하면 칸에 입력한 글자를 남긴 채 「저장하지 않은 수정」으로 두고 실패를 안내한다」)
   const showUnsaved = isDirty && !isSaving;
+  // 「⚠ 검사하지 못했습니다」 — 규칙 검사 실패 · LLM 판정 실패(llmCheck failed) · LLM 판정 불가(근거 · 문맥 부족). 같은 블록이면 한 번만
+  const verifyFailedAny = taskFailures.verifyFailed || taskFailures.llmVerifyFailed || block.badges.some(isLlmUncheckable);
   // 지금 보이는 검사 결과(금지 표현 등 signal·검사 실패)는 입력 중인 초안이 아니라 마지막 저장값의 서버 결과다 — 그 기준을 함께 알린다
-  const hasServerChecks = taskFailures.verifyFailed || getSignalRows(block.badges).length > 0;
+  const hasServerChecks = verifyFailedAny || getSignalRows(block.badges).length > 0;
   // 인식 실패(empty_block + 원문 없음) — 원문이 없어 번역문 칸에 입력할 수 없다(PL-26). 섹션 제외로 정리한다
   const recognitionFailed = getBlockSourceState(block)?.kind === 'recognition-failed';
   // 조판 상태는 마지막 서버 결과다 — 입력 중에는 바꾸지 않고 [확인] 저장 뒤 새 결과가 오면 바뀐다
@@ -461,8 +464,10 @@ function TranslationEditor({
   const autoAdjusted = fitDisplay === 'shrunk';
   // 일반 넘침(박스 안에서 글이 넘침)은 셀 상태로 보이지 않는다(팀 QA 결정 · 2961d7a · PM 12-02 #52 리뷰로 재확인 — PRD v3.6.7 에서 정리).
   // 넘침 값(overflowing)은 그대로 둔다 — 서버 overflow 처리 · 글자 축소 안내 판단 · 확정 확인 정책은 바꾸지 않는다
+  // 「확인 중」 — 규칙 check · LLM llmCheck 중 하나라도 진행 중(두 상태는 독립 — inputKey 를 비교하지 않는다). 같은 블록이면 한 번만
+  const checkInProgressAny = taskFailures.checkState === 'in_progress' || taskFailures.llmCheckState === 'in_progress';
   const hasFailureMessage =
-    translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || imageBoundary || overlapping;
+    translationFailure != null || recognitionFailed || verifyFailedAny || previewFailure != null || imageBoundary || overlapping;
   const isReadOnly = editSession.isFinalizing || isSectionExcluded || recognitionFailed;
 
   // 배치(위치 · 폭 · 글자 크기)만 바꾼 경우에도 [확인]으로 저장한다(12-07 Job 107 — 경계 이탈로 [저장하러 가기]가 꺼져 있으면
@@ -554,7 +559,7 @@ function TranslationEditor({
               <div data-testid={`n5-block-failures-${block.id}`} className="flex flex-col gap-1">
                 {translationFailure && <CellFailureMessage kind="translate" />}
                 {recognitionFailed && <CellFailureMessage kind="recognition" />}
-                {taskFailures.verifyFailed && <CellFailureMessage kind="verify" />}
+                {verifyFailedAny && <CellFailureMessage kind="verify" />}
                 {previewFailure && (
                   <>
                     <CellFailureMessage kind="preview" />
@@ -570,7 +575,7 @@ function TranslationEditor({
             )}
             {/* 자리 맞춤 판정 중(Figma 1702:11510 「확인 중」) — 이 블록 섹션의 새 입력 렌더 · 측정이 끝날 때까지. 이전 판정 표시는 그대로 둔다.
                 규칙 검사 진행(아래 같은 모양)과 같은 블록이면 한 번만 보인다 */}
-            {fitJudging && taskFailures.checkState !== 'in_progress' && (
+            {fitJudging && !checkInProgressAny && (
               <span
                 role="status"
                 data-testid={`n5-block-fit-judging-${block.id}`}
@@ -585,7 +590,7 @@ function TranslationEditor({
             )}
             {isRerendering && isTranslationRerender && <span className="text-[12px] leading-[normal] text-[#999]">재렌더링 중…</span>}
             {/* 규칙 검사 진행(BlockCheck) — Figma 1702:11510 「확인 중」(회색 · 원형 진행). 실패는 위 「검사하지 못했습니다」 */}
-            {taskFailures.checkState === 'in_progress' && (
+            {checkInProgressAny && (
               <span
                 data-testid={`n5-block-check-${block.id}`}
                 data-check-state="in_progress"
@@ -595,7 +600,7 @@ function TranslationEditor({
                 확인 중
               </span>
             )}
-            {(taskFailures.checkState === 'missing' || taskFailures.checkState === 'outdated') && (
+            {!checkInProgressAny && (taskFailures.checkState === 'missing' || taskFailures.checkState === 'outdated') && (
               <span data-testid={`n5-block-check-${block.id}`} data-check-state={taskFailures.checkState} className="text-[12px] leading-[normal] text-[#999]">
                 검사 준비 중
               </span>
@@ -862,6 +867,7 @@ function BlockRow({
               check={sourceState?.kind === 'check' ? { reason: sourceState.reason } : null}
             />
             <EvidenceSection
+              evidence={block.translationEvidence}
               translationFailed={getTranslationFailure(block.badges) != null}
               recognitionFailed={sourceState?.kind === 'recognition-failed'}
               isDisabled={isSectionExcluded}
@@ -900,7 +906,7 @@ function groupBlocksBySection(
     );
 }
 
-const NO_TASK_FAILURES: BlockTaskFailures = { verifyFailed: false, checkState: null };
+const NO_TASK_FAILURES: BlockTaskFailures = { verifyFailed: false, checkState: null, llmCheckState: null, llmVerifyFailed: false };
 
 /**
  * 패널 자동 이동 요청(n5-view.tsx 소유) — selection 값과 별개인 일회성 이벤트다. seq 가 바뀔 때만 한 번 처리한다.
@@ -1060,11 +1066,13 @@ export function N5Panel({
     setReviewReturned(true);
   }, []);
   // 포함 섹션 블록의 규칙 검사가 진행 중(check.state=in_progress)이면 확정하지 않는다(confirmReview 「규칙 검사 연결」 — 버튼 비활성).
+  // LLM 규제 판정 진행 중(llmCheck.state=in_progress)도 같은 FE 정책으로 막는다(합의 FE 12-03 — 서버는 llmCheck 로 확정을 거절하지 않는다).
   // missing·outdated 는 버튼을 막지 않는다 — 확정 요청이 서버의 보조 복구 경로다(409 check_not_settled 로 답한다)
   const includedSectionIds = new Set(sections.filter((section) => section.bucket !== 'exclude').map((section) => section.id));
-  const checkingBlocks = blocks.filter(
-    (block) => includedSectionIds.has(block.sectionId) && blockTaskFailuresById.get(block.id)?.checkState === 'in_progress',
-  );
+  const checkingBlocks = blocks.filter((block) => {
+    const failures = blockTaskFailuresById.get(block.id);
+    return includedSectionIds.has(block.sectionId) && (failures?.checkState === 'in_progress' || failures?.llmCheckState === 'in_progress');
+  });
   const isCheckInProgress = checkingBlocks.length > 0;
   // 자리 맞춤 판정(F-CFM-09 ⑪⑫ · PM 2026-12-01) — 포함 섹션의 최신 입력 판정이 진행 중이면 비활성. 마지막 완료 판정에 이미지 경계 이탈이
   // 남은 블록이 있으면 확인으로도 넘길 수 없다. 완료 판정이 한 번도 없는 블록은 막지 않는다. 겹침 확인 항목은 문구 확정(PM · Figma) 뒤 연결한다

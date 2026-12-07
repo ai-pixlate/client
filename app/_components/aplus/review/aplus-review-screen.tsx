@@ -39,6 +39,7 @@ import { aplusReviewKeyOf, buildAplusPublicReviewModel, parseAplusApiMock } from
 import { getSignalLabel } from '@/lib/api/labels';
 import type { ApiReviewSignal, ApiSignalCode } from '@/lib/api/n5-schema';
 import { type SignalBadge, toSignalBadges } from '@/lib/n5/adapter';
+import { TranslationBasisContent } from '@/app/jobs/[jobId]/_components/n5/translation-basis-content';
 import type { ResizeHandle } from '@/lib/n5/layout-edit';
 import type { N5ViewMode } from '@/lib/n5/viewport';
 
@@ -87,13 +88,24 @@ const CHECK_LABEL: Record<string, string> = {
   outdated: '이전 입력 기준 결과 · 최신 아님',
 };
 
-/** /blocks 의 실제 블록 → 원문 카드 표시값(없는 값은 null 그대로 — 지어내지 않는다) */
+/**
+ * /blocks 의 실제 블록 → 원문 카드 표시값(없는 값은 null 그대로 — 지어내지 않는다).
+ * 번역근거 = 출처 TextBlock 의 최초 번역근거(lib/n5/adapter.ts translationEvidenceOf → translationBasis). 칸 합산 근거(AplusTextSlot)와 섞지 않는다.
+ * signals[] 의 reason · basisArticle · evidenceUrl 은 규제 검사 근거라 번역근거 자리에 넣지 않는다(번역문 칸 SignalRows 가 보인다).
+ */
 export function linkedSourceDetail(linked: NonNullable<AplusReviewField['sources'][number]['linked']>): AplusDevSourceDetail {
-  const ev = linked.signals.find((sg) => sg.reason || sg.basisArticle || sg.evidenceUrl) ?? null;
   return {
     sourceText: linked.sourceKo,
     firstTranslation: linked.trans1,
-    evidence: ev ? { reason: ev.reason, basisArticle: ev.basisArticle, evidenceUrl: ev.evidenceUrl } : null,
+    evidence: null,
+    translationBasis: linked.translationEvidence,
+    // 출처 블록 번역 실패 · 인식 실패(empty_block + 원문 없음 — lib/n5/adapter.ts getBlockSourceState 와 같은 기준).
+    // 원본 규격 N5 와 같이 서버 근거 값이 없을 때만 안내 문구를 정한다
+    basisFailure: linked.signals.some((sg) => sg.code === 'translation_failed')
+      ? 'translation'
+      : linked.signals.some((sg) => sg.code === 'empty_block') && (linked.sourceKo ?? '').trim() === ''
+        ? 'recognition'
+        : null,
     sourceSignals: linked.signals.map((sg) => ({ label: getSignalLabel(sg.code as ApiSignalCode), reason: sg.reason, regulationVerdict: null })),
   };
 }
@@ -477,8 +489,19 @@ export function SourceCard({
           <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">1차 번역</p>
           <p className={`text-[14px] tracking-[-0.01em] ${detail?.firstTranslation ? 'text-[#707070]' : 'text-[#999]'}`}>{detail?.firstTranslation ?? '데이터 미확보'}</p>
           <p className="mt-2 text-[12px] font-light tracking-[-0.04em] text-[#999]">번역근거</p>
-          {detail?.evidence?.reason ? <p className="text-[14px] tracking-[-0.01em] text-[#171717]">{detail.evidence.reason}</p> : <p className="text-[14px] text-[#999]">데이터 미확보</p>}
-          {(detail?.evidence?.basisArticle || href) && (
+          {/* 실제 출처 블록 — 원본 규격 N5 번역근거와 같은 표시(lib/n5/translation-basis.ts). 근거가 없으면 「—」(지어내지 않는다) */}
+          {detail?.translationBasis !== undefined ? (
+            <TranslationBasisContent
+              basis={detail.translationBasis}
+              testId={`aplus-review-evidence-${fieldKey}-${index}`}
+              failure={detail.basisFailure ?? null}
+            />
+          ) : detail?.evidence?.reason ? (
+            <p className="text-[14px] tracking-[-0.01em] text-[#171717]">{detail.evidence.reason}</p>
+          ) : (
+            <p data-testid={`aplus-review-evidence-empty-${fieldKey}-${index}`} className="text-[14px] text-[#999]">—</p>
+          )}
+          {detail?.translationBasis === undefined && (detail?.evidence?.basisArticle || href) && (
             <p className="text-[12px] font-light tracking-[-0.04em] text-[#999]">
               {detail?.evidence?.basisArticle}
               {href && (
@@ -546,7 +569,7 @@ function FieldRow({
   // 공개 응답: 넘침은 서버 render.result.overflow[textSlotId] · 개발 fixture: FE 측정 진단
   const overflow = server ? server.overflow === true : diags.some((d) => d.code === 'text_overflow' || d.code === 'module_boundary');
   // 공개 응답: 칸 signals 는 check.state=settled 일 때만 최신 검사 결과로 보인다
-  const signals = server ? (server.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[]) : []) : (annotation?.translationSignals ?? []).map(toDevBadge);
+  const signals = server ? (server.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[], { ruleOnly: true }) : []) : (annotation?.translationSignals ?? []).map(toDevBadge);
   return (
     <li ref={registerRow} data-testid={`aplus-review-field-${field.key}`} data-selected={selected || undefined} className="relative flex scroll-mt-12 scroll-mb-[72px] flex-col gap-1">
       <div className="mb-1 flex items-center justify-between">
@@ -666,7 +689,7 @@ function FieldRow({
 
 /** 개발용 규제 표시 데이터 → 섹션 방식과 같은 배지 데이터 */
 function toDevBadge(s: AplusDevSignal): SignalBadge {
-  return { code: 'prohibited_expression', label: s.label, reason: s.reason, basisArticle: null, evidenceUrl: null, taskId: null, retryable: null, regulationVerdict: s.regulationVerdict };
+  return { code: 'prohibited_expression', label: s.label, reason: s.reason, basisArticle: null, evidenceUrl: null, taskId: null, retryable: null, regulationVerdict: s.regulationVerdict, judgment: null, undeterminedReason: null, judgmentReason: null, unverifiedConditions: [] };
 }
 
 type ReviewSource =

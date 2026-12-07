@@ -49,6 +49,9 @@ function VerdictBadge({ label }: { label: string }) {
  * 다시 시도 버튼(Figma Button h24). API-JOB-06(/tasks/{taskId}/retry)의 공개 계약은 x-screen이 N2·N4라 N5에서 호출할 수
  * 있다고 단정할 수 없다 — BE 계약이 확인될 때까지 비활성으로 두고 요청을 보내지 않는다.
  */
+/** 미확인 조건 머리말 — 계약 설명(「확인할 조건 목록」)을 따른 임시 문구. PM 최종 문구가 오면 여기만 바꾼다 */
+const UNVERIFIED_CONDITIONS_LABEL = '확인할 조건';
+
 export function SignalRows({ badges, testIdPrefix }: { badges: SignalBadge[]; testIdPrefix: string }) {
   if (badges.length === 0) return null;
   return (
@@ -65,7 +68,9 @@ export function SignalRows({ badges, testIdPrefix }: { badges: SignalBadge[]; te
             className="flex items-start gap-2"
           >
             <StatusTag tone={tone} fixedWidth>{badge.label}</StatusTag>
-            {/* 사유가 없어도 서버가 준 조문·근거 주소가 있으면 그 근거만 보인다(문장을 지어내지 않는다) */}
+            {(badge.reason || badge.basisArticle || evidenceHref || badge.judgmentReason || badge.unverifiedConditions.length > 0) && (
+            <div className="flex min-w-0 flex-1 flex-col">
+            {/* 규칙 사유(reason) — 사유가 없어도 서버가 준 조문·근거 주소가 있으면 그 근거만 보인다(문장을 지어내지 않는다) */}
             {(badge.reason || badge.basisArticle || evidenceHref) && (
               <p className={`min-w-0 flex-1 py-1.5 break-keep text-[12px] leading-[normal] font-light [overflow-wrap:anywhere] ${TONE_REASON_CLASS[tone]}`}>
                 {badge.reason}
@@ -88,6 +93,28 @@ export function SignalRows({ badges, testIdPrefix }: { badges: SignalBadge[]; te
                   </>
                 )}
               </p>
+            )}
+            {/* LLM 판단 이유(judgmentReason) — 규칙 사유와 따로 한 줄. 출처(규칙 · LLM) 라벨은 붙이지 않는다(BE 12-08 확정 계약) */}
+            {badge.judgmentReason && (
+              <p
+                data-testid={`${testIdPrefix}-${badge.code}-judgment-reason`}
+                className={`min-w-0 py-1.5 break-keep text-[12px] leading-[normal] font-light [overflow-wrap:anywhere] ${TONE_REASON_CLASS[tone]}`}
+              >
+                {badge.judgmentReason}
+              </p>
+            )}
+            {/* 미확인 조건(unverifiedConditions) — 판단 이유와 따로. 빈 배열이면 숨긴다. 서버 순서 그대로 */}
+            {badge.unverifiedConditions.length > 0 && (
+              <div data-testid={`${testIdPrefix}-${badge.code}-conditions`} className="flex flex-col gap-0.5 py-1.5 text-[12px] leading-[normal] font-light text-[#707070]">
+                <span>{UNVERIFIED_CONDITIONS_LABEL}</span>
+                <ul className="flex list-disc flex-col gap-0.5 pl-4 break-keep [overflow-wrap:anywhere]">
+                  {badge.unverifiedConditions.map((condition, ci) => (
+                    <li key={`${ci}-${condition}`}>{condition}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            </div>
             )}
           </div>
         );

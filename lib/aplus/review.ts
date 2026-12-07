@@ -16,6 +16,7 @@ import type { AplusModuleValue, AplusPlanValue, AplusTextValue } from './plan-ad
 import { type AplusSpec, aplusRequirements, getAplusTemplate } from './spec.ts';
 import type { AplusBox, AplusImageResolver, AplusRenderModel, AplusTextElement } from './layout.ts';
 import type { AplusCheckState, AplusPublicId, AplusPublicSignal } from './public-response.ts';
+import type { TranslationBasisView } from '../n5/translation-basis.ts';
 import {
   N5_FONT_SCALE_STEP,
   canDecreaseScale,
@@ -49,7 +50,7 @@ export interface AplusReviewSource {
   /** 공개 응답 · missing 일 때 — /blocks 를 받지 않았는가, 받았는데 그 블록이 없는가 */
   missingReason?: 'blocks-not-loaded' | 'not-in-blocks';
   /** 공개 응답 · linked — /blocks 의 실제 원문·1차 번역·블록 신호(지어내지 않음 · 없으면 null) */
-  linked?: { sourceKo: string | null; trans1: string | null; revision: number | null; signals: AplusPublicSignal[] };
+  linked?: { sourceKo: string | null; trans1: string | null; revision: number | null; signals: AplusPublicSignal[]; /** 출처 TextBlock 의 최초 번역근거(lib/n5/adapter.ts translationEvidenceOf) — 칸 합산 근거와 섞지 않는다 */ translationEvidence: TranslationBasisView };
 }
 
 /** 공개 응답 칸의 서버 값 — 화면 표시용. FE 가 상태를 확정하거나 바꾸지 않는다 */
