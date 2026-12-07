@@ -1431,14 +1431,31 @@ function N1Form({ restored }: { restored: RestoredN1 | null }) {
                   <p className="text-[18px] leading-[normal] font-medium tracking-[-0.03em] text-[#171717]">
                     이미지 안에 여러 내용이 이어져 있나요?
                   </p>
-                  <div
-                    role="switch"
-                    aria-checked={false}
-                    aria-disabled="true"
-                    title="9월 MVP는 다중 섹션 이미지 유형만 지원합니다."
-                    className="flex h-5 w-9 shrink-0 cursor-not-allowed items-center rounded-full border border-[#eaeaea] bg-[#eaeaea] p-0.5"
-                  >
-                    <div className="size-4 rounded-full bg-white shadow-sm" />
+                  {/* 미지원 안내 — [다음] 막힘 안내와 같은 말풍선(Figma 1090:10048 패턴 · TooltipArrow)을 hover·키보드 초점에 보인다.
+                      이전의 브라우저 기본 title 은 늦게·작게 떠 안내로 알아보기 어려웠다(PM 12-07). 값은 바꿀 수 없고 다중 섹션으로 분석한다 */}
+                  <div className="group relative flex shrink-0">
+                    <div
+                      role="switch"
+                      tabIndex={0}
+                      aria-checked={false}
+                      aria-disabled="true"
+                      aria-label="이미지 안에 여러 내용이 이어져 있나요?"
+                      aria-describedby="n1-image-type-tooltip"
+                      data-testid="n1-image-type-switch"
+                      className="flex h-5 w-9 shrink-0 cursor-not-allowed items-center rounded-full border border-[#eaeaea] bg-[#eaeaea] p-0.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#ff6a38]"
+                    >
+                      <div className="size-4 rounded-full bg-white shadow-sm" />
+                    </div>
+                    <div
+                      id="n1-image-type-tooltip"
+                      role="tooltip"
+                      data-testid="n1-image-type-tooltip"
+                      className="invisible absolute bottom-[calc(100%+8px)] left-1/2 z-10 flex w-[220px] -translate-x-1/2 flex-col items-center gap-1 rounded-[8px] break-keep border border-[#ff6a38] bg-white px-4 py-2.5 text-center text-[12px] leading-[normal] font-light tracking-[-0.04em] text-[#ff6a38] group-focus-within:visible group-hover:visible"
+                    >
+                      <p>아직 지원하지 않는 기능입니다.</p>
+                      <p>지금은 여러 내용이 이어진 이미지로 분석합니다.</p>
+                      <TooltipArrow className="left-1/2 -translate-x-1/2" />
+                    </div>
                   </div>
                   <span className="self-start text-[18px] leading-[normal] font-medium tracking-[-0.03em] text-[#ff6a38]">*</span>
                 </div>

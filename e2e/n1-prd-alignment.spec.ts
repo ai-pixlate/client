@@ -582,3 +582,30 @@ test('작은 viewport(1440×800)에서도 패널은 스크롤되고 동의·다�
   await expect(keyword).toBeInViewport();
   await page.screenshot({ path: test.info().outputPath('n1-1440x800.png') });
 });
+
+test('미지원 「이미지 안에 여러 내용이 이어져 있나요?」 토글 — hover·키보드 초점에 기존 말풍선으로 미지원 안내, 값은 바뀌지 않는다', async ({ page }) => {
+  const toggle = page.getByTestId('n1-image-type-switch');
+  const tooltip = page.getByTestId('n1-image-type-tooltip');
+  await expect(toggle).toHaveAttribute('aria-disabled', 'true');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(tooltip).toBeHidden();
+  await toggle.hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText('아직 지원하지 않는 기능입니다.지금은 여러 내용이 이어진 이미지로 분석합니다.');
+  await expect(tooltip).toHaveCSS('border-color', 'rgb(255, 106, 56)');
+  // 말풍선이 패널 밖으로 잘리지 않는다
+  const panel = (await page.getByTestId('n1-input-panel').boundingBox())!;
+  const tip = (await tooltip.boundingBox())!;
+  expect(tip.x).toBeGreaterThanOrEqual(panel.x);
+  expect(tip.x + tip.width).toBeLessThanOrEqual(panel.x + panel.width);
+  expect(tip.y).toBeGreaterThanOrEqual(panel.y);
+  await toggle.click({ force: true });
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  // 누른 뒤에는 초점이 남아 안내가 계속 보인다 — 초점과 포인터가 모두 떠나면 숨는다
+  await toggle.blur();
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+  await toggle.focus();
+  await expect(tooltip).toBeVisible();
+  await expect(toggle).toHaveAccessibleDescription(/아직 지원하지 않는 기능입니다/);
+});
