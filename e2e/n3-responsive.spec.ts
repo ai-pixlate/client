@@ -293,3 +293,34 @@ test('짧은 이미지는 스크롤바 자리를 두지 않아 폭 404 를 그�
   const crop = (await column.locator('img').locator('..').boundingBox())!;
   near(crop.width, 404, 'crop width');
 });
+
+test('판정 상세 — 상태 칩 · 판정 배지 · 「걸린 판정이 없어요」가 제목과 같은 왼쪽 세로 기준선이다', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openN3(page, {}, 'n3-card-variants');
+  const titleX = (await box(page, 'n3-detail-title')).x;
+  const cards = page.locator('[data-testid^="n3-section-card-"]');
+  let checkedChip = false;
+  let checkedBadge = false;
+  for (let i = 0; i < (await cards.count()); i++) {
+    await cards.nth(i).click({ position: { x: 300, y: 40 } });
+    await page.waitForTimeout(200);
+    const flow = page.getByTestId('n3-detail-flow');
+    const chip = page.locator('[data-testid="n3-detail-chip"], [data-testid="n3-verdict-judge-failed"]');
+    if (await chip.count()) {
+      near((await chip.first().boundingBox())!.x, titleX, `card ${i} chip x`);
+      checkedChip = true;
+    }
+    const badges = flow.locator('.rounded-\\[6px\\]');
+    for (let k = 0; k < (await badges.count()); k++) {
+      near((await badges.nth(k).boundingBox())!.x, titleX, `card ${i} badge ${k} x`);
+      checkedBadge = true;
+    }
+    const empty = page.getByTestId('n3-verdict-empty');
+    if (await empty.count()) near((await empty.boundingBox())!.x, titleX, `card ${i} empty x`);
+  }
+  expect(checkedChip && checkedBadge).toBe(true);
+  // 버튼은 Figma 자리(본문 pl8 · 폭 384) 그대로다
+  const action = await box(page, 'n3-detail-action');
+  near(action.x - titleX, 8, 'action inset');
+  near(action.width, 384, 'action width');
+});

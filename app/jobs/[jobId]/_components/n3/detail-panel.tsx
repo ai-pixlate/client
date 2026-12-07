@@ -80,8 +80,10 @@ export function DetailPanel({
         </div>
       )}
 
-      {/* Figma 1759:11545 — 제목 아래 12, 판정 목록(gap 12)은 내부 스크롤, [그래도 번역하기]는 아래에 고정 */}
-      <div className={`flex min-h-0 flex-1 flex-col pr-3 pb-3 pl-2 ${state.chip ? 'pt-3' : 'mt-3 pt-3'}`}>
+      {/* Figma 1759:11545 — 제목 아래 12, 판정 목록(gap 12)은 내부 스크롤, [그래도 번역하기]는 아래에 고정.
+          PM 12-07 — 상태 칩(번역 예정 등) · 판정 배지(규제 표현 등) · 「걸린 판정이 없어요」를 제목과 같은 왼쪽 세로 기준선(x0)에 맞춘다.
+          판정 목록의 왼쪽 여백(본문 pl8 · 카드 px8)을 없애고, 버튼만 Figma 자리(본문 pl8 · 폭 384)를 유지한다 */}
+      <div className={`flex min-h-0 flex-1 flex-col pr-3 pb-3 ${state.chip ? 'pt-3' : 'mt-3 pt-3'}`}>
         <div data-testid="n3-detail-flow" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           {verdicts.map((verdict) => (
             <VerdictCard key={verdict.id ?? `${section.id}-${verdict.verdictType}`} verdict={verdict} />
@@ -106,7 +108,7 @@ export function DetailPanel({
           disabled={isMutating}
           onClick={onChangeBucket}
           // Figma 1759:11591 — 본문 폭(404 − 8 − 12 = 384) 그대로, h45
-          className="h-[45px] w-full shrink-0 rounded-[6px] border border-[#eaeaea] bg-white px-8 text-[14px] leading-[normal] font-medium tracking-[-0.03em] text-[#171717] transition-colors hover:bg-[#f5f5f5] disabled:cursor-not-allowed disabled:opacity-40"
+          className="ml-2 h-[45px] w-[calc(100%-8px)] shrink-0 rounded-[6px] border border-[#eaeaea] bg-white px-8 text-[14px] leading-[normal] font-medium tracking-[-0.03em] text-[#171717] transition-colors hover:bg-[#f5f5f5] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {state.actionLabel}
         </button>
