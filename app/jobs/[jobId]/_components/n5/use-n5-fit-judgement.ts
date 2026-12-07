@@ -11,9 +11,11 @@ import {
   type N5FitView,
   type N5SectionFitSignal,
   buildN5FinalImageFrames,
+  isN5FitAwaitingRenderBinding,
   isN5FitSignalUnsettled,
   judgeN5FitSection,
   n5FitAbsenceOf,
+  n5FitInputKey,
   n5FitSignalKey,
   n5FitView,
   n5SectionFitSignal,
@@ -100,9 +102,10 @@ export function useN5FitJudgement({
     for (const section of included) {
       const signal = sectionSignal(section, settledAdoptionKeys);
       if (signal.kind === 'none') continue;
-      const key = n5FitSignalKey(signal, measureGen);
-      if (processed.get(section.id) === key) continue;
       const targets = blocks.filter((b) => b.sectionId === section.id && isLayoutRenderTarget(b));
+      // 같은 시도라도 판정 입력(저장 입력 연결 · 문장 · 박스 · 배율)이 바뀌면 다시 판정한다 — 처음 잰 값이 최신 입력을 가리지 않게
+      const key = `${n5FitSignalKey(signal, measureGen)}#${signal.kind === 'completed' ? n5FitInputKey(targets) : ''}`;
+      if (processed.get(section.id) === key) continue;
       const ids = targets.map((b) => b.id);
       if (signal.kind === 'judging') events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
       else if (signal.kind === 'failed') events.push({ type: 'failure', attempt: signal.attempt, blockIds: ids });
@@ -116,7 +119,8 @@ export function useN5FitJudgement({
               overflow: block.serverOverflow === 'legacy' ? null : block.serverOverflow,
               savedBox: fit.savedBox,
               judgeBox: fit.judgeBox,
-              ink: fit.ink,
+              // 저장 입력에 연결되지 않은 블록은 서버가 그린 글자를 잰 값이 아니다 — 경계 이탈을 판정하지 않는다(unknown, 연결되면 위 key 로 다시 판정)
+              ink: isN5FitAwaitingRenderBinding(section, block) ? 'unmeasured' : fit.ink,
             };
           }),
           { width: section.width, height: section.height },
