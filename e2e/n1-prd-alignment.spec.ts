@@ -543,13 +543,19 @@ test('1920×1080에서 동의 체크·다음이 한 화면에 보인다', async 
     type: 'measure',
     description: `consent x=${consent.x} y=${consent.y} w=${consent.width} h=${consent.height} · next x=${next.x} y=${next.y} w=${next.width} h=${next.height}`,
   });
-  // Figma 525:3023 — 우측 패널 x1344·폭 516, 카테고리 입력 323 + 버튼 108 한 줄, 규제 분류 474×39
+  // Figma 525:3023 · 1170:7877 — 우측 패널 x1344·폭 516, 카테고리 입력 350 + gap 16 + 버튼 108 = 안쪽 폭 474 한 줄(PM 12-07), 규제 분류 474×39
   const panel = (await page.getByTestId('n1-category-field').locator('xpath=ancestor::div[contains(@class,"w-[516px]")]').boundingBox())!;
   expect(Math.round(panel.width)).toBe(516);
   const categoryField = (await page.getByTestId('n1-category-field').boundingBox())!;
   const categoryButton = (await page.getByRole('button', { name: '선택하기' }).boundingBox())!;
-  expect(Math.round(categoryField.width)).toBe(323);
+  expect(Math.round(categoryField.width)).toBe(350);
   expect(Math.round(categoryButton.width)).toBe(108);
+  // 버튼 오른쪽 끝이 규제 분류·상품명 입력칸 오른쪽 끝과 같다
+  const productName = (await page.getByRole('textbox', { name: '상품명' }).boundingBox())!;
+  expect(Math.round(categoryButton.x + categoryButton.width)).toBe(Math.round(productName.x + productName.width));
+  expect(Math.round(categoryButton.x - (categoryField.x + categoryField.width))).toBe(16);
+  // 동의 필수 * 은 Figma y903(체크박스 줄 위 4)
+  expect(Math.round((await page.getByTestId('n1-consent-required-mark').boundingBox())!.y - consent.y)).toBe(-4);
   expect(Math.round(categoryButton.y + categoryButton.height / 2)).toBe(Math.round(categoryField.y + categoryField.height / 2));
   const regulatory = (await page.getByTestId('n1-regulatory-class').boundingBox())!;
   expect([Math.round(regulatory.width), Math.round(regulatory.height)]).toEqual([474, 39]);
@@ -575,4 +581,31 @@ test('작은 viewport(1440×800)에서도 패널은 스크롤되고 동의·다�
   await keyword.scrollIntoViewIfNeeded();
   await expect(keyword).toBeInViewport();
   await page.screenshot({ path: test.info().outputPath('n1-1440x800.png') });
+});
+
+test('미지원 「이미지 안에 여러 내용이 이어져 있나요?」 토글 — hover·키보드 초점에 기존 말풍선으로 미지원 안내, 값은 바뀌지 않는다', async ({ page }) => {
+  const toggle = page.getByTestId('n1-image-type-switch');
+  const tooltip = page.getByTestId('n1-image-type-tooltip');
+  await expect(toggle).toHaveAttribute('aria-disabled', 'true');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(tooltip).toBeHidden();
+  await toggle.hover();
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText('아직 지원하지 않는 기능입니다.지금은 여러 내용이 이어진 이미지로 분석합니다.');
+  await expect(tooltip).toHaveCSS('border-color', 'rgb(255, 106, 56)');
+  // 말풍선이 패널 밖으로 잘리지 않는다
+  const panel = (await page.getByTestId('n1-input-panel').boundingBox())!;
+  const tip = (await tooltip.boundingBox())!;
+  expect(tip.x).toBeGreaterThanOrEqual(panel.x);
+  expect(tip.x + tip.width).toBeLessThanOrEqual(panel.x + panel.width);
+  expect(tip.y).toBeGreaterThanOrEqual(panel.y);
+  await toggle.click({ force: true });
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  // 누른 뒤에는 초점이 남아 안내가 계속 보인다 — 초점과 포인터가 모두 떠나면 숨는다
+  await toggle.blur();
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+  await toggle.focus();
+  await expect(tooltip).toBeVisible();
+  await expect(toggle).toHaveAccessibleDescription(/아직 지원하지 않는 기능입니다/);
 });

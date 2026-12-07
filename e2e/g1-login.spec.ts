@@ -41,7 +41,6 @@ async function box(page: Page, testId: string) {
 test('G1 이 렌더되고 Figma 문구와 동의 고지가 보인다', async ({ page }) => {
   await open(page);
   for (const text of [
-    'AI LOCALIZATION WORKSPACE',
     '상세페이지를 번역하는 것에서,',
     '현지에 맞게 완성하는 것까지.',
     'AI가 분석하고 번역하고 검수합니다.',
@@ -139,8 +138,6 @@ test('1920×1080 위치가 Figma 와 일치한다', async ({ page }) => {
   const expected: [string, Partial<{ x: number; y: number; width: number; height: number }>][] = [
     ['g1-brand-layer', { x: 0, y: 0, width: 1120, height: 1080 }],
     ['g1-auth-panel', { x: 1120, y: 0, width: 800, height: 1080 }],
-    ['g1-brand-logo', { x: 60, y: 120, width: 128 }],
-    ['g1-brand-micro', { x: 60, y: 178.81, height: 13 }],
     ['g1-brand-headline', { x: 60, y: 283 }],
     ['g1-brand-subcopy', { x: 60, y: 433, height: 38 }],
     ['g1-brand-footer', { x: 60, y: 1002 }],
@@ -168,7 +165,6 @@ test('1920×1080 위치가 Figma 와 일치한다', async ({ page }) => {
   await expect(google(page)).toHaveCSS('border-color', 'rgb(234, 234, 234)');
   await expect(google(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('font-size', '32px');
-  await expect(page.getByTestId('g1-brand-micro')).toHaveCSS('letter-spacing', '0.88px');
   await expect(page.getByTestId('g1-brand-headline')).toHaveCSS('font-size', '46px');
   await expect(page.getByTestId('g1-brand-headline')).toHaveCSS('font-weight', '600');
 });
@@ -179,9 +175,10 @@ async function verticalGaps(page: Page) {
     const b = await box(page, id);
     return { top: b.y, bottom: b.y + b.height };
   };
-  const [leftLogo, logo, heading, social, consent] = await Promise.all(['g1-brand-logo', 'g1-auth-logo', 'g1-heading', 'g1-social', 'g1-consent'].map(rect));
+  const [leftHeadline, logo, heading, social, consent] = await Promise.all(['g1-brand-headline', 'g1-auth-logo', 'g1-heading', 'g1-social', 'g1-consent'].map(rect));
   return {
-    leftTop: leftLogo.top,
+    // 왼쪽 로고는 PM 12-07 에 빠졌다 — 빠진 로고·작은 문구 높이(71.81)와 제목 위 여백을 빼면 오른쪽 로고와 같은 위쪽 여백이다
+    leftTop: (leftHeadline.top - 71.81 - (await page.getByTestId('g1-brand-headline').evaluate((el) => parseFloat(getComputedStyle(el).marginTop)))),
     rightTop: logo.top,
     logoToHeading: heading.top - logo.bottom,
     headingToSocial: social.top - heading.bottom,
@@ -194,7 +191,8 @@ test('1920×1080 세로 여백이 Figma 값이다', async ({ page }) => {
   await open(page);
   const gaps = await verticalGaps(page);
   console.log(`[gap] 1920×1080 ${JSON.stringify(gaps)}`);
-  expect(gaps).toEqual({ leftTop: 120, rightTop: 120, logoToHeading: 242, headingToSocial: 52, socialToConsent: 56, consentBottom: 727 });
+  expect(gaps.leftTop).toBeCloseTo(120, 1);
+  expect({ ...gaps, leftTop: 120 }).toEqual({ leftTop: 120, rightTop: 120, logoToHeading: 242, headingToSocial: 52, socialToConsent: 56, consentBottom: 727 });
 });
 
 // 1728×885·918 은 실제 노트북 Chrome 창(1728×1005, 내장 화면 1728×1117)에서 브라우저 상단 UI 높이를 뺀 값의 범위다
@@ -207,7 +205,7 @@ for (const [width, height] of [[1440, 900], [1728, 918], [1728, 885], [1512, 860
 
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    expect(gaps.leftTop).toBe(gaps.rightTop);
+    expect(Math.abs(gaps.leftTop - gaps.rightTop)).toBeLessThanOrEqual(0.5);
 
     // 묶음 안 간격은 Figma 값 그대로이고, 로고 아래·고지 아래 남는 공간은 242 : 233 으로 나뉜다
     expect(gaps.headingToSocial).toBe(52);
@@ -258,7 +256,7 @@ test('패널이 432px 보다 좁을 때만 줄어들고 넘치지 않는다', as
 });
 
 const SUBCOPY_LINES = ['AI가 분석하고 번역하고 검수합니다.', '필요한 순간, 당신 옆엔 픽슬레이트'];
-const CONTRAST_LINES = ['AI LOCALIZATION WORKSPACE', ...SUBCOPY_LINES, 'LOCALIZE · VERIFY · EXPORT'];
+const CONTRAST_LINES = [...SUBCOPY_LINES, 'LOCALIZE · VERIFY · EXPORT'];
 const graphemes = (page: Page) => page.getByTestId('g1-brand-subcopy').locator('[data-g1-grapheme]');
 
 /** 지정한 원본 좌표 사각형만 주황인 프레임을 주는 ImageDecoder 대역. 실제 GIF 프레임 타이밍에 의존하지 않는다 */
@@ -341,11 +339,6 @@ test('GIF 위 문구 4줄은 글자 span 으로 그려지고 문장 이름을 �
   // 제목은 흰색 그대로이며 대상이 아니다
   await expect(page.getByTestId('g1-brand-headline').locator('[data-g1-grapheme]')).toHaveCount(0);
   // 글자를 나눠도 Figma typography 와 기본 색은 그대로다
-  const micro = page.getByTestId('g1-brand-micro').locator('[data-g1-grapheme]').first();
-  await expect(micro).toHaveCSS('font-size', '11px');
-  await expect(micro).toHaveCSS('font-weight', '300');
-  await expect(micro).toHaveCSS('letter-spacing', '0.88px');
-  await expect(micro).toHaveCSS('color', 'rgb(153, 153, 153)');
   const footer = page.getByTestId('g1-brand-footer').locator('[data-g1-grapheme]').first();
   await expect(footer).toHaveCSS('font-size', '12px');
   await expect(footer).toHaveCSS('font-weight', '300');
@@ -387,7 +380,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1728, 885]] as const)
 }
 
 for (const [width, height] of [[1920, 1080], [1728, 885]] as const) {
-  test(`${width}×${height} 작은 문구와 하단 문구도 주황 뒤의 글자만 바뀌고 돌아온다`, async ({ page }) => {
+  test(`${width}×${height} 하단 문구도 주황 뒤의 글자만 바뀌고 돌아온다`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await useSyntheticGif(page);
     await open(page);
@@ -397,18 +390,9 @@ for (const [width, height] of [[1920, 1080], [1728, 885]] as const) {
       page.evaluate(() => Array.from(document.querySelectorAll('[data-g1-grapheme]')).map((s) => { const r = s.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); }).join('|'));
     const before = await positions();
 
-    // "LOC" (AI 다음 index 3~5)
-    await paintOrangeBehind(page, 3, 6, 'g1-brand-micro');
-    await expect.poll(() => darkIndexes(page, 'g1-brand-micro')).toEqual([3, 4, 5]);
-    expect(await allDarkCount(page)).toBe(3);
-    await expect(page.getByTestId('g1-brand-micro').locator('[data-g1-grapheme]').nth(4)).toHaveCSS('color', 'rgb(23, 23, 23)');
-    await expect(page.getByTestId('g1-brand-micro').locator('[data-g1-grapheme]').nth(6)).toHaveCSS('color', 'rgb(153, 153, 153)');
-    expect(await positions()).toBe(before);
-
     // "VE" (index 11~12). 하단 문구는 bottom 기준이므로 패널 높이에 따라 위치가 다르다
     await paintOrangeBehind(page, 11, 13, 'g1-brand-footer');
     await expect.poll(() => darkIndexes(page, 'g1-brand-footer')).toEqual([11, 12]);
-    expect(await darkIndexes(page, 'g1-brand-micro')).toEqual([]);
     expect(await allDarkCount(page)).toBe(2);
     await expect(page.getByTestId('g1-brand-footer').locator('[data-g1-grapheme]').nth(12)).toHaveCSS('color', 'rgb(23, 23, 23)');
     expect(await positions()).toBe(before);
@@ -536,7 +520,6 @@ test('모션 감소 환경은 추적을 멈추고 #999 를 유지한다', async 
   await page.waitForTimeout(300);
   await expect(page.getByTestId('g1-brand-gif-canvas')).toBeHidden();
   expect(await allDarkCount(page)).toBe(0);
-  await expect(page.getByTestId('g1-brand-micro').locator('[data-g1-grapheme]').first()).toHaveCSS('color', 'rgb(153, 153, 153)');
   await expect(page.getByTestId('g1-brand-footer').locator('[data-g1-grapheme]').first()).toHaveCSS('color', 'rgb(153, 153, 153)');
 });
 
@@ -572,4 +555,12 @@ test('Tab·Shift+Tab 으로 두 소셜 버튼을 오가고 포커스가 보인�
   await expect(google(page)).toHaveCSS('outline-style', 'solid');
   await page.keyboard.press('Shift+Tab');
   await expect(kakao(page)).toBeFocused();
+});
+
+test('왼쪽 패널에는 로고와 「AI LOCALIZATION WORKSPACE」가 없고(PM 12-07) 제목 위치·오른쪽 로그인 영역은 그대로다', async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId('g1-brand-layer').locator('img[alt="pix/ate"]')).toHaveCount(0);
+  await expect(page.getByTestId('g1-brand-layer').getByText('AI LOCALIZATION WORKSPACE')).toHaveCount(0);
+  await expect(page.getByTestId('g1-auth-logo')).toBeVisible();
+  expect((await box(page, 'g1-brand-headline')).y).toBeCloseTo(283, 1);
 });

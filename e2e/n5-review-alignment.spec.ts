@@ -85,6 +85,14 @@ test('N5 제외 — 우측 그룹 회색·수정 막힘 · 번역 전에서도 �
   const sliceBox = (await page.getByTestId('n5-slice-translated-501').boundingBox())!;
   expect(Math.abs(card.x + card.width / 2 - (sliceBox.x + sliceBox.width / 2))).toBeLessThanOrEqual(1);
   await expect(page.getByTestId('n5-section-restore-501')).toHaveCSS('background-color', BLACK);
+  // 되돌리기 모달(Figma 1898:45712) — 185×91 · 제목 Medium 18 −0.54(PM 12-07)
+  // 폭은 제목 글자 폭(Figma 129 · Chromium 127.8)에 따라 ±1.5 — 글자 렌더 차이
+  expect(Math.abs(card.width - 185), `card width ${card.width}`).toBeLessThanOrEqual(1.5);
+  expect(Math.round(card.height)).toBe(91);
+  const cardTitle = page.getByTestId('n5-section-excluded-card-501').getByText('저장 시 제외됩니다', { exact: true });
+  await expect(cardTitle).toHaveCSS('font-size', '18px');
+  await expect(cardTitle).toHaveCSS('font-weight', '500');
+  await expect(cardTitle).toHaveCSS('letter-spacing', '-0.54px');
 
   // 우측 그룹 — 태그 Disabled · 번호 #F5F5F5 · 번역문 읽기 전용 · [확인] 비활성
   await expect(page.getByTestId('n5-section-tag-1')).toHaveAttribute('data-excluded', 'true');

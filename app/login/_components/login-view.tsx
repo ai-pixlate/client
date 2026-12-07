@@ -19,7 +19,7 @@ import { useLoginGifContrast } from './use-login-gif-contrast';
 /**
  * 세로 리듬(Figma 1920×1080 기준). 높이가 1080 이상이면 Figma 값 그대로이고, 낮아지면 요소·글자 크기는 두고 여백만 줄인다.
  *   --g1-unit : 여백 공통 배율. 0.0926vh 는 1080 에서 1px 을 살짝 넘겨 min() 이 정확히 1px 을 고르게 하는 값이다.
- *   --g1-edge : 위·아래 바깥 여백(120). 왼쪽 패널 로고도 같은 값을 써서 양쪽 로고 높이가 같다.
+ *   --g1-edge : 위·아래 바깥 여백(120). 왼쪽 제목도 이 값에서 재므로 오른쪽 로고와 위치 관계가 같다.
  */
 const VERTICAL_RHYTHM = {
   '--g1-unit': 'min(1px, 0.0926vh)',
@@ -60,10 +60,9 @@ function BrandLayer() {
       {/* Figma IMAGE FILL 과 같은 의미. 장식이므로 대체 텍스트를 비운다. 파일이 없어도 검은 배경 위 문구는 유지된다 */}
       <img ref={imageRef} data-testid="g1-brand-gif" alt="" src={LOGIN_GIF_SRC} className="absolute inset-0 size-full max-w-none object-cover" />
       <canvas ref={canvasRef} hidden aria-hidden="true" data-testid="g1-brand-gif-canvas" className="absolute inset-0 size-full object-cover" />
-      {/* 오른쪽 로고와 같은 위쪽 여백을 쓴다. 문구는 한 흐름이라 줄이 바뀌어도 겹치지 않는다 */}
-      <div className="absolute inset-x-[60px] top-[var(--g1-edge)]">
-        <img data-testid="g1-brand-logo" alt="pix/ate" src="/auth/pixlate-wordmark-on-dark.svg" className="block h-[39.22px] w-[128px] max-w-none" />
-        <ContrastLine testId="g1-brand-micro" text="AI LOCALIZATION WORKSPACE" className="mt-[19.59px] text-[11px] font-light leading-[13px] tracking-[0.88px] whitespace-nowrap" />
+      {/* PM 12-07 — 왼쪽 로고와 「AI LOCALIZATION WORKSPACE」는 오른쪽 로고와 겹쳐 뺐다. 제목은 Figma(835:6511) 자리 그대로 둔다:
+          빠진 로고(39.22) · 간격(19.59) · 작은 문구(13) 높이 71.81 을 위 여백에 더해, 오른쪽 로고 아래 여백과의 관계가 바뀌지 않는다 */}
+      <div className="absolute inset-x-[60px] top-[calc(var(--g1-edge)+71.81px)]">
         <div data-testid="g1-brand-headline" className="mt-[var(--g1-micro-to-headline)] text-[46px] font-semibold leading-[1.28] text-white">
           <p>상세페이지를 번역하는 것에서,</p>
           <p>현지에 맞게 완성하는 것까지.</p>
