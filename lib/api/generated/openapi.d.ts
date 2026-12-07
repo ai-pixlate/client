@@ -855,6 +855,7 @@ export interface paths {
          *     - 구현 완료·서버 배포 대기(기본 꺼짐): `check`
          *     - 현행: `overflow`는 유지하되 넘침 판정에 쓰지 않음
          *     - 구현 완료·서버 배포 대기(1.1.0 수정): 빈 원문 블록 제외
+         *     - 구현(미병합) · F-CFM-04: 최초 번역근거 `translationBasis`(서버 반영 전 응답에는 키 없음)
          *
          *     sectionId 필터(섹션 단위 lazy-load), 페이징 없음. signals[] 조립(admin 2종 제외). 🟢9월.
          *
@@ -910,6 +911,7 @@ export interface paths {
          *     - 구현 완료·서버 배포 대기: 같은 값 저장 no-op·`rerenderTaskId: null`(#104) · 저장 공통 — 처리 순서·멱등 키·422/409/503·`Idempotent-Replayed`(#105) · 블록 배치 저장(`layoutAdjust`)과 저장 공통의 배치 항목(업무 검증 400·배치 요청 422·409 `not_render_target`)
          *     - 서버 미완료(`docs/README.md` 7.2 ②): 적용 박스를 읽을 수 없는 섹션의 블록 저장은 렌더 실패 기록을 남기지 못하고 500으로 끝난다
          *     - 현행: 실행 취소·재실행(전용 API 없음) · `trans1` 필수(현재 공개안 — 배치 요청의 생략 허용은 후속 협의)
+         *     - 구현(미병합) · F-CFM-04: 응답 `block.translationBasis`(blockList 와 같은 계산 · 저장으로 바뀌지 않음)
          *
          *     revision 낙관적 잠금(불일치 409 REVISION_CONFLICT · details.current). char_count 즉시, overflow·autoAdjust는 재렌더 후. 응답 `rerenderTaskId`가 숫자면 /tasks 폴링, null이면 새 task 없음(BlockPatchResponse 설명). 🟢9월.
          *
@@ -2484,6 +2486,53 @@ export interface components {
             check?: components["schemas"]["BlockCheck"] | null;
             /** @description [합의(FE 12-03) · 구현 완료·서버 배포 대기(기본 꺼짐)] 현재 입력에 대한 번역문 LLM 규제 판정 상태 — 규칙 `check`와 **같은 모양 · 같은 다섯 값, 서로 독립**이다. `inputKey`는 LLM 판정의 의미 입력 키(섹션 문맥 포함 — 같은 섹션의 다른 문장이 바뀌어도 달라진다)이며 규칙 `check.inputKey`와 비교하지 않는다. null = 이 작업의 하류 실행에 LLM 검사가 켜져 있지 않음(운영 활성화 전 — 지금 모든 응답) 또는 검사 대상 밖(규칙 `check`와 같은 대상 정의). **서버는 이 값으로 확정을 막지 않는다** — in_progress · missing · outdated 여도 확정 409 를 내지 않는다(PM 12-02 · 사용자 지시 12-03). 진행 중 [저장하러 가기] 비활성은 FE 화면 정책이다. failed(「⚠ 검사하지 못했습니다」)도 확정을 막지 않는다. failed 는 서버가 그 입력의 LLM 검사 대상으로 정한 블록에만 생긴다 — 실행된 시도는 그 시도에 고정한 대상 블록 중 현재 입력이 같은 블록, 시도 없이 정해지는 실패(아래)는 그 섹션의 현재 검사 대상 블록이다. 실패 · 근거 부족(`undeterminedReason`) · 문맥 부족은 진행 중과 구분되며 확정을 영구히 막지 않는다. 등록 실패는 in_progress 로 남기지 않는다(사용자 지시 12-03): 현재 입력의 LLM 키 · 요청을 만들 수 없으면 시도 없이 failed(`inputKey` null — 키 계산 불가) 또는 failed(현재 키 — 요청 지문 계산 불가), 요청 객체 저장 실패는 실행하지 않은 시도(`taskType: verify` · `errorCode: CHECK_REQUEST_STORE_FAILED` · 재시도 대상 아님)를 남기고 failed 다. 자동 재실행 · 사용자 재시도는 없다 — 같은 입력의 최종 실패는 그대로이고, 번역문 수정 · 섹션 복원처럼 의미 입력이 바뀔 때만 새로 검사한다(`docs/README.md` 7.1 「LLM 검사 실패 · 재시도」). 최신 규칙 신호는 이 상태와 관계없이 `check` 기준으로 그대로 나간다(`ReviewSignal.itemKey` 「LLM 축과의 결합」). */
             llmCheck?: components["schemas"]["BlockCheck"] | null;
+            /** @description [F-CFM-04 · 사용자 결정 12-08(1.2.0 포함) · PM P2~P6 · FE C2~C5 동의 12-08 · 구현(미병합)] 최초 번역근거 — 이 블록의 **현재 번역문을 만든 번역 시도**에 서버가 공급한 정보(규제 대체 표현 지시 · 용어집). 번역 뒤 검사가 찾은 문제(`signals[]`)와 별개이며 서로 섞지 않는다. null = 아직 번역 전(현재 하류 실행에 이 블록을 채택한 번역 · 실패 기록이 없고 번역문도 없음 — 진행 중 · N3 재진행 직후 포함) 또는 번역 대상이 아닌 블록(라벨 · 로고 · 빈 원문). 번역문은 있는데 그 출처 기록을 찾지 못하면 null 이 아니라 `none` 이다(PM P6). 값의 뜻은 `TranslationBasis.state`. 셀러 편집 · 저장 · 재검사로 바뀌지 않는다. 같은 블록에 새 번역 결과가 **채택**될 때만 그 시도의 근거로 바뀐다 (재번역 요청만으로는 바뀌지 않음 · 부분 재번역에서 보존된 블록은 원래 시도의 근거 유지). N3 에서 다시 진행하면 새 실행 기준이다(이전 실행 근거를 붙이지 않음). CFM-01 목록과 CFM-02 응답이 같은 계산을 쓴다. 서버 반영 전 응답에는 이 키가 없다(FE 는 「—」 — C5). A+ 원문 카드는 출처 블록(`AplusTextSlot.sourceBlockIds`)의 이 값(`/blocks` `TextBlock.translationBasis`)을 블록별로 표시한다(칸 단위 합산 없음 — PM 12-08). */
+            translationBasis?: components["schemas"]["TranslationBasis"] | null;
+        };
+        /** @description [F-CFM-04 · 사용자 결정 12-08 · PM P2~P6 · FE C2~C5 동의 12-08 · 구현(미병합)] 최초 번역근거. 원천은 1.2.0 에서 두 가지다(PM P2): 규제 대체 표현 지시 · 용어집(강제 · 참고 용어). 규제 대체 표현 지시와 용어(`termKo` · `termTarget` · `enforcement`)는 **번역 당시 모델에 제공한 정보**이고, 번역문에 실제로 반영됐다는 확인이 아니다(PM P3 — 「적용」으로 표시하지 않는다). AI 가 만든 근거 문장이 아니다. 현지 부적합 판정 사유 · AI 작성 근거 문장은 넣지 않는다. 규제 검사 사유(`signals[]` · `judgmentReason`)와 섞지 않는다. */
+        TranslationBasis: {
+            /**
+             * @description `available` = 번역 결과가 있고 확인된 근거 항목이 **1개 이상**(`items` 가 비지 않음). `none` = 번역 결과가 있지만 근거 항목 0개(대조 · 중복 제거 뒤 0개 포함), 또는 번역문은 있으나 그 근거 기록이 없거나 이 작업 · 블록의 것으로 확인되지 않음(PM P6 — 둘 다 「근거 없음」 · 소급 저장 · 재생성 없음). `not_applicable` = 번역 실패 · 인식 실패(번역 모델이 판독 불가로 실패한 블록)로 번역문이 생성되지 않음(「번역문이 생성되지 않아 번역 근거가 없습니다」 — 실패 블록에 셀러가 직접 입력해도 같다). 항목이 비었다는 이유로 `not_applicable` 을 `none` 으로 바꾸지 않는다(null 인 블록도 마찬가지). 옛 작업(서버 반영 전 번역)에서 원천 일부만 확인되면 **확인된 항목만** 낸다(PM K1 12-08) — 확인하지 못한 항목은 만들지 않고, 별도 부분 표시 상태 · 필드 · 배지는 없다. 확인된 항목이 1개 이상이면 `available`, 0개면 `none` 이다.
+             * @enum {string}
+             */
+            state: "available" | "none" | "not_applicable";
+            /** @description `available` 이면 1개 이상(minItems 1), `none` · `not_applicable` 이면 빈 배열(`[]`). 순서: 규제 대체 표현 지시(`dictionary_alternative`) → 용어집 강제 → 용어집 참고. 각 묶음 안은 블록 원문에서 처음 나온 위치 순(같으면 `itemKey` · 용어 ID 순). 중복 제거는 표시 필드가 **모두 같은 항목만** 하나로 합친다 (내용이 하나라도 다르면 — 예: 같은 사전 ID 의 `sourceText` 가 다름 — 둘 다 남긴다). 모르는 `kind` 는 건너뛴다(원천이 늘면 새 `kind` 를 더한다 — C5). */
+            items: (components["schemas"]["TranslationBasisDictionaryAlternative"] | components["schemas"]["TranslationBasisGlossaryTerm"])[];
+        };
+        /** @description 규제 대체 표현 지시 1건 — N3 채택 판정 중 대체 표현이 있는 금지형(regulated) 규제 판정의 매칭(번역 시도 명세 `supply.instructions`) */
+        TranslationBasisDictionaryAlternative: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "TranslationBasisDictionaryAlternative";
+            /** @description 규제 사전 항목 ID(`ReviewSignal.itemKey` 와 같은 체계, 예 `RG-008`) */
+            itemKey: string;
+            /** @description 블록 원문에서 걸린 표현(지시 당시 매칭 문자열) */
+            sourceText: string;
+            /** @description 지시한 대체 표현(사전 구분 규칙 #71 로 나눈 순서 그대로) */
+            alternatives: string[];
+            /** @description 사전 사유 — 그 번역 시도가 쓴 고정 사전 묶음의 값(현재 사전 아님). 규제 검사 신호의 `reason` · `judgmentReason` 과 별개 */
+            reason: string | null;
+            /** @description 고정 사전 묶음의 대표 근거(is_primary) 조문 식별자. 없으면 null */
+            basisArticle: string | null;
+            /** @description 고정 사전 묶음의 대표 근거(is_primary)에 적힌 원문 출처 주소 그대로 — 서버가 발급한 단기 서명 URL 이 아니다(`ReviewSignal.evidenceUrl` 과 뜻이 다르다). 외부 주소의 유효성은 서버가 보장하지 않는다. URI 형식 검증을 하지 않은 사전 값이므로 FE 는 http(s) 주소일 때만 링크로 연다. 없으면 null. */
+            evidenceUrl: string | null;
+        };
+        /** @description 용어집 용어 1건 — 그 번역 시도가 이 블록에 공급한 용어(블록 원문 매칭 · 강제 용어 포함 억제 반영) */
+        TranslationBasisGlossaryTerm: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "TranslationBasisGlossaryTerm";
+            termKo: string;
+            termTarget: string;
+            /**
+             * @description `enforced` 강제 · `reference` 참고
+             * @enum {string}
+             */
+            enforcement: "enforced" | "reference";
         };
         /** @description trans1(문자열)·revision(정수) 필수, 정의되지 않은 키는 받지 않는다. revision은 JSON 수 중 정수 값(0과 0.0은 같은 정수 0)이며, false·"0"·0.5처럼 정수 값이 아니면 422 VALIDATION_ERROR. trans1에 숫자를 보내도 422(blockPatch 「저장 공통」 오류 분류). 선택 `layoutAdjust`는 [PRD v3.5.10 · 합의(FE 11-03) · 구현 완료·서버 배포 대기] 블록 배치다(blockPatch 「블록 배치」). **현재 공개안: `trans1`은 필수다** — 배치(`layoutAdjust`)만 바꾸는 요청도 현재 `trans1`을 함께 보낸다(같은 값은 no-op 규칙대로 번역문 변경 없음). 빠지면 422 VALIDATION_ERROR다(blockPatch 예시 `missingTrans1`). 배치 요청의 `trans1` 생략 허용은 후속 협의 항목이다(`docs/README.md` 7.3) — 허용으로 바뀌면 그때 명세를 고친다. */
         BlockPatch: {
