@@ -264,3 +264,32 @@ test.describe('1280×720 — 데이터 상태', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });
+
+test('세로로 긴 이미지 — 마우스를 올린 채 휠로 이미지 칸만 스크롤하고, 그동안만 기존 얇은 스크롤바가 보인다', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openN3(page, { bbox: { x: 0, y: 0, w: 300, h: 1300 } });
+  const column = page.getByTestId('n3-section-image');
+  await expect(column).toHaveClass(/pix-hover-scroll/);
+  const thumb = () => column.evaluate((el) => getComputedStyle(el).getPropertyValue('--pix-hover-scrollbar-thumb').trim());
+  await page.mouse.move(10, 600);
+  expect(await thumb()).not.toBe('#999');
+  const b = (await column.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + 200);
+  expect(await thumb()).toBe('#999');
+  const listTop = await page.getByTestId('n3-section-list').evaluate((el) => el.scrollTop);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => column.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  // 끝까지 내려도 목록 · 화면으로 넘기지 않는다
+  await page.mouse.wheel(0, 5000);
+  await expect.poll(() => column.evaluate((el) => Math.round(el.scrollTop + el.clientHeight - el.scrollHeight))).toBe(0);
+  expect(await page.getByTestId('n3-section-list').evaluate((el) => el.scrollTop)).toBe(listTop);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('짧은 이미지는 스크롤바 자리를 두지 않아 폭 404 를 그대로 채운다', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await openN3(page, { bbox: { x: 0, y: 0, w: 1000, h: 120 } });
+  const column = page.getByTestId('n3-section-image');
+  const crop = (await column.locator('img').locator('..').boundingBox())!;
+  near(crop.width, 404, 'crop width');
+});

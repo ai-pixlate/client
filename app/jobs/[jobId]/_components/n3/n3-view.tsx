@@ -272,12 +272,13 @@ export function N3View({ jobId }: { jobId: string }) {
                   className="grid h-full w-full min-w-0 grid-cols-2 items-start"
                   style={{ columnGap: N3_INNER_GAP }}
                 >
-                  {/* Figma 1759:11592 — 이미지 칸 404×891(가운데 정렬 · 넘치면 자름). 섹션 crop 은 원본 비율 그대로 폭에 맞추고,
-                      칸보다 길면 이 칸만 세로로 스크롤한다(짧으면 세로 가운데) */}
+                  {/* Figma 1759:11592 — 이미지 칸 404×891(가운데 정렬). 섹션 crop 은 원본 비율 그대로 폭에 맞추고,
+                      칸보다 길면 이 칸만 세로로 스크롤한다(짧으면 세로 가운데). 마우스를 올린 동안만 기존 얇은 스크롤바(pix-hover-scroll)를 보이고,
+                      스크롤이 끝에 닿아도 목록·화면으로 넘기지 않는다. 짧은 이미지는 스크롤바 자리를 비워 두지 않는다(gutter auto — 폭 404 유지) */}
                   <div
                     data-testid="n3-section-image"
                     data-section-id={selectedSection?.id ?? ''}
-                    className="flex h-full min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto rounded-[4px]"
+                    className="pix-hover-scroll flex h-full min-h-0 min-w-0 flex-col rounded-[4px] [scrollbar-gutter:auto]!"
                   >
                     {selectedSection && (
                       <div className="my-auto w-full">
