@@ -13,6 +13,7 @@ import {
   aplusIssueLocation,
   aplusLayoutDraftPatch,
   aplusSavedAdjustStart,
+  aplusRequiredMissingFields,
   aplusServerRequiredEmpty,
   readAplusRequiredSlotsEmpty,
   buildAplusLiveConfirmIssues,
@@ -176,6 +177,44 @@ console.log('\n[A7 — 확정 409 aplus_required_slots_empty]');
   check('서버가 알린 칸 — FE 가 이미 센 칸(t5)은 빼고 t4 만 더한다', j(sr.map((x) => x.key)) === j(['aplus:m7103/t4']), j(sr));
   check('그 뒤 저장해 revision 이 바뀌면 빠진다', aplusServerRequiredEmpty(mods, new Map([[4, t4.server.revision + 1]]), new Set(), already).length === 0);
   check('모듈을 제외하면 빠진다', aplusServerRequiredEmpty(mods, flagged, new Set([7]), already).length === 0);
+}
+
+console.log('\n[필수 칸 행 누락 · 오류 모듈 유지(dev 작업 101 모양 · F-CH-10 · F-CFM-09)]');
+{
+  const LIVE = { tolerateEmptyRequired: true, acceptLayoutAdjust: true, allowRendererOnlyMismatch: true, keepInvalidModules: true };
+  const mod1A = (texts, over = {}) => ({ moduleId: 7105, position: 1, displayOrder: 1, state: 'error', bucket: 'include', revision: 0, template: '1A', layout: 'default', mode: null, mirror: false, texts, images: [], render: null, ...over });
+  const ok3A = { moduleId: 7102, position: 3, displayOrder: 2, state: 'ok', bucket: 'include', revision: 0, template: '3A', layout: 'default', mode: null, mirror: false, texts: [t(11, 'label', null, 1, 'KEY'), t(12, 'headline', null, 2, 'Head'), t(13, 'body', null, 3, 'Body')], images: [], render: null };
+  const parse = (mods) => parseAplusPublicResult({ resultId: 1, omittedPositions: [], modules: mods });
+  const rowMissing = parse([mod1A([t(1, 'label', null, 1, 'BRAND'), t(2, 'body', null, 2, 'Body')]), ok3A]);
+  const live = buildAplusPublicReviewModel(rowMissing, spec, compatible, [], LIVE);
+  const m1 = live.modules.find((m) => m.slot === 1);
+  check('행 누락 — 오류 모듈이 목록에 남는다(번호 1 · invalidSlots 없음)', live.modules.length === 2 && m1?.moduleNumber === 1 && live.invalidSlots.length === 0, j([live.modules.length, live.invalidSlots]));
+  check('행 누락 — 그리지 않는다(renderBlocked) · 기존 칸(label · body)은 그대로', !!m1?.server.renderBlocked && j(m1.fields.map((f) => f.fieldPath)) === j(['label', 'body']), j(m1?.server.renderBlocked));
+  check('행 누락 — missingRequiredTexts = [headline](이미지는 따로)', j(m1?.server.missingRequiredTexts) === j(['headline']) , j(m1?.server.missingRequiredTexts));
+  check('정상 모듈은 그대로 그린다(renderBlocked 없음 · 누락 없음)', live.modules[1].server.renderBlocked === null && live.modules[1].server.missingRequiredTexts.length === 0);
+  const missing = aplusRequiredMissingFields(live.modules, new Set());
+  check('확정 차단 — 포함이면 행 누락 칸 1', missing.length === 1 && missing[0].fieldPath === 'headline' && missing[0].moduleNumber === 1, j(missing));
+  check('확정 차단 — 제외하면 풀린다', aplusRequiredMissingFields(live.modules, new Set([1])).length === 0);
+  const blocksOf = (excluded) => {
+    const included = live.modules.filter((m) => !excluded.has(m.slot));
+    return aplusLiveConfirmBlocks({ includedCount: included.length, requiredEmptyCount: 0, requiredMissingCount: aplusRequiredMissingFields(live.modules, excluded).length, judgingCount: 0, boundaryCount: 0, undrawnIncludedCount: included.filter((m) => m.server.renderBlocked).length, unmeasuredIncludedCount: 0, saving: false });
+  };
+  check('포함 → required-missing · not-drawn', j(blocksOf(new Set())) === j(['required-missing', 'not-drawn']), j(blocksOf(new Set())));
+  check('오류 모듈 제외 → 정상 모듈만으로 확정 가능', j(blocksOf(new Set([1]))) === '[]', j(blocksOf(new Set([1]))));
+  check('되돌리기 → 다시 막힌다', j(blocksOf(new Set())) === j(['required-missing', 'not-drawn']));
+  check('모든 모듈 제외 → all-excluded 그대로', blocksOf(new Set([1, 3])).includes('all-excluded'));
+  // 행은 있으나 문구 공란 — 지금처럼 공란(required-empty)으로만 막고 행 누락으로 세지 않는다
+  const blankRow = buildAplusPublicReviewModel(parse([mod1A([t(1, 'label', null, 1, 'BRAND'), t(2, 'headline', null, 2, '')]), ok3A]), spec, compatible, [], LIVE);
+  check('행 있음 · 문구 공란 → 누락 아님 · 공란으로 센다 · 그린다', aplusRequiredMissingFields(blankRow.modules, new Set()).length === 0 && j(aplusRequiredEmptyFields(blankRow, spec, new Map()).map((e) => e.key)) === j(['aplus:m7105/t2']) && blankRow.modules[0].server.renderBlocked === null);
+  // 서버 render=null · 측정 실패는 필수 칸 오류가 아니다
+  const measureFailed = buildAplusPublicReviewModel(parse([{ ...ok3A, render: { inputFingerprint: 'f', attempt: { status: 'failed', inputFingerprint: 'f' }, result: null, isCurrent: false } }]), spec, compatible, [], LIVE);
+  check('render null · 측정 실패 → 누락 · 공란 아님', aplusRequiredMissingFields(measureFailed.modules, new Set()).length === 0 && aplusRequiredEmptyFields(measureFailed, spec, new Map()).length === 0 && measureFailed.modules[0].server.renderBlocked === null, j(measureFailed.modules[0].server));
+  // 작업 규격이 FE 사본과 다르면 누락을 판단하지 않는다(짐작 금지) · 판 정보만 달라 그리지 않아도 모듈은 남는다
+  const foreign = buildAplusPublicReviewModel(rowMissing, spec, { status: 'mismatch', problems: ['spec'], specMatches: false, rendererOnly: false }, [], LIVE);
+  check('규격 판 불일치 → 누락 판단 없음 · 모듈은 남고 그리지 않는다', foreign.modules.length === 2 && foreign.modules.every((m) => m.server.missingRequiredTexts.length === 0 && m.server.renderBlocked !== null));
+  // 개발 화면 · 다른 호출(옵션 없음)은 지금처럼
+  const dev = buildAplusPublicReviewModel(rowMissing, spec, compatible, [], { tolerateEmptyRequired: true });
+  check('옵션 없음 → 지금처럼 invalidSlots(목록에서 뺀다)', dev.modules.length === 1 && dev.invalidSlots.length === 1 && dev.modules[0].server.missingRequiredTexts.length === 0);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

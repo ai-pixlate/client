@@ -83,6 +83,28 @@ export function createMockAplus5AModule() {
   };
 }
 
+/**
+ * 1A 필수 칸 행 누락 모듈(Mock 스위치 pixlate:test:aplus-missing-slot = on 일 때만 맨 앞에) — dev 작업 101 에서 본 모양을 흉내 낸다:
+ * state=error · bucket=include · 규격 필수 headline 의 textSlot 행 자체가 없다(빈 문구가 아니라 행이 없음). 실제 서버 응답이 아니다.
+ */
+export function createMockAplus1AMissingSlotModule() {
+  return {
+    moduleId: 7105,
+    position: 1,
+    displayOrder: 1,
+    state: 'error',
+    bucket: 'include',
+    revision: 0,
+    template: '1A',
+    layout: 'default',
+    mode: null,
+    mirror: false,
+    texts: [slot(7241, 'label', null, 1, 'PIXLATE LAB'), slot(7242, 'body', null, 2, 'Lightweight daily sunscreen that absorbs quickly without white cast.')],
+    images: [],
+    render: null,
+  };
+}
+
 /** 새 결과 판(깊은 복사) — 모듈 3개(정상 2 · 필수 칸이 빈 error 1) · 만들지 않은 자리 1 */
 export function createMockAplusResult() {
   return {
