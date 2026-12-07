@@ -50,7 +50,11 @@ export function buildAplusPublicReviewModel(
    * allowRendererOnlyMismatch(실제 작업 N5 · BE 12-04 회신) — 규격 · 디자인 판이 맞고 렌더러 판만 다르면 그대로 그린다
    * (렌더러 판 불일치만으로 확정을 막지 않는다 — 그리지 않으면 「그리지 못한 모듈」로 확정이 막힌다). 판 정보 없음 · 규격/디자인 불일치는 그대로 그리지 않는다
    */
-  options: { tolerateEmptyRequired?: boolean; acceptLayoutAdjust?: boolean; allowRendererOnlyMismatch?: boolean } = {},
+  /**
+   * keepInvalidModules(실제 작업 N5 · PRD F-CH-10 · F-CFM-09 · 12/2) — 규격 오류 모듈을 목록에서 빼지 않는다. 그리지 않을 뿐(renderBlocked)
+   * 모듈 번호 · 칸 · 제외/되돌리기는 그대로 두고, 슬롯 행이 없는 필수 글 칸은 missingRequiredTexts 로 알린다. 기본 false — 개발 화면은 invalidSlots 그대로
+   */
+  options: { tolerateEmptyRequired?: boolean; acceptLayoutAdjust?: boolean; allowRendererOnlyMismatch?: boolean; keepInvalidModules?: boolean } = {},
 ): AplusReviewModel {
   const byId = new Map((blocks ?? []).flatMap((b) => (b.id == null ? [] : [[String(b.id), b] as const])));
   const modules: AplusReviewModule[] = [];
@@ -62,11 +66,19 @@ export function buildAplusPublicReviewModel(
     let renderBlocked: string | null = drawable ? null : `판 ${compatibility.status === 'mismatch' ? '불일치' : '정보 없음'} — ${compatibility.problems.join(' / ')}`;
     if (!renderBlocked && !input.ok) renderBlocked = input.reason;
     const missingRequiredImages: string[] = [];
+    const missingRequiredTexts: string[] = [];
+    const emptyRequired = (issue: string) => /^(.+): 필수 칸 비어 있음$/.exec(issue)?.[1] ?? null;
+    const textPaths = new Set(m.texts.map((t) => aplusFieldPath(t.field, t.itemIndex)));
+    const isImagePath = (path: string) => /(^|\.)(image|mark)$/.test(path);
+    // 슬롯 행 자체가 없는 필수 글 칸 — 그릴 수 있는지와 따로 판단한다(판 정보만 달라 그리지 않는 모듈도). 작업 규격이 FE 사본과 같을 때만
+    if (options.keepInvalidModules === true && input.ok && compatibility.specMatches) {
+      for (const issue of checkAplusModuleAgainstSpec(spec, m.position, input.value.module)) {
+        const path = emptyRequired(issue);
+        if (path !== null && !textPaths.has(path) && !isImagePath(path)) missingRequiredTexts.push(path);
+      }
+    }
     if (!renderBlocked && input.ok) {
       const allIssues = checkAplusModuleAgainstSpec(spec, m.position, input.value.module);
-      const emptyRequired = (issue: string) => /^(.+): 필수 칸 비어 있음$/.exec(issue)?.[1] ?? null;
-      const textPaths = new Set(m.texts.map((t) => aplusFieldPath(t.field, t.itemIndex)));
-      const isImagePath = (path: string) => /(^|\.)(image|mark)$/.test(path);
       // 넘기는 것은 ① 서버 슬롯이 있는 빈 필수 텍스트(필수 칸 공란 경고가 맡는다) ② 빈 필수 이미지 뿐. 슬롯 자체가 없는 필수 텍스트는 규격 오류 그대로
       const tolerated = (issue: string) => {
         const path = emptyRequired(issue);
@@ -78,9 +90,14 @@ export function buildAplusPublicReviewModel(
         if (tolerated(issue) && path !== null && !textPaths.has(path)) missingRequiredImages.push(path);
       }
       if (specIssues.length > 0) {
-        // 규격 오류 — 그리지 않고 따로 알린다(개발 fixture 경로와 같은 처리)
-        invalidSlots.push({ slot: m.position, reasons: [`모듈 ${m.moduleId}`, ...specIssues, ...m.issues] });
-        continue;
+        if (options.keepInvalidModules === true) {
+          // 실제 작업 N5 — 그리지 않을 뿐 모듈은 남긴다(포함 모듈이면 「그리지 못함」으로 확정이 막히고, 제외하면 풀린다)
+          renderBlocked = `규격 오류 — ${specIssues.join(' / ')}`;
+        } else {
+          // 규격 오류 — 그리지 않고 따로 알린다(개발 fixture 경로와 같은 처리)
+          invalidSlots.push({ slot: m.position, reasons: [`모듈 ${m.moduleId}`, ...specIssues, ...m.issues] });
+          continue;
+        }
       }
     }
     const overflow = m.render?.result?.overflow ?? null;
@@ -139,6 +156,7 @@ export function buildAplusPublicReviewModel(
         renderBlocked,
         skippedImages: input.ok ? input.skippedImages : [],
         missingRequiredImages,
+        missingRequiredTexts,
         issues: m.issues,
       },
     });

@@ -18,6 +18,7 @@ import {
   type AplusReviewKey,
   type AplusReviewModel,
   type AplusReviewModule,
+  APLUS_SLOT_BOUNDS,
   aplusBadgeObstacles,
   aplusRequiredEmptyFields,
   applyAplusLayoutAdjusts,
@@ -204,6 +205,7 @@ export function ModuleCanvas({
   showServerStatus = true,
   canvasOverlay,
   canAdjustField,
+  unrenderedContent,
 }: {
   render: ModuleRender;
   zoom: number;
@@ -233,6 +235,11 @@ export function ModuleCanvas({
   canvasOverlay?: React.ReactNode;
   /** 칸별 배치 조정 가능 여부(실제 작업 N5 — 내부 렌더가 적용하지 못하는 칸은 손잡이 · 끌기 · [+][−] 없음). 없으면 layoutEditable 을 따른다 */
   canAdjustField?: (field: AplusReviewField) => boolean;
+  /**
+   * 그리지 못한 모듈의 자리(실제 작업 N5) — 주면 렌더 결과와 같은 970×300 자리에 이 내용과 canvasOverlay(제외 · 되돌리기)를 그린다.
+   * 없으면 지금처럼 사유 한 줄만(개발 화면)
+   */
+  unrenderedContent?: React.ReactNode;
 }) {
   const adjustable = (f: AplusReviewField) => layoutEditable && (canAdjustField ? canAdjustField(f) : true);
   const { review, model, baseModel } = render;
@@ -404,6 +411,21 @@ export function ModuleCanvas({
             })}
           </div>
           )}
+        </div>
+      ) : unrenderedContent !== undefined ? (
+        <div
+          className="group/module relative w-fit"
+          data-testid={`aplus-review-unrendered-${review.slot}`}
+        >
+          <div className="overflow-hidden border border-[#eaeaea] bg-white" style={{ width: APLUS_SLOT_BOUNDS.width * zoom, height: APLUS_SLOT_BOUNDS.height * zoom }}>
+            <div className="flex h-full flex-col justify-center gap-2 px-8">
+              <p data-testid={`aplus-review-unrenderable-${review.slot}`} className="text-[12px] text-[#999]">
+                그리지 않는 모듈 — {render.reason}
+              </p>
+              {unrenderedContent}
+            </div>
+          </div>
+          {canvasOverlay}
         </div>
       ) : (
         <p data-testid={`aplus-review-unrenderable-${review.slot}`} className="text-[12px] text-[#999]">

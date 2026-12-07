@@ -34,6 +34,7 @@ import {
   aplusIssueLocation,
   aplusLiveConfirmBlocks,
   aplusLiveFieldIssue,
+  aplusRequiredMissingFields,
   aplusServerRequiredEmpty,
   buildAplusLiveConfirmIssues,
   readAplusRequiredSlotsEmpty,
@@ -244,7 +245,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   });
   const compatibility = useMemo(() => checkAplusRenderCompatibility(readAplusJobVersions((job as { aplus?: unknown }).aplus ?? null), RENDER_BUNDLE), [job]);
   const review = useMemo(
-    () => (result ? buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, blocksQuery.data ?? null, { tolerateEmptyRequired: true, acceptLayoutAdjust: true, allowRendererOnlyMismatch: true }) : null),
+    () => (result ? buildAplusPublicReviewModel(result, APLUS_SPEC, compatibility, blocksQuery.data ?? null, { tolerateEmptyRequired: true, acceptLayoutAdjust: true, allowRendererOnlyMismatch: true, keepInvalidModules: true }) : null),
     [result, compatibility, blocksQuery.data],
   );
   const moduleBySlot = useMemo(() => new Map((result?.modules ?? []).map((m) => [m.position, m])), [result]);
@@ -444,6 +445,8 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
     return [...local, ...aplusServerRequiredEmpty(review.modules, serverRequiredEmpty, excludedSlots, new Set(local.map((r) => r.key)))];
   }, [review, excludedSlots, serverRequiredEmpty]);
   const requiredEmptyDraft = useMemo(() => (review ? aplusRequiredEmptyFields(review, APLUS_SPEC, drafts, excludedSlots) : []), [review, drafts, excludedSlots]);
+  // 슬롯 행 자체가 없는 필수 글 칸(포함 모듈만) — 입력할 textSlotId 가 없어 제외해야 풀린다. 되돌리면 다시 센다
+  const requiredMissing = useMemo(() => aplusRequiredMissingFields(review?.modules ?? [], excludedSlots), [review, excludedSlots]);
   const requiredEmptyByKey = new Map<string, 'saved' | 'draft'>([...requiredEmptyDraft.map((r) => [r.key, r.source] as const), ...requiredEmptySaved.map((r) => [r.key, 'saved' as const] as const)]);
 
   const fieldsOf = (slot: number) => review?.modules.find((m) => m.slot === slot)?.fields ?? [];
@@ -466,6 +469,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const blocks = aplusLiveConfirmBlocks({
     includedCount: includedRenders.length,
     requiredEmptyCount: requiredEmptySaved.length,
+    requiredMissingCount: requiredMissing.length,
     judgingCount,
     boundaryCount: confirmBoundaryKeys.size,
     undrawnIncludedCount: includedRenders.filter((r) => !r.model || !r.confirmModel).length,
@@ -920,6 +924,22 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                       }
                       interactive={!excluded}
                       showServerStatus={false}
+                      unrenderedContent={
+                        // 미리보기를 그리지 못해도 모듈 자리 · 번호 · 제외/되돌리기는 남긴다(F-CH-10 — 오류 모듈 자동 제외 금지)
+                        r.model ? undefined : (
+                          <>
+                            {!excluded &&
+                              (r.review.server?.missingRequiredTexts ?? []).map((path) => (
+                                <div key={path} data-testid={`aplus-live-module-required-missing-${r.review.slot}`} data-field={path} className="flex flex-col gap-1">
+                                  <CellFailureMessage kind="requiredEmpty" />
+                                  <p className="text-[12px] leading-[normal] font-light tracking-[-0.48px] text-[#707070]">
+                                    {path} 칸이 없어 입력할 수 없습니다. 이 모듈을 제외해 주세요.
+                                  </p>
+                                </div>
+                              ))}
+                          </>
+                        )
+                      }
                       canvasOverlay={
                         server && excluded ? (
                           // 원본 규격 N5 섹션 제외와 같은 표시(Figma 1821:49608 · 되돌리기 카드 1898:45712) — 렌더 결과는 흐리게 그대로 둔다
@@ -1062,7 +1082,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           </div>
           <div className="flex shrink-0 flex-col gap-1">
             {/* 저장 차단 안내 — 원본 규격 N5 와 같은 행. 필수 칸 공란(서버 저장값 기준)은 칸마다 한 줄 */}
-            {requiredEmptySaved.length > 0 && (
+            {(requiredEmptySaved.length > 0 || requiredMissing.length > 0) && (
               <div data-testid="aplus-review-block-notice" role="status" className="mb-2 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
                 {requiredEmptySaved.map((r) => (
                   <div key={r.key} data-testid={`aplus-review-block-row-${r.key}`} className="flex items-center gap-4 text-[12px]">
@@ -1076,6 +1096,19 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                       필수 번역문이 비어 있습니다.
                       <br />
                       입력하거나 모듈을 제외해 주세요
+                    </span>
+                  </div>
+                ))}
+                {requiredMissing.map((r) => (
+                  <div key={r.key} data-testid={`aplus-review-block-row-missing-${r.slot}`} data-field={r.fieldPath} className="flex items-center gap-4 text-[12px]">
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span className="w-[44px] shrink-0 font-light tracking-[-0.48px] whitespace-nowrap text-[#707070]">모듈 {r.moduleNumber}</span>
+                      <span className="w-[120px] shrink-0 tracking-[-0.24px] text-[#ff6a38]">필수 칸 없음</span>
+                    </div>
+                    <span className="min-w-0 font-light tracking-[-0.48px] break-keep text-[#171717]">
+                      {r.fieldPath} 칸이 없어 입력할 수 없습니다.
+                      <br />
+                      모듈을 제외해 주세요
                     </span>
                   </div>
                 ))}
