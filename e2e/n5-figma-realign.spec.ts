@@ -131,6 +131,30 @@ test('선택 block은 글자 바깥 12px 테두리·번호·핸들 8개·글자�
   expect((await box(page, 'n5-block-handle-w')).y).not.toBe(firstHandle.y);
 });
 
+test('번호 배지는 확대율과 선택 여부에 상관없이 화면 20px — 선택은 색으로만 구분한다(12-07 dev QA 182%)', async ({ page }) => {
+  const size = async (id: number) => {
+    const b = (await page.getByTestId(`n5-block-pin-${id}`).locator('span').boundingBox())!;
+    return [Math.round(b.width * 10) / 10, Math.round(b.height * 10) / 10];
+  };
+  for (const zoom of ['100', '182', '50']) {
+    await page.getByTestId('n5-zoom-value').fill(zoom);
+    await page.getByTestId('n5-zoom-value').press('Enter');
+    await expect(page.getByTestId('n5-zoom-value')).toHaveValue(zoom);
+    await page.getByTestId('n5-block-row-9103').click({ position: { x: 4, y: 4 } });
+    await expect(page.getByTestId('n5-block-pin-9103').locator('span')).toHaveAttribute('data-selected', 'true');
+    // 선택 · 선택 안 됨 모두 20×20
+    expect(await size(9103), `zoom ${zoom} selected`).toEqual([20, 20]);
+    expect(await size(9104), `zoom ${zoom} unselected`).toEqual([20, 20]);
+    await expect(page.getByTestId('n5-block-pin-9103').locator('span')).toHaveCSS('background-color', 'rgb(255, 106, 56)');
+    await expect(page.getByTestId('n5-block-pin-9104').locator('span')).toHaveCSS('background-color', 'rgb(23, 23, 23)');
+    // 선택 안 된 배지의 오른쪽 아래 모서리는 글자(bbox) 왼쪽 위에 닿는다(화면 px)
+    const overlay = (await page.getByTestId('n5-block-overlay-9104').boundingBox())!;
+    const pin = (await page.getByTestId('n5-block-pin-9104').locator('span').boundingBox())!;
+    expect(Math.abs(pin.x + pin.width - overlay.x), `zoom ${zoom} x`).toBeLessThanOrEqual(1);
+    expect(Math.abs(pin.y + pin.height - overlay.y), `zoom ${zoom} y`).toBeLessThanOrEqual(1);
+  }
+});
+
 test('글자크기 버튼은 서버 요청 없이 동작하고 선택이 풀리지 않는다', async ({ page }) => {
   const writes: string[] = [];
   page.on('request', (r) => {
