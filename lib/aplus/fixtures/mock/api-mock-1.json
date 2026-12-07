@@ -8,7 +8,7 @@
       "specSha256": "7bc20776c082eceb0cb2bbfa8d779ab9f1412ab2cff7cd0dca549bbf97c84014",
       "designVersion": "aplus-design@2026-11-30.2",
       "designSha256": "969b5d78f030b243f726d9cc5ef838458e064beab0608e40a569394542b12db7",
-      "rendererVersion": "aplus-renderer@fe-2026-11-30.1"
+      "rendererVersion": "aplus-renderer@fe-2026-12-05.1"
     }
   },
   "aplus": {
@@ -16,7 +16,7 @@
     "omittedPositions": [
       {
         "position": 5,
-        "reason": "no_source_content"
+        "reason": "no_material"
       }
     ],
     "modules": [
@@ -24,7 +24,7 @@
         "moduleId": "mod-mock-201",
         "position": 2,
         "displayOrder": 1,
-        "state": "ready",
+        "state": "ok",
         "template": "2A",
         "layout": "default",
         "mode": null,
@@ -37,7 +37,7 @@
             "fieldPath": "headline",
             "order": 1,
             "text": "Deeply and thoroughly absorbed, delivering results beyond specialized skin treatments",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5101,
               5102
@@ -65,7 +65,7 @@
             "fieldPath": "items[0].title",
             "order": 2,
             "text": "+ Pores",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5103
             ],
@@ -85,7 +85,7 @@
             "fieldPath": "items[1].title",
             "order": 3,
             "text": "+ Deep Elasticity",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5104
             ],
@@ -105,7 +105,7 @@
             "fieldPath": "items[2].title",
             "order": 4,
             "text": "+ Stratum Corneum Pigmentation",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5199
             ],
@@ -125,7 +125,7 @@
             "fieldPath": "items[3].title",
             "order": 5,
             "text": "+ Wrinkles & Lifting",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5105
             ],
@@ -139,31 +139,23 @@
         "images": [
           {
             "imageSlotId": "is-mock-2009",
-            "field": "image",
-            "itemIndex": null,
             "fieldPath": "image",
             "url": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%221200%22%20height%3D%22800%22%20viewBox%3D%220%200%201200%20800%22%3E%3Crect%20width%3D%221200%22%20height%3D%22800%22%20fill%3D%22%23e8e1d8%22/%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20font-family%3D%22sans-serif%22%20font-size%3D%2280%22%20fill%3D%22%23555%22%20text-anchor%3D%22middle%22%20dominant-baseline%3D%22middle%22%3EMOCK%202A%20image%3C/text%3E%3C/svg%3E",
             "sha256": "5a0bb6fcd5a592f50ed917b4169766402d50246619f1f1589e06a64ea0cb9ee5",
             "width": 1200,
             "height": 800,
-            "aiFit": "contain",
-            "appliedFit": "cover",
-            "cutout": {
-              "requested": false,
-              "status": "not_requested"
-            }
+            "aiFit": "cover",
+            "cutout": "none"
           }
         ],
         "render": {
           "inputFingerprint": "fp-mock-201-b",
-          "attempt": {
-            "_opaque": "Mock — 내부 필드 미확정"
-          },
+          "attempt": null,
           "result": {
             "taskId": "task-mock-201",
             "inputFingerprint": "fp-mock-201-b",
             "renderer": {
-              "rendererVersion": "aplus-renderer@fe-2026-11-30.1",
+              "rendererVersion": "aplus-renderer@fe-2026-12-05.1",
               "bundleId": "fe-0000000000000000000000000000000000000000",
               "rendererId": "aplus-html/mock+chromium-mock"
             },
@@ -182,7 +174,7 @@
         "moduleId": "mod-mock-301",
         "position": 3,
         "displayOrder": 2,
-        "state": "ready",
+        "state": "ok",
         "template": "3A",
         "layout": "default",
         "mode": null,
@@ -195,7 +187,7 @@
             "fieldPath": "label",
             "order": 1,
             "text": "KEY INGREDIENT",
-            "textOrigin": "spec_label",
+            "textOrigin": "composed",
             "sourceBlockIds": [],
             "revision": 1,
             "edited": false,
@@ -210,7 +202,7 @@
             "fieldPath": "headline",
             "order": 2,
             "text": "Pinhole (Hollow Core) Spicule",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5201
             ],
@@ -230,7 +222,7 @@
             "fieldPath": "body",
             "order": 3,
             "text": "Designed with a hollow center, the pinhole spicules evenly deliver active ingredients deeper into the skin along their inner channels.",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5202,
               5203
@@ -255,29 +247,26 @@
         "images": [
           {
             "imageSlotId": "is-mock-3009",
-            "field": "image",
-            "itemIndex": null,
             "fieldPath": "image",
             "url": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22900%22%20height%3D%22900%22%20viewBox%3D%220%200%20900%20900%22%3E%3Crect%20width%3D%22900%22%20height%3D%22900%22%20fill%3D%22%23dfe8e4%22/%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20font-family%3D%22sans-serif%22%20font-size%3D%2290%22%20fill%3D%22%23555%22%20text-anchor%3D%22middle%22%20dominant-baseline%3D%22middle%22%3EMOCK%203A%20cutout%3C/text%3E%3C/svg%3E",
             "sha256": "ff872e0c19f0d4eeeb8359ce4d18d49616f1107307fd21bb3ec88e2124a0aad9",
             "width": 900,
             "height": 900,
             "aiFit": "cover",
-            "appliedFit": "contain",
-            "cutout": {
-              "requested": true,
-              "status": "done"
-            }
+            "cutout": "done"
           }
         ],
         "render": {
           "inputFingerprint": "fp-mock-301-c",
-          "attempt": null,
+          "attempt": {
+            "status": "running",
+            "inputFingerprint": "fp-mock-301-c"
+          },
           "result": {
             "taskId": "task-mock-300",
             "inputFingerprint": "fp-mock-301-a",
             "renderer": {
-              "rendererVersion": "aplus-renderer@fe-2026-11-30.1",
+              "rendererVersion": "aplus-renderer@fe-2026-12-05.1",
               "bundleId": "fe-0000000000000000000000000000000000000000",
               "rendererId": "aplus-html/mock+chromium-mock"
             },
@@ -294,7 +283,7 @@
         "moduleId": "mod-mock-701",
         "position": 7,
         "displayOrder": 3,
-        "state": "ready",
+        "state": "ok",
         "template": "7A",
         "layout": "default",
         "mode": null,
@@ -307,7 +296,7 @@
             "fieldPath": "label",
             "order": 1,
             "text": "OUR STORY",
-            "textOrigin": "spec_label",
+            "textOrigin": "composed",
             "sourceBlockIds": [],
             "revision": 1,
             "edited": false,
@@ -322,7 +311,7 @@
             "fieldPath": "headline",
             "order": 2,
             "text": "Retinal Shot Tightening Booster Product Development Story",
-            "textOrigin": "ai_composed",
+            "textOrigin": "composed",
             "sourceBlockIds": [
               5301
             ],
@@ -339,19 +328,13 @@
         "images": [
           {
             "imageSlotId": "is-mock-7009",
-            "field": "image",
-            "itemIndex": null,
             "fieldPath": "image",
-            "url": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%221000%22%20height%3D%22700%22%20viewBox%3D%220%200%201000%20700%22%3E%3Crect%20width%3D%221000%22%20height%3D%22700%22%20fill%3D%22%23e4e4ee%22/%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20font-family%3D%22sans-serif%22%20font-size%3D%2270%22%20fill%3D%22%23555%22%20text-anchor%3D%22middle%22%20dominant-baseline%3D%22middle%22%3EMOCK%207A%20image%3C/text%3E%3C/svg%3E",
+            "url": null,
             "sha256": "8c849e8aebb7469bf30f347f68cfb3b38e379f837e25b173b74ecf509889f2f3",
             "width": 1000,
             "height": 700,
             "aiFit": "cover",
-            "appliedFit": null,
-            "cutout": {
-              "requested": false,
-              "status": "not_requested"
-            }
+            "cutout": "none"
           }
         ],
         "render": {

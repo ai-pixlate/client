@@ -28,7 +28,8 @@ export const IDEMPOTENT_PATCH_TIMEOUT_MS = 30_000;
 
 export const IDEMPOTENT_REPLAYED_HEADER = 'Idempotent-Replayed';
 
-export type IdempotentPatchOperation = 'blockPatch' | 'sectionPatch';
+/** aplusTextSlotPatch · aplusModulePatch — A+ 슬롯 · 모듈 PATCH 도 같은 「저장 공통」(서버 app/routers/aplus.py · edit_idempotency) */
+export type IdempotentPatchOperation = 'blockPatch' | 'sectionPatch' | 'aplusTextSlotPatch' | 'aplusModulePatch';
 
 export interface IdempotentPatchRequest<TBody> {
   readonly operation: IdempotentPatchOperation;

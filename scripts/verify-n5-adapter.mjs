@@ -380,6 +380,12 @@ console.log('\ntoJobMetaViewModel');
   check('목록에 없는 id → 생략', toJobMetaViewModel({ channelSpecId: 9 }, countries, categories, labels, channels).channelLabel === null);
   check('name 없음 → 생략', toJobMetaViewModel({ channelSpecId: 4 }, countries, categories, labels, channels).channelLabel === null);
   check('채널 목록 조회 전·실패 → 생략', toJobMetaViewModel({ channelSpecId: 3 }, countries, categories, labels).channelLabel === null);
+  // 출력 규격(specType=site) 채널만 「출력 규격: 」 대상 — 원본 규격 채널 표시는 그대로(1.2.0 BE 요청)
+  const aplusSpecs = [...channels, { id: 9, name: '아마존 A+' }];
+  check('specType=site 채널 → 출력 규격', toJobMetaViewModel({ specType: 'site', channelSpecId: 9 }, countries, categories, labels, aplusSpecs).isOutputSpecChannel === true);
+  check('원본 규격(original · 없음) 채널 → 출력 규격 아님', toJobMetaViewModel({ specType: 'original', channelSpecId: 3 }, countries, categories, labels, channels).isOutputSpecChannel === false && withChannel.isOutputSpecChannel === false);
+  check('site 라도 채널 이름을 못 찾으면 출력 규격 표시 없음', toJobMetaViewModel({ specType: 'site', channelSpecId: 9 }, countries, categories, labels).isOutputSpecChannel === false);
+  check('출력 규격과 판매 사이트 미선택은 따로 판단(A+ 선택이 판매 사이트를 정하지 않음)', (() => { const m = toJobMetaViewModel({ specType: 'site', channelSpecId: 9, salesSite: null }, countries, categories, labels, aplusSpecs); const n = toJobMetaViewModel({ specType: 'site', channelSpecId: 9 }, countries, categories, labels, aplusSpecs); return m.isOutputSpecChannel && m.isSalesSiteUnset && n.isOutputSpecChannel && !n.isSalesSiteUnset; })());
   // OTC 종류(PRD F-LNG-03 · PM 12-04) — 「OTC 의약품 — 선크림」
   const otcLabels = { cosmetic: '화장품', otc: 'OTC 의약품', combination: '화장품+OTC 복합', unknown: '분류 미확인 — 화장품 기준으로 검사됨' };
   const otcNames = { M020: '선크림', M006: '여드름', M032: '비듬·지루성 피부염·건선', M016: '피부보호제' };

@@ -24,6 +24,7 @@ import {
   applyN3CardVariant,
   applyN5CleanBlock,
   applyN5ErrorBlocks,
+  applyN5BoundaryDeadlockBlock,
   applyN5OverlapBlock,
   getN5ErrorFailedItems,
   n5ErrorTranslationRecovered,
@@ -33,6 +34,7 @@ import {
   applyN3ChannelPolicyVariant,
   isN5CleanScenario,
   isN5ErrorScenario,
+  isN5BoundaryDeadlockScenario,
   isN5OverlapScenario,
   n5ErrorRestoredSectionDetail,
   n5ErrorRestoredSectionListItem,
@@ -63,6 +65,7 @@ import {
 import { mockMasterCategories } from '@/lib/mock-api/category-fixtures';
 import { authHandlers } from './auth-handlers';
 import { m2BrandHandlers } from './m2-brand-handlers';
+import { aplusLiveHandlers, mockAplusChannelRejection, mockAplusChannelRow, mockAplusConfirmRejection, mockAplusDeliverables, mockAplusJobOverride } from './aplus-live-handlers';
 import type { ApiJob, ApiJobAsyncTaskItem, ApiTextBlock } from '@/lib/api/n5-schema';
 import type { ApiAcceptedTask, ApiAnalysisProgress, ApiJobPatch, ApiSourceImageUploadResult } from '@/lib/api/job-schema';
 import type {
@@ -415,7 +418,9 @@ function getN5ScenarioBlockOverlay(referrer: string): ((block: ApiTextBlock) => 
       ? applyN5OverlapBlock
       : isN5CleanScenario(referrer)
         ? applyN5CleanBlock
-        : null;
+        : isN5BoundaryDeadlockScenario(referrer)
+          ? applyN5BoundaryDeadlockBlock
+          : null;
 }
 
 function getN5BlocksFromState(sectionId?: number, referrer = ''): ApiTextBlock[] {
@@ -973,6 +978,14 @@ function takeN2ScriptTick(): MockN2ScriptTick | null {
 }
 
 function advanceN2Processing(): MockJobProcessingTick {
+  // 실패 N2 [다시 시도] 접수 뒤 아직 새 실행이 시작되지 않은 poll — 이전 실패 응답을 그대로 돌려준다(큐 지연 재현)
+  // n 번 보인 뒤 다음 poll 에서 새 실행을 시작한다(-1 = 이번 poll 에 시작)
+  if (analyzeRetryQueuedPolls < 0) restartMockN2Run();
+  if (analyzeRetryQueuedPolls > 0) {
+    analyzeRetryQueuedPolls = analyzeRetryQueuedPolls === 1 ? -1 : analyzeRetryQueuedPolls - 1;
+    const previous = takeN2ScriptTick();
+    if (previous) return { progress: previous.progress, total: previous.stages.length, done: 0, stages: previous.stages, items: previous.items, analysisProgress: previous.analysisProgress };
+  }
   const scripted = takeN2ScriptTick();
   if (scripted) {
     if (scripted.advance) {
@@ -1013,6 +1026,62 @@ function advanceN2Processing(): MockJobProcessingTick {
   jobProcessingPollCount = 0;
   // N3 전환 응답 — analysisProgress 는 currentStep=N3 이라 응답에서 빠진다(GET /tasks 핸들러)
   return { progress: 1, total: 6, done: 6, stages: [n2Stage('ocr', 'done'), n2Stage('section', 'done'), n2Stage('verify', 'done')] };
+}
+
+/**
+ * e2e 전용 — N2 전체 분석 실패 [다시 시도] = 분석 시작(API-ANL-01 POST /analyze · 요청 본문 없음). 공개 명세 3.5.10 JobTasksN2Failed:
+ * 실패 N2 는 JOB-06 대상이 아니고 ANL-01 로 다시 한다. 값(배열)이 있으면 실패 N2 에서 POST /analyze 마다 앞에서 하나씩 꺼낸다. 소진 뒤 'restart'.
+ *   'restart'            → 202, 새 분석 실행(N2 script 를 거두고 기본 진행으로 N3 까지)
+ *   'refail'             → 202, 새 시도가 곧바로 다시 실패(새 분석 시도 행 taskId 9014 · jobStatus=failed)
+ *   'advance'            → 202, 같은 요청에서 N3 로(다른 단계 전환)
+ *   { queuedPolls: n }   → 202, n 번의 조회 동안 이전 실패 그대로 보인 뒤 새 실행
+ *   'validation'         → 400 VALIDATION_ERROR · 'invalid-state' → 409 INVALID_STATE · 'server-error' → 500 (모두 상태 그대로)
+ *   'drop-after-commit'  → 'restart' 처리 후 응답을 네트워크 오류로 잃는다 · 'drop-before-commit' → 상태 그대로 네트워크 오류
+ *   'server-error-after-commit' → 'restart' 처리 후 500
+ * POST /analyze 본문은 __pixlateMockAnalyzeBodies 에 쌓는다(본문 없음 확인용).
+ */
+const MOCK_ANALYZE_SCRIPT_FLAG = '__pixlateMockAnalyzeScript';
+type MockAnalyzeScriptStep =
+  | 'restart'
+  | 'refail'
+  | 'advance'
+  | 'validation'
+  | 'invalid-state'
+  | 'server-error'
+  | 'drop-after-commit'
+  | 'drop-before-commit'
+  | 'server-error-after-commit'
+  | { queuedPolls: number };
+let analyzeRetryQueuedPolls = 0;
+
+function takeAnalyzeScriptStep(): MockAnalyzeScriptStep {
+  const script = (globalThis as Record<string, unknown>)[MOCK_ANALYZE_SCRIPT_FLAG];
+  if (!Array.isArray(script) || script.length === 0) return 'restart';
+  return script.shift() as MockAnalyzeScriptStep;
+}
+
+/** N2 새 실행으로 돌린다 — 실패를 만든 진행 script 를 거두고 기본 진행(약 6회 poll 뒤 N3)으로 */
+function restartMockN2Run() {
+  (globalThis as Record<string, unknown>)[MOCK_N2_SCRIPT_FLAG] = undefined;
+  analyzeRetryQueuedPolls = 0;
+  jobProcessingPollCount = 0;
+  jobState = { ...jobState, currentStep: 'N2', status: 'processing', userFacingStatus: 'analyzing' };
+}
+
+/** 새 시도가 곧바로 다시 실패한 상태 — 분석 시도 행이 새 taskId 로 바뀐다 */
+function refailMockN2Run() {
+  analyzeRetryQueuedPolls = 0;
+  (globalThis as Record<string, unknown>)[MOCK_N2_SCRIPT_FLAG] = [
+    {
+      progress: 0,
+      stages: [{ key: 'ocr', label: 'ocr', status: 'failed' as const }, n2Stage('section', 'pending'), n2Stage('verify', 'pending')],
+      items: [
+        { taskId: 9014, taskType: 'ocr', unitType: 'job', unitId: Number(jobState.id), status: 'failed', uiStatus: 'failed', retryCount: 2, maxRetry: 2, retryable: false, errorCode: 'OCR_FAILED', revision: null },
+      ],
+      fail: true,
+    },
+  ];
+  jobState = { ...jobState, currentStep: 'N2', status: 'failed', userFacingStatus: 'failed' };
 }
 
 /**
@@ -1553,6 +1622,9 @@ export const handlers = [
     if (jobId !== MOCK_JOB_ID) return contractError(404, 'NOT_FOUND', `Job '${jobId}' not found`);
     if (!n1Draft) return contractError(409, 'INVALID_STATE', 'draft 단계에서만 수정할 수 있습니다');
     const patch = await request.json() as ApiJobPatch & { salesSite?: string | null };
+    // 규격 채널(BE 7b009f2 — 보냈을 때 채널 있음 · 활성 · specType 일치, 아니면 400 loc body.channelSpecId)
+    const channelRejection = mockAplusChannelRejection(patch);
+    if (channelRejection) return channelRejection;
     // 판매 사이트 — 서버 지원(Mock 스위치) 때만 받는다. 목록에 없는 값은 400 VALIDATION_ERROR(details.fields[].loc = body.salesSite)
     const salesSiteMode = mockSalesSiteMode();
     if (!salesSiteMode) delete patch.salesSite;
@@ -1600,6 +1672,7 @@ export const handlers = [
       imageType: imageType ?? null,
       ...(otcMode ? { otcMonograph: otcPatch.otcMonograph ?? null } : {}),
       ...(salesSiteMode ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
+      ...('channelSpecId' in n1Draft.patch ? { channelSpecId: n1Draft.patch.channelSpecId ?? null } : {}),
     };
     return HttpResponse.json(response);
   }),
@@ -1684,9 +1757,30 @@ export const handlers = [
   // (CLAUDE.md 원칙). 큐 등록까지만 202로 수락하고, 진행은 GET
   // /jobs/:jobId/tasks 폴링(아래)이 맡는다.
   // ──────────────────────────────────────────
-  http.post('/jobs/:jobId/analyze', ({ params }) => {
+  http.post('/jobs/:jobId/analyze', async ({ params, request }) => {
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
+    const flags = globalThis as Record<string, unknown>;
+    flags.__pixlateMockAnalyzeBodies = [...((flags.__pixlateMockAnalyzeBodies as string[] | undefined) ?? []), await request.text()];
+
+    // 실패 N2 [다시 시도] — 서버 검증은 ANL-01 그대로(실패 N2 를 다시 받는다 · 공개 명세 JobTasksN2Failed)
+    if (jobState.currentStep === 'N2' && jobState.status === 'failed' && !mockJobCancelled) {
+      const step = takeAnalyzeScriptStep();
+      if (step === 'validation') return contractError(400, 'VALIDATION_ERROR', 'productName이 필요합니다');
+      if (step === 'invalid-state') return contractError(409, 'INVALID_STATE', 'job is not in failed N2');
+      if (step === 'server-error') return contractError(500, 'INTERNAL_ERROR', 'mock server error');
+      if (step === 'drop-before-commit') return HttpResponse.error();
+      if (step === 'refail') refailMockN2Run();
+      else if (step === 'advance') {
+        flags[MOCK_N2_SCRIPT_FLAG] = undefined;
+        jobProcessingPollCount = 0;
+        jobState = { ...jobState, currentStep: N2_PROCESSING_STAGE.next, userFacingStatus: N2_PROCESSING_STAGE.nextUserFacingStatus, status: 'review' };
+      } else if (typeof step === 'object') analyzeRetryQueuedPolls = Math.max(1, step.queuedPolls);
+      else restartMockN2Run();
+      if (step === 'drop-after-commit') return HttpResponse.error();
+      if (step === 'server-error-after-commit') return contractError(500, 'INTERNAL_ERROR', 'mock server error');
+      return HttpResponse.json({ jobId: jobState.id, taskId: 2 } satisfies ApiAcceptedTask, { status: 202 });
+    }
     // 실제 analyze 게이트: draft · 원본 존재 · product_name
     if (!n1Draft) return contractError(409, 'INVALID_STATE', 'draft 작업이 아닙니다');
     if (n1Draft.sourceImages.length === 0) return contractError(400, 'VALIDATION_ERROR', '원본 이미지가 필요합니다');
@@ -1921,9 +2015,12 @@ export const handlers = [
         imageType: imageType ?? null,
         ...(mockOtcMonographMode() ? { otcMonograph: (n1Draft.patch as MockOtcPatch).otcMonograph ?? null } : {}),
         ...(mockSalesSiteMode() ? { salesSite: (n1Draft.patch as { salesSite?: string | null }).salesSite ?? null } : {}),
+        ...('channelSpecId' in n1Draft.patch ? { channelSpecId: n1Draft.patch.channelSpecId ?? null } : {}),
       } satisfies ApiJob);
     }
-    return HttpResponse.json(jobState);
+    // A+ 실사용 Mock(enabled) — 흐름 작업을 A+ 작업(site + A+ 채널 · 고정 판)으로 보인다
+    const aplusOverride = mockAplusJobOverride();
+    return HttpResponse.json(aplusOverride ? { ...jobState, ...aplusOverride } : jobState);
   }),
 
   http.get('/jobs/:jobId/blocks', ({ params, request }) => {
@@ -2310,6 +2407,10 @@ export const handlers = [
     const jobId = params.jobId as string;
     if (jobId !== MOCK_JOB_ID) return notFound(`Job '${jobId}' not found`);
 
+    // A+ 실사용 Mock — 포함 모듈 0개 · INVALID_STATE 스위치(lib/msw/aplus-live-handlers.ts)
+    const aplusRejection = mockAplusConfirmRejection();
+    if (aplusRejection) return aplusRejection;
+
     const hasIncludedSection = n5PreviewSectionState.some((s) => s.bucket === 'include');
     if (!hasIncludedSection) {
       return HttpResponse.json(
@@ -2400,7 +2501,8 @@ export const handlers = [
     const renderDone = isN6RenderDone();
     const response: ApiDeliverableList = {
       // 결과 이미지는 그 최종 렌더를 등록한 순간의 서버 block snapshot 으로 만든다(고정 fixture 가 아니다)
-      deliverables: renderDone ? mockN6DeliverablesFromSnapshot() : [],
+      // A+ 실사용 Mock(enabled)이면 포함 모듈당 970×300 PNG(lib/msw/aplus-live-handlers.ts)
+      deliverables: renderDone ? (mockAplusDeliverables() ?? mockN6DeliverablesFromSnapshot()) : [],
       components: renderDone
         ? mockN6Components
         : mockN6Components.map((c) => ({ ...c, status: 'pending', isGenerated: false, isActive: false })),
@@ -2612,7 +2714,11 @@ export const handlers = [
   // ──────────────────────────────────────────
   http.get('/master/countries', () => HttpResponse.json(mockMasterCountries)),
   http.get('/master/languages', () => HttpResponse.json(mockMasterLanguages)),
-  http.get('/master/channel-specs', () => HttpResponse.json(mockMasterChannelSpecs)),
+  // A+ 실사용 Mock 스위치가 있으면 A+ 행(amazon_us_aplus — 활성 · 비활성)을 덧붙인다(lib/msw/aplus-live-handlers.ts)
+  http.get('/master/channel-specs', () => {
+    const aplus = mockAplusChannelRow();
+    return HttpResponse.json(aplus ? [...mockMasterChannelSpecs, aplus] : mockMasterChannelSpecs);
+  }),
   // N1 카테고리 트리 (API-MST-04) — 실서버와 같은 Category 평면 배열
   http.get('/master/categories', () => HttpResponse.json(mockMasterCategories)),
   // 판매 사이트 목록(BE 12-01 제안 · 미배포) — 스위치가 없으면 지금 서버처럼 경로 없음(404)
@@ -2625,6 +2731,7 @@ export const handlers = [
 
   // M2 — 브랜드 정보·로고 (lib/msw/m2-brand-handlers.ts)
   ...m2BrandHandlers,
+  ...aplusLiveHandlers,
 
   // ──────────────────────────────────────────
   // presigned 다운로드 URL(mock) — 실제로는 S3 객체다. 위 download 응답의 url 이 이 경로를

@@ -723,12 +723,17 @@ export function buildAplusModule(
   spec: AplusSpec,
   m: AplusModuleValue,
   resolve: AplusImageResolver = NO_APLUS_IMAGES,
-  options: { devVariants?: boolean } = {},
+  /**
+   * tolerateEmptyRequired — 실제 작업 N5 검수 미리보기 전용. 「필수 칸 비어 있음」만으로는 그리기를 멈추지 않는다(빈 칸은 비운 채 그린다).
+   * 빈 필수 텍스트는 필수 칸 공란 경고 · 확정 차단이, 빈 필수 이미지는 모듈 안내가 맡는다. 내부 렌더(산출물 PNG)는 쓰지 않는다
+   */
+  options: { devVariants?: boolean; tolerateEmptyRequired?: boolean } = {},
 ): AplusBuildResult {
   const t = getAplusTemplate(spec, m.template);
   if (!t) return { status: 'spec_missing', reason: `규격에 없는 템플릿 ${m.template}` };
   // 규격 조건과 맞지 않는 조합은 그리지 않는다(허용 밖 layout·mode, before_after + cards, single·prose 의 항목, 항목 수 등)
-  const issues = checkAplusModuleAgainstSpec(spec, t.slot, m);
+  const allIssues = checkAplusModuleAgainstSpec(spec, t.slot, m);
+  const issues = options.tolerateEmptyRequired ? allIssues.filter((issue) => !issue.endsWith(': 필수 칸 비어 있음')) : allIssues;
   if (issues.length > 0) return { status: 'spec_error', reason: '규격 조건과 맞지 않는 조합', issues };
   const key = `${m.template}:${m.layout}:${m.mode}`;
   const builder = BUILDERS[key] ?? (options.devVariants ? DEV_BUILDERS[key] : undefined);

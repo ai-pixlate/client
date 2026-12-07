@@ -65,7 +65,9 @@ function toRequest(m: AplusModuleValue): AplusInternalRenderRequest {
 }
 
 async function openRenderer(page: Page) {
-  await page.setExtraHTTPHeaders({ [TOKEN_HEADER]: TOKEN });
+  // 글꼴 CDN·이미지 같은 다른 요청(외부의 /internal/ 경로 포함)에 토큰이 실리지 않게 이 서버의 내부 경로에만 붙인다
+  const origin = new URL(test.info().project.use.baseURL!).origin;
+  await page.route((u) => u.origin === origin && u.pathname.startsWith('/internal/'), (r) => r.continue({ headers: { ...r.request().headers(), [TOKEN_HEADER]: TOKEN } }));
   const response = await page.goto(ROUTE);
   expect(response?.status()).toBe(200);
   await expect(page.locator('html')).toHaveAttribute('data-internal-render', 'ready');
@@ -146,6 +148,11 @@ test('정상 모듈(GS-02 2A) — [data-render-module] 970×300 · 글꼴 400·6
   await expect(mod.locator('[data-placeholder]')).toHaveCount(0);
   await expect(mod.locator('[data-image-missing]')).toHaveCount(0);
   await expect(mod.locator('img[data-aplus-image]')).toHaveCount(req.images.length);
+  // 촬영 대상(b) — 결과물만 있다: 검수 UI(번호 배지 · 선택 테두리 · 손잡이 · 버튼 · 입력 · 실패 안내 · 진단 표시)가 없고, 모듈 밖 페이지에도 다른 표시가 없다
+  await expect(mod.locator('button, input, textarea, [role="alert"], [role="status"], [data-testid]')).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.innerText.trim() === (document.querySelector('[data-render-module]') as HTMLElement).innerText.trim())).toBe(true);
+  // 배율 1 — 캡처 기준 CSS px(970×300)이 기기 배율과 무관하게 그대로다
+  expect(await mod.evaluate((el) => getComputedStyle(el).transform)).toBe('none');
   await expect(page.locator('html')).toHaveAttribute('data-aplus-design-version', APLUS_DESIGN_SOURCE.version);
 });
 
@@ -174,4 +181,64 @@ test('선택 이미지 없는 정상 템플릿(GS-01 4A · 인증 마크 없음)
   expect(res.ok, JSON.stringify(res)).toBe(true);
   await expect(page.locator('[data-render-module] [data-field="mark"]')).toHaveCount(0);
   await expect(page.locator('[data-render-module] [data-placeholder]')).toHaveCount(0);
+});
+
+test('GS-01~03·FE 개발 fixture 의 지원 모듈 전부(mirror 양쪽) — 글자 경계 측정이 렌더 DOM 과 맞아 성공한다', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openRenderer(page);
+  const files = ['gs-01-aplus-plan', 'gs-02-aplus-plan', 'gs-03-aplus-plan', 'dev/dev-1', 'dev/dev-2', 'dev/dev-3', 'dev/dev-4'];
+  const modules = files.flatMap((f) => plan(`lib/aplus/fixtures/${f}.json`).slots.flatMap((s) => (s.module && s.state === 'module' ? [{ name: `${f}-${s.slot}`, m: s.module }] : [])));
+  const failed: string[] = [];
+  let ok = 0;
+  let maxDelta = 0;
+  for (const { name, m } of modules)
+    for (const mirror of [false, true]) {
+      const res = await render(page, toRequest({ ...m, mirror }));
+      // 지원하지 않는 변형(5A · 4A/7A vcenter)의 거절은 정상이다
+      if (!res.ok && res.reason !== 'unsupported-variant') failed.push(`${name} ${m.template}:${m.layout} mirror=${mirror} ${res.reason} ${res.fieldPath} ${res.detail}`);
+      if (res.ok) {
+        ok += 1;
+        maxDelta = Math.max(maxDelta, ...res.texts.flatMap((t) => (t.domDelta ? Object.values(t.domDelta).map(Math.abs) : [])));
+      }
+    }
+  console.log(`모듈 렌더 성공 ${ok} / 시도 ${modules.length * 2} · DOM 대조 최대 차이 ${maxDelta}px`);
+  expect(failed).toEqual([]);
+  expect(ok).toBeGreaterThan(20);
+});
+
+test('4B 전후 라벨 · 5A 항목(BE #201 회신 ③ · 5A items) — 조정 없는 알약 값은 기본 렌더와 PNG 가 같고, 5A 는 items 가 있을 때만 그린다', async ({ page }) => {
+  await openRenderer(page);
+  const shot = async (name: string) => {
+    const png = await page.locator('[data-render-module]').screenshot();
+    await test.info().attach(name, { body: png, contentType: 'image/png' });
+    return png;
+  };
+  // 4B before_after(GS-03 4번 자리)
+  const GS03 = plan('lib/aplus/fixtures/gs-03-aplus-plan.json');
+  const base4b = toRequest(moduleOf(GS03, 4));
+  const r0 = await render(page, base4b);
+  expect(r0.ok, JSON.stringify(r0)).toBe(true);
+  const png0 = await shot('4b-base.png');
+  const label = base4b.texts.findIndex((t) => t.field === 'title' && t.itemIndex === 0);
+  const pill = { x: 72, y: 228, w: 376, h: 28 };
+  const withLabel = (layoutAdjust: AplusInternalRenderRequest['texts'][number]['layoutAdjust']) => ({ ...base4b, texts: base4b.texts.map((t, i) => (i === label ? { ...t, layoutAdjust } : t)) });
+  for (const [name, adj] of [['4b-noop-null.png', { box: pill, fontScale: null }], ['4b-noop-1.png', { box: pill, fontScale: 1 }]] as const) {
+    const r = await render(page, withLabel(adj));
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect((await shot(name)).equals(png0)).toBe(true);
+  }
+  for (const adj of [{ box: { ...pill, x: 73 }, fontScale: null }, { box: pill, fontScale: 0.9 }]) {
+    const r = await render(page, withLabel(adj));
+    expect(!r.ok && r.reason === 'unsupported-input' && r.fieldPath === 'items[0].title', JSON.stringify(r)).toBe(true);
+  }
+  // 5A(DEV-2 chips 9개 · 8번은 이미지만)
+  const five = moduleOf(plan('lib/aplus/fixtures/dev/dev-2.json'), 5);
+  const req5 = toRequest(five);
+  const none = await render(page, req5);
+  expect(!none.ok && none.reason === 'unsupported-variant', JSON.stringify(none)).toBe(true);
+  const r5 = await render(page, { ...req5, items: five.items.map((it, i) => ({ itemIndex: i, color: it.color })) });
+  expect(r5.ok, JSON.stringify(r5)).toBe(true);
+  await expect(page.locator('[data-render-module] [data-aplus-el="swatch:0"]')).toHaveAttribute('data-swatch-color', five.items[0].color!);
+  await expect(page.locator('[data-render-module] img[data-aplus-image="items[8].image"]')).toHaveCount(1);
+  await shot('5a-items.png');
 });

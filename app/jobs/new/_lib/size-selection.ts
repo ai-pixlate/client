@@ -11,6 +11,7 @@
  */
 
 import type { SalesSite } from './sales-site';
+import type { AplusChannelAvailability } from '../../../../lib/aplus/channel.ts';
 
 export type SizeTab = 'original' | 'change';
 export type SizeChangeMode = 'site' | 'custom';
@@ -29,6 +30,21 @@ export const SITE_SPEC_OPTIONS = [
   { value: 'basic', label: 'Basic', size: null, enabled: false },
 ] as const;
 export type SiteSpec = (typeof SITE_SPEC_OPTIONS)[number]['value'];
+
+/**
+ * 사이즈 선택 → 작업에 보낼 규격(BE openapi 7b009f2 JobPatch · README 7.9 ①).
+ * - 원본 유지 → original.
+ * - 사이즈 변경 · 판매처 맞춤 · 아마존 · Basic A+ 이고, A+ 실사용이 켜졌고(lib/aplus/live-release.ts), 채널 목록의 amazon_us_aplus 행이
+ *   활성일 때만 site + 그 행의 id. 그 밖(커스텀 · 다른 규격 · 채널 없음 · 비활성 · 꺼짐)은 blocked — original 로 몰래 바꾸지 않는다.
+ */
+export type SizeChangeChannel = { kind: 'original' } | { kind: 'aplus'; channelSpecId: number } | { kind: 'blocked' };
+
+export function resolveSizeChangeChannel(state: SizeSelectionState, aplus: AplusChannelAvailability, liveEnabled: boolean): SizeChangeChannel {
+  if (state.tab === 'original') return { kind: 'original' };
+  const isAplusSelection = state.mode === 'site' && state.site === 'amazon' && state.siteSpec === 'basic-a-plus';
+  if (liveEnabled && isAplusSelection && aplus.kind === 'available') return { kind: 'aplus', channelSpecId: aplus.channelSpecId };
+  return { kind: 'blocked' };
+}
 
 export function isSiteSpecEnabled(siteSpec: SiteSpec): boolean {
   return SITE_SPEC_OPTIONS.some((o) => o.value === siteSpec && o.enabled);

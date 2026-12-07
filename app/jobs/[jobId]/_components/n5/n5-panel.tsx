@@ -465,21 +465,30 @@ function TranslationEditor({
     translationFailure != null || recognitionFailed || taskFailures.verifyFailed || previewFailure != null || imageBoundary || overlapping;
   const isReadOnly = editSession.isFinalizing || isSectionExcluded || recognitionFailed;
 
+  // 배치(위치 · 폭 · 글자 크기)만 바꾼 경우에도 [확인]으로 저장한다(12-07 Job 107 — 경계 이탈로 [저장하러 가기]가 꺼져 있으면
+  // 배치를 저장할 길이 없어 고칠 수 없었다). 번역문 저장 의미는 그대로이고, 배치만 저장할 때 번역문 초안은 보내지 않는다
+  const hasLayoutDraft = editSession.unsavedLayoutBlockIds.has(block.id);
+
   async function handleSave() {
     if (isSaving) return; // 저장 중 중복 PATCH 방지(다른 서버 저장 중이면 saveTranslation 이 시작하지 않는다)
     setSaveError(null);
     setSaveConflict(null);
     const sentText = draft;
+    const saveText = isDirty;
     setIsSaving(true);
-    // 저장 경로는 [저장하러 가기]의 미저장 초안 저장과 같다(use-n5-edit-session.ts saveTranslation)
-    const result = await editSession.saveTranslation(block.id, sentText);
-    setIsSaving(false);
-    if (!result.started) return;
-    if (result.ok) {
+    // 번역문: [저장하러 가기]의 미저장 초안 저장과 같은 경로(use-n5-edit-session.ts saveTranslation).
+    // 배치: [저장하러 가기]의 배치 저장과 같은 경로(saveLayout = saveBlockForConfirm — trans1 은 서버 현재 값). 둘 다면 번역문 → 배치 차례로
+    let result = saveText ? await editSession.saveTranslation(block.id, sentText) : null;
+    if (result?.started && result.ok) {
       setSyncedText(sentText);
       setSyncedRevision(result.revision ?? block.revision);
-      return;
     }
+    if ((!result || (result.started && result.ok)) && editSession.unsavedLayoutBlockIds.has(block.id)) {
+      result = await editSession.saveLayout(block.id);
+    }
+    setIsSaving(false);
+    if (!result?.started) return;
+    if (result.ok) return;
     // 초안은 그대로 두고 실패 표시만 켠다(PM: 번역문 저장 실패는 입력 유지) — 409 포함
     if (result.conflict) {
       setSaveConflict(result.conflict);
@@ -644,7 +653,7 @@ function TranslationEditor({
               e.stopPropagation();
               handleSave();
             }}
-            disabled={!isDirty || isSaving || editSession.isEditLocked || isSectionExcluded || recognitionFailed}
+            disabled={(!isDirty && !hasLayoutDraft) || isSaving || editSession.isEditLocked || isSectionExcluded || recognitionFailed}
             // Figma Button Tertiary · XS — 흰 바탕 · 12 Regular. 비활성은 글자만 #999(57:1582)
             className="flex h-6 items-center justify-center rounded-[4px] bg-white px-2.5 text-[12px] leading-[normal] tracking-[-0.02em] text-[#171717] disabled:cursor-not-allowed disabled:text-[#999]"
           >
@@ -1697,16 +1706,19 @@ const N5_REVIEW_ROW_BOTTOM_GAP = 16;
  * [저장하러 가기]로 포커스 복귀)를 쓴다. 항목이 많으면 목록만 스크롤하고 버튼은 남는다. 저장하지 못한 번역문은 Figma에 없는
  * 묶음이라 같은 형식으로 더했다.
  */
-function ReviewIssuesDialog({
+export function ReviewIssuesDialog({
   issues,
   onCancel,
   onContinue,
   returnFocusRef,
+  formatLocation = formatN5ReviewIssueLocation,
 }: {
   issues: N5ReviewIssue[];
   onCancel: () => void;
   onContinue: () => void;
   returnFocusRef: RefObject<HTMLButtonElement | null>;
+  /** 위치 표기 — 기본 「섹션 3 -2」. A+ 모듈 검수(aplus-live-review.tsx)는 「모듈 3 -2」 */
+  formatLocation?: (issue: N5ReviewIssue) => string;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalDialog(dialogRef, { onClose: onCancel, returnFocusRef });
@@ -1774,7 +1786,7 @@ function ReviewIssuesDialog({
                       <div key={`${issue.sectionId}-${issue.blockId ?? issue.stageLabel}-${i}`} data-review-issue className="flex items-center gap-3">
                         <span aria-hidden="true" className={`size-[5px] shrink-0 rounded-full ${group.isWarning ? 'bg-[#ff6a38]' : 'bg-[#707070]'}`} />
                         <div className="flex min-w-0 flex-col gap-0.5 leading-[normal] text-[#707070]">
-                          <p className="text-[14px] tracking-[-0.01em]">{formatN5ReviewIssueLocation(issue)}</p>
+                          <p className="text-[14px] tracking-[-0.01em]">{formatLocation(issue)}</p>
                           {/* 규제 경고는 블록당 1건 — 그 블록의 판정 유형(금지 · 조건부 · 공통)을 같은 줄에 함께 보인다 */}
                           <p className="text-[12px] tracking-[-0.02em]">
                             {issue.regulationLabels && issue.regulationLabels.length > 0 && (

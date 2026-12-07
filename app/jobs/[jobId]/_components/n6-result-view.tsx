@@ -325,9 +325,14 @@ function PixMark() {
   );
 }
 
-function CompletionBanner() {
+/** 완료 배너. A+ 결과 화면(aplus-live-result.tsx)은 같은 배너에 문구만 바꿔 쓴다(산출물 계약 전이라 「내려받을 수 있습니다」를 말하지 않는다) */
+export function CompletionBanner({
+  eyebrow = 'READY TO EXPORT',
+  lines = ['최종 결과물을 원하는 형식으로 내려받거나', '보관함에 저장할 수 있습니다.'],
+  testId = 'n6-completion-banner',
+}: { eyebrow?: string; lines?: [string, string]; testId?: string } = {}) {
   return (
-    <div data-testid="n6-completion-banner" className="relative h-[150px] w-[447px] max-w-full shrink-0 overflow-hidden rounded-[8px] bg-[#171717]">
+    <div data-testid={testId} className="relative h-[150px] w-[447px] max-w-full shrink-0 overflow-hidden rounded-[8px] bg-[#171717]">
       <div className="absolute left-[310px] top-[-38px] size-[170px]">
         <div className="absolute inset-[-21.18%]">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -343,11 +348,11 @@ function CompletionBanner() {
           높이를 바꾸는 대신 Figma가 실제로 쓰는 타이트한 line-height(eyebrow/
           description 14px, title 24px)를 그대로 맞췄다. */}
       <div className="absolute left-6 top-5 flex w-[300px] flex-col gap-6">
-        <p className="text-[12px] leading-[14px] font-light tracking-[-0.04em] text-[#b8b8b8]">READY TO EXPORT</p>
+        <p className="text-[12px] leading-[14px] font-light tracking-[-0.04em] text-[#b8b8b8]">{eyebrow}</p>
         <p className="text-[20px] leading-[24px] font-semibold tracking-[-0.02em] text-white">번역이 완료되었습니다.</p>
         <div className="text-[12px] leading-[14px] font-light tracking-[-0.04em] text-[#b8b8b8]">
-          <p>최종 결과물을 원하는 형식으로 내려받거나</p>
-          <p>보관함에 저장할 수 있습니다.</p>
+          <p>{lines[0]}</p>
+          <p>{lines[1]}</p>
         </div>
       </div>
       <div className="absolute right-5 top-5">
@@ -407,15 +412,17 @@ interface ViewerImage {
   height?: number;
 }
 
-function PreviewImage({ image }: { image: ViewerImage }) {
+function PreviewImage({ image, framed = false }: { image: ViewerImage; framed?: boolean }) {
   const [failed, setFailed] = useState(false);
+  // framed — A+ 모듈 PNG 처럼 한 장씩 떼어 보일 때(이어 붙인 한 장으로 보이지 않게) 각 이미지에 테두리를 둔다
+  const edge = framed ? 'border border-[#eaeaea] bg-white' : 'border-b border-[#eaeaea] last:border-b-0';
 
   if (!image.url || failed) {
     const hasRatio = (image.width ?? 0) > 0 && (image.height ?? 0) > 0;
     return (
       <div
         data-testid="n6-viewer-image-missing"
-        className={`flex w-full flex-col items-center justify-center gap-2 border-b border-[#eaeaea] bg-[#f5f5f5] text-[12px] text-[#999] last:border-b-0 ${hasRatio ? '' : 'h-48'}`}
+        className={`flex w-full flex-col items-center justify-center gap-2 bg-[#f5f5f5] text-[12px] text-[#999] ${edge} ${hasRatio ? '' : 'h-48'}`}
         style={hasRatio ? { aspectRatio: `${image.width} / ${image.height}` } : undefined}
       >
         {failed ? '이미지를 불러올 수 없습니다' : image.missingText}
@@ -428,7 +435,7 @@ function PreviewImage({ image }: { image: ViewerImage }) {
     <img
       src={image.url}
       alt={image.alt}
-      className="block w-full border-b border-[#eaeaea] last:border-b-0"
+      className={`block w-full ${edge}`}
       onError={() => setFailed(true)}
     />
   );
@@ -439,12 +446,15 @@ function FinalPreview({
   testId = 'n6-final-preview',
   emptyText = '표시할 결과 이미지가 없습니다.',
   notice,
+  separated = false,
 }: {
   images: ViewerImage[];
   testId?: string;
   emptyText?: string;
   /** 뷰어 좌상단 안내(렌더 중 미리보기의 「이전 미리보기」 등) */
   notice?: React.ReactNode;
+  /** 이미지를 한 장씩 떼어 보인다(A+ 모듈 PNG — 모듈마다 따로 만든 산출물이라 이어 붙인 한 장처럼 보이지 않게) */
+  separated?: boolean;
 }) {
   const [zoom, setZoom] = useState(1);
   const hasContent = images.length > 0;
@@ -546,11 +556,11 @@ function FinalPreview({
               // useLayoutEffect 참고) — Tailwind %가 아니라 px 고정값을 쓰는 이유는
               // 바깥 sizing wrapper의 width(canvasWidth*zoom)가 % 기준을 다시
               // 바꿔버리는 순환을 막기 위해서다.
-              className="flex flex-col items-start border border-[#eaeaea] bg-white"
+              className={separated ? 'flex flex-col items-start gap-4' : 'flex flex-col items-start border border-[#eaeaea] bg-white'}
               style={{ width: canvasWidth || undefined, transform: `scale(${zoom})`, transformOrigin: 'top left' }}
             >
               {images.map((image) => (
-                <PreviewImage key={image.key} image={image} />
+                <PreviewImage key={image.key} image={image} framed={separated} />
               ))}
             </div>
           </div>
@@ -597,7 +607,7 @@ const DEFAULT_SELECTED_TYPES = new Set(['images', 'csv']);
 const COMING_SOON_TYPES = new Set(['html', 'psd']);
 
 /** Figma Checkbox(28:77) — checked(white+orange border)/unchecked(white+gray border)/disabled(gray fill) 3종. */
-function ArtifactCheckbox({
+export function ArtifactCheckbox({
   id,
   checked,
   disabled,
@@ -637,10 +647,10 @@ function ArtifactCheckbox({
  * 행 높이 — Figma 643:5523 Frame 321: 첫 행(Output Row 인스턴스 787:5995)은 글 39 아래 20 뒤 구분선(행 60),
  * 둘째 행부터는 16 뒤 구분선(행 56). 행 사이는 20(gap-5). 이름 줄은 17(Output Name h17)
  */
-const ROW_DIVIDER_GAP = (first: boolean) => (first ? 'gap-5' : 'gap-4');
+export const ROW_DIVIDER_GAP = (first: boolean) => (first ? 'gap-5' : 'gap-4');
 
 /** 행 오른쪽 동작 칸(Figma Button XS 폭 97). 다운로드·안내 문구가 모두 같은 가운데 축에 놓인다 */
-function ArtifactActionSlot({ type, children }: { type: string; children: React.ReactNode }) {
+export function ArtifactActionSlot({ type, children }: { type: string; children: React.ReactNode }) {
   return (
     <div data-testid={`n6-action-slot-${type}`} className="flex w-[97px] shrink-0 items-center justify-center">
       {children}
@@ -648,7 +658,7 @@ function ArtifactActionSlot({ type, children }: { type: string; children: React.
   );
 }
 
-function ComingSoonLabel() {
+export function ComingSoonLabel() {
   return <span className="text-center leading-[normal] text-[12px] font-light tracking-[-0.04em] whitespace-nowrap text-[#999]">준비 중</span>;
 }
 
@@ -658,24 +668,29 @@ function ComingSoonLabel() {
  * 아래 "선택 항목 내보내기"(묶음)와 별개 흐름이라, 행마다 독립된 mutation을 갖는다(체크박스 선택과 무관).
  * HTML/PSD는 이 컨트롤 자체를 렌더하지 않는다(항상 disabled, 호출 자체가 없다).
  */
+/** 작업 종류별 산출물 설명 덮어쓰기(A+ — images 묶음 안의 baked/ · images/ 폴더). 요청 값 · 행 구성은 바꾸지 않는다 */
+type ArtifactDescOverride = Partial<Record<string, string>>;
+
 function ArtifactRow({
   jobId,
   component,
   checked,
   onToggle,
   first,
+  descOverride,
 }: {
   jobId: string;
   component: ApiDeliverableComponent;
   checked: boolean;
   onToggle: () => void;
   first: boolean;
+  descOverride?: ArtifactDescOverride;
 }) {
   const type = component.type ?? 'unknown';
   const isComingSoon = COMING_SOON_TYPES.has(type);
   const disabled = isComingSoon || !component.isActive;
   const label = ARTIFACT_LABEL[type] ?? type;
-  const desc = ARTIFACT_DESC[type] ?? '';
+  const desc = descOverride?.[type] ?? ARTIFACT_DESC[type] ?? '';
 
   const downloadMutation = useN6DownloadMutation(jobId);
   const rowError = downloadMutation.error instanceof N6DownloadError ? n6DownloadErrorText(downloadMutation.error.failure, isN6FirstDownloadEnabled(), downloadMutation.error.recheck) : null;
@@ -768,14 +783,14 @@ function SelectionSummary({ selectedTypes }: { selectedTypes: string[] }) {
   );
 }
 
-const EXPORT_PANEL_CLASS = 'flex min-h-0 w-[456px] shrink-0 flex-col justify-between gap-5 self-stretch';
+export const EXPORT_PANEL_CLASS = 'flex min-h-0 w-[456px] shrink-0 flex-col justify-between gap-5 self-stretch';
 
 /**
  * 패널 위쪽(배너·산출물 목록·요약) 스크롤 영역 — 화면이 낮아(1440×900 등) 내용이 남으면 이 영역 안에서만 스크롤한다.
  * 아래에 더 볼 내용이 남아 있을 때만 하단 경계에 흰 페이드(72 — N5 패널 Figma 1069:10284 와 같은 표현)를 얹어, 잘린 줄이
  * CTA 에 가려진 것처럼 보이지 않게 경계를 드러낸다. 끝까지 내리면 페이드가 사라진다. 페이드는 누르기를 가로채지 않는다(2026-11-30 로컬 검수).
  */
-function ExportScrollArea({ children }: { children: React.ReactNode }) {
+export function ExportScrollArea({ children }: { children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [moreBelow, setMoreBelow] = useState(false);
   const update = useCallback(() => {
@@ -810,7 +825,7 @@ const EXPORT_SCROLL_CLASS =
  * 렌더 중 패널 — Figma 1262:7603. 렌더가 끝나기 전에는 산출물 데이터가 없어 고정된 행 구조만 보이고 모든 조작을 막는다.
  * 요청을 만드는 코드가 없다. 행 이름은 완료 화면과 같은 화면 문구이고 서버 값이 아니다.
  */
-function PendingExportPanel({ selected, onToggle }: { selected: Set<string>; onToggle: (type: string) => void }) {
+function PendingExportPanel({ selected, onToggle, descOverride }: { selected: Set<string>; onToggle: (type: string) => void; descOverride?: ArtifactDescOverride }) {
   return (
     <div data-testid="n6-export-panel-pending" className={EXPORT_PANEL_CLASS}>
       <ExportScrollArea>
@@ -841,7 +856,7 @@ function PendingExportPanel({ selected, onToggle }: { selected: Set<string>; onT
                         {ARTIFACT_LABEL[type]}
                       </span>
                       <span className={`leading-[normal] text-[12px] font-light tracking-[-0.04em] ${COMING_SOON_TYPES.has(type) ? 'text-[#b8b8b8]' : 'text-[#707070]'}`}>
-                        {ARTIFACT_DESC[type]}
+                        {descOverride?.[type] ?? ARTIFACT_DESC[type]}
                       </span>
                     </label>
                     <ArtifactActionSlot type={type}>
@@ -896,11 +911,13 @@ function ExportPanel({
   components,
   selected: selectedState,
   onToggle,
+  descOverride,
 }: {
   jobId: string;
   components: ApiDeliverableComponent[];
   selected: Set<string>;
   onToggle: (type: string) => void;
+  descOverride?: ArtifactDescOverride;
 }) {
   // 표시 순서만 ARTIFACT_DISPLAY_ORDER로 정렬한다 — component 객체 자체(type
   // 포함)는 그대로라 checkbox/선택 state/handleExport 페이로드의 타입 의미는
@@ -1000,6 +1017,7 @@ function ExportPanel({
                 checked={selected.has(component.type ?? '')}
                 onToggle={() => onToggle(component.type ?? '')}
                 first={index === 0}
+                descOverride={descOverride}
               />
             ))}
           </div>
@@ -1104,7 +1122,22 @@ export interface N6RenderAbort {
   abortNotice: string | null;
 }
 
-export function N6ResultView({ jobId, abort }: { jobId: string; abort: N6RenderAbort }) {
+/**
+ * A+ 작업의 N6(aplus/aplus-live-result.tsx) — 요청 · 상태 처리(confirm 이 등록한 최종 렌더 → /tasks → /deliverables → /export → 다운로드 → /save)는
+ * 원본 N6 그대로이고 보이는 것만 바꾼다(BE #201 회신 ④).
+ * - 렌더 중 · 실패 중 왼쪽: GET /preview(원본 섹션 미리보기) 대신 FE 렌더러 미리보기(interim — 최종 결과물 아님 안내 포함)
+ * - 완료 뒤 왼쪽: deliverables 를 서버 순서대로 한 장씩(포함 모듈당 970×300 PNG — 비율 자리 970:300). 렌더가 끝나지 않으면(실패 포함) 산출물을 받지 않는다
+ * - 산출물 행: 서버 components(csv · images) 그대로. images 는 baked/ · images/ 폴더를 담은 ZIP 이라 설명만 바꾼다(요청 값 아님)
+ */
+export interface N6AplusVariant {
+  interim: React.ReactNode;
+  descOverride: ArtifactDescOverride;
+}
+
+/** A+ 모듈 산출물 한 장의 크기(서버 결과 PNG · 비율 자리용) */
+const APLUS_MODULE_PNG = { width: 970, height: 300 } as const;
+
+export function N6ResultView({ jobId, abort, aplus }: { jobId: string; abort: N6RenderAbort; aplus?: N6AplusVariant }) {
   // page.tsx 와 같은 /tasks query 다 — 중단 요청 중에는 이 화면의 polling 도 멈춘다(늦은 실패 응답이 복귀한 N5 를 N6 로 되돌리지 않게.
   // 재조회는 useJobAbort 가 한다). page 쪽만 멈추면 이 observer 가 계속 2초마다 받는다
   const tasksQuery = useJobTasksQuery(jobId, { polling: !abort.abortPending });
@@ -1150,7 +1183,8 @@ export function N6ResultView({ jobId, abort }: { jobId: string; abort: N6RenderA
   // validation은 계약대로 계속 불러오지만(아래 body 참고), 화면에는 쓰지 않는다.
   const deliverablesQuery = useDeliverablesQuery(jobId, { enabled: renderDone });
   // 렌더 진행·실패 중에만 기존 GET /preview 를 받는다(BE 11-26). 렌더가 끝나면 받지 않고, 아래 분기도 최종 산출물만 그린다
-  const interimPreviewQuery = useN6InterimPreviewQuery(jobId, { enabled: !renderDone && !tasksQuery.isLoading && !tasksQuery.isError });
+  // A+ 작업은 원본 섹션 미리보기(/preview)를 부르지 않는다 — FE 렌더러 미리보기를 쓴다
+  const interimPreviewQuery = useN6InterimPreviewQuery(jobId, { enabled: !aplus && !renderDone && !tasksQuery.isLoading && !tasksQuery.isError });
   const validationQuery = useValidationQuery(jobId, { enabled: renderDone });
 
   let body: React.ReactNode;
@@ -1184,7 +1218,15 @@ export function N6ResultView({ jobId, abort }: { jobId: string; abort: N6RenderA
     // 렌더 중·실패 — 같은 자리(미리보기 뷰어 + 렌더 중 패널) 위에 진행 모달 또는 오류 모달이 뜬다(Figma 1262:7603 — dim 아래 페이지가 보인다).
     // 뷰어는 기존 GET /preview 의 섹션 미리보기다(최종 산출물 아님). 서버가 이미지를 주지 않으면 비워 두고 안내만 한다(임의 이미지 금지)
     const interim = interimPreviewQuery.isSuccess ? toN6InterimPreview(interimPreviewQuery.data) : null;
-    body = (
+    body = aplus ? (
+      <div className="flex min-h-0 flex-1 gap-[clamp(24px,3.594vw,69px)]">
+        <div data-testid="n6-render-preview" data-preview-state="aplus" className="relative flex min-w-0 flex-1 rounded-[8px] bg-[#f5f5f5]">
+          {aplus.interim}
+          {isRenderRunning && <RenderProgressOverlay percent={renderItem ? toRenderPercent(tasksQuery.data?.progress) : null} />}
+        </div>
+        <PendingExportPanel selected={selectedTypes} onToggle={toggleSelectedType} descOverride={aplus.descOverride} />
+      </div>
+    ) : (
       <div className="flex min-h-0 flex-1 gap-[clamp(24px,3.594vw,69px)]">
         <div data-testid="n6-render-preview" data-preview-state={interim ? 'shown' : interimPreviewQuery.isPending ? 'loading' : interimPreviewQuery.isError ? 'error' : 'empty'} className="relative flex min-w-0 flex-1 rounded-[8px] bg-[#f5f5f5]">
           {interim ? (
@@ -1231,9 +1273,14 @@ export function N6ResultView({ jobId, abort }: { jobId: string; abort: N6RenderA
       // 1440에서도 레이아웃이 깨지지 않는다. transform:scale()은 쓰지 않는다.
       <div className="flex min-h-0 flex-1 gap-[clamp(24px,3.594vw,69px)]">
         <FinalPreview
-          images={deliverables.map((dlv, i) => ({ key: dlv.id ?? `dlv-${i}`, url: dlv.imageUrl, alt: '번역 결과 이미지', missingText: '이미지를 불러올 수 없습니다' }))}
+          separated={!!aplus}
+          images={deliverables.map((dlv, i) =>
+            aplus
+              ? { key: dlv.id ?? `dlv-${i}`, url: dlv.imageUrl, alt: `A+ 모듈 ${i + 1} 결과 이미지`, missingText: '이미지를 불러올 수 없습니다', ...APLUS_MODULE_PNG }
+              : { key: dlv.id ?? `dlv-${i}`, url: dlv.imageUrl, alt: '번역 결과 이미지', missingText: '이미지를 불러올 수 없습니다' },
+          )}
         />
-        <ExportPanel jobId={jobId} components={components} selected={selectedTypes} onToggle={toggleSelectedType} />
+        <ExportPanel jobId={jobId} components={components} selected={selectedTypes} onToggle={toggleSelectedType} descOverride={aplus?.descOverride} />
       </div>
     );
   }

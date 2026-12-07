@@ -98,7 +98,7 @@ interface N5TranslationValue {
 }
 
 /** 응답을 받지 못한 저장 뒤 서버 상태를 다시 받는 한 번의 기다림 상한(ms) — FE 구현값. 넘으면 「확인하지 못함」으로 두고 잠금은 유지한다 */
-const N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS = 15_000;
+export const N5_UNCERTAIN_SAVE_RECONCILE_LIMIT_MS = 15_000;
 
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -204,6 +204,16 @@ export interface N5EditSessionApi {
    * 실패하면 local 초안(번역문·배치)을 그대로 둔다.
    */
   saveBlockForConfirm: (blockId: number) => Promise<TranslationSaveResult>;
+  /**
+   * 배치(layoutAdjust) 초안이 있는 블록 — 렌더할 때 읽는 반응형 값. 칸의 [확인]이 배치만 바뀌어도 켜지는 기준이다(12-07 Job 107 교착).
+   * 확정 버튼이 경계 이탈로 꺼져 있으면 [저장하러 가기]로는 배치를 저장할 수 없으므로, 배치 저장 경로를 확정과 분리한다.
+   */
+  unsavedLayoutBlockIds: ReadonlySet<number>;
+  /**
+   * 칸의 [확인] — 배치만 저장한다. 요청은 [저장하러 가기]의 배치 저장과 같다(PATCH { trans1: 서버 현재 값, revision, layoutAdjust } ·
+   * 멱등 키 · 결과 불명 재확인 · revision 충돌 · 재확인 실패 정책 모두 같은 경로). 번역문 초안은 보내지도 지우지도 않는다. 확정(confirm)은 부르지 않는다.
+   */
+  saveLayout: (blockId: number) => Promise<TranslationSaveResult>;
   /**
    * 번역문 한 칸 저장 — PATCH { trans1, revision(실행 시점 최신) }. 칸의 [확인]과 [저장하러 가기]의 미저장 초안 저장이 같은 경로를 쓴다.
    * 성공하면 초안 정리·재렌더 task 기록·이력 1단계, 실패하면 초안을 남기고 실패 표시(409 는 충돌 최신값).
@@ -685,9 +695,13 @@ export function useN5EditSession({
   // ── 배치(layoutAdjust) ─ 조작은 local 초안만. 서버 저장은 [저장하러 가기]에서 한 번(saveBlockForConfirm) ──
   /** 배치를 조작했지만 아직 서버에 저장하지 않은 블록 */
   const layoutDirtyRef = useRef(new Set<number>());
+  // 위 ref 의 렌더용 사본(칸의 [확인] 활성 — unsavedLayoutBlockIds). 저장 경로는 지금처럼 ref 를 읽는다
+  const [layoutDirtyIds, setLayoutDirtyIds] = useState<ReadonlySet<number>>(() => new Set());
   const setLayoutDirty = useCallback((blockId: number, dirty: boolean) => {
+    if (dirty === layoutDirtyRef.current.has(blockId)) return;
     if (dirty) layoutDirtyRef.current.add(blockId);
     else layoutDirtyRef.current.delete(blockId);
+    setLayoutDirtyIds(new Set(layoutDirtyRef.current));
   }, []);
   /** 배치 초안(박스 · 글자 배율)을 버리고 마지막 확인값(서버 값)으로 돌아간다 — 저장 재확인 실패(PM 2026-12-01)에서만 쓴다 */
   const discardLayoutDraft = useCallback((blockId: number) => {
@@ -699,7 +713,7 @@ export function useN5EditSession({
     };
     setBboxDrafts(without);
     setFontScaleDrafts(without);
-    layoutDirtyRef.current.delete(blockId);
+    if (layoutDirtyRef.current.delete(blockId)) setLayoutDirtyIds(new Set(layoutDirtyRef.current));
   }, []);
 
   /**
@@ -1140,6 +1154,21 @@ export function useN5EditSession({
     [beginServerEdit, clearHistoryConflict, createBlockRequest, discardLayoutDraft, endServerEdit, jobId, pendingLayoutPatch, queryClient, recordConflict, runBlockSave, serverBlockAfter, setLayoutDirty, setRerenderTask, updateTranslationDraft],
   );
 
+  /** 칸의 [확인] 배치 저장 — 최종 저장 중에는 시작하지 않는다(saveTranslation 과 같은 규칙). 요청 · 복구는 saveBlockForConfirm 그대로 */
+  const saveLayout = useCallback(
+    async (blockId: number): Promise<TranslationSaveResult> => (finalizingRef.current ? { started: false } : saveBlockForConfirm(blockId)),
+    [saveBlockForConfirm],
+  );
+  // 렌더할 때 읽는 값 — pendingLayoutPatch 와 같은 규칙(dirty · 렌더 대상 · 박스나 배율 초안이 있음)을 현재 state 로 계산한다
+  const unsavedLayoutBlockIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const block of blocks) {
+      if (!layoutDirtyIds.has(block.id) || !isLayoutRenderTarget(block)) continue;
+      if (bboxDrafts.has(block.id) || fontScaleDrafts.has(block.id)) ids.add(block.id);
+    }
+    return ids;
+  }, [blocks, bboxDrafts, fontScaleDrafts, layoutDirtyIds]);
+
   const isIdle = session.inFlight === null && pendingEdits === 0;
   const hasPendingServerEdits = !isIdle;
   const isServerEditPending = useCallback(() => sessionRef.current.inFlight !== null || pendingEditsRef.current > 0, []);
@@ -1187,6 +1216,8 @@ export function useN5EditSession({
     listUnsavedLayoutBlockIds,
     listUnsavedTranslationBlockIds,
     saveBlockForConfirm,
+    unsavedLayoutBlockIds,
+    saveLayout,
     saveTranslation,
   };
 }

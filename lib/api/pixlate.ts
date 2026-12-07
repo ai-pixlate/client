@@ -263,6 +263,17 @@ export function analyzeJob(jobId: string): Promise<ApiAcceptedTask> {
   return apiFetch<ApiAcceptedTask>(`/jobs/${jobId}/analyze`, { method: 'POST' });
 }
 
+/**
+ * N2 전체 분석 실패 [다시 시도] — 같은 ANL-01(POST /analyze · 본문 없음)이지만 HTTP 상태를 보존한다(400 · 409 · 5xx 를 구분해 안내).
+ * N1 첫 분석 시작은 위 analyzeJob 그대로 둔다(그 화면의 오류 문구 처리를 바꾸지 않는다). 자동 재전송하지 않는다.
+ */
+export async function retryAnalyzeJob(jobId: string): Promise<ApiAcceptedTask> {
+  const res = await authorizedFetch(`/jobs/${jobId}/analyze`, { method: 'POST' });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiRequestError(res.status, body);
+  return (body ?? {}) as ApiAcceptedTask;
+}
+
 // ─────────────────────────────────────────────
 // N3 — 섹션 (3단계: N3 UI가 ApiSection을 직접 소비하도록 전환 — 2단계에서
 // 쓰던 legacy SectionsResponse 변환 adapter는 제거했다)
@@ -373,6 +384,37 @@ export interface IdempotentPatchResponse<T> {
   data: T;
   /** 응답 헤더 Idempotent-Replayed: true — 같은 키·같은 요청의 최초 응답 재생 */
   replayed: boolean;
+}
+
+// ─────────────────────────────────────────────
+// A+ 결과 판(BE openapi 7b009f2 — aplusGet · aplusTextSlotPatch · aplusModulePatch). 호출은 A+ 실사용 릴리스 범위
+// (lib/aplus/live-release.ts)가 켜졌고 작업이 A+ 작업일 때만이다. 응답 형식 확인은 lib/aplus/public-response.ts 가 한다.
+// 두 PATCH 는 블록 PATCH 와 같은 「저장 공통」(Idempotency-Key · Idempotent-Replayed · 409 REVISION_CONFLICT details.current · 503)이다.
+// ─────────────────────────────────────────────
+
+/** GET /jobs/{jobId}/aplus — 결과 판이 없으면 200 + resultId null · 빈 배열 */
+export function getAplusResult(jobId: string): Promise<unknown> {
+  return apiFetch<unknown>(`/jobs/${jobId}/aplus`);
+}
+
+/** PATCH /jobs/{jobId}/aplus/text-slots/{textSlotId} — 본문은 바꾼 필드만(text · layoutAdjust) + revision. 응답 { textSlot, rerenderTaskId } */
+export function patchAplusTextSlot(
+  jobId: string,
+  textSlotId: number,
+  payload: { text?: string; revision: number; layoutAdjust?: { box?: { x: number; y: number; w: number; h: number } | null; fontScale?: number | null } | null },
+  options: IdempotentPatchOptions = {},
+): Promise<IdempotentPatchResponse<{ textSlot: unknown; rerenderTaskId: number | null }>> {
+  return sendIdempotentPatch(`/jobs/${jobId}/aplus/text-slots/${textSlotId}`, payload, options);
+}
+
+/** PATCH /jobs/{jobId}/aplus/modules/{moduleId} — { action: exclude | restore, revision }. 응답은 갱신된 모듈 전체 */
+export function patchAplusModule(
+  jobId: string,
+  moduleId: number,
+  payload: { action: 'exclude' | 'restore'; revision: number },
+  options: IdempotentPatchOptions = {},
+): Promise<IdempotentPatchResponse<unknown>> {
+  return sendIdempotentPatch(`/jobs/${jobId}/aplus/modules/${moduleId}`, payload, options);
 }
 
 /** 블록·섹션 PATCH 공통 전송. 같은 본문 객체는 같은 JSON 으로 직렬화된다(요청 기록의 본문은 freeze 돼 바뀌지 않는다) */

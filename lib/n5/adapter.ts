@@ -865,6 +865,11 @@ export interface JobMetaViewModel {
   countryLabel: string | null;
   /** Job.channelSpecId → GET /master/channel-specs 의 name */
   channelLabel: string | null;
+  /**
+   * 채널이 출력 규격(Job.specType=site — A+ 등 판매처 규격으로 이미지를 다시 만든다)이다. 화면은 「출력 규격: {채널}」로 보여
+   * 판매 사이트(salesSite · 사이트 규칙 검사)와 구분한다. 원본 규격(original)의 채널 표시는 그대로다
+   */
+  isOutputSpecChannel: boolean;
   regulatoryClassLabel: string | null;
   categoryLabel: string | null;
   /** 서버가 salesSite 를 명시적으로 null 로 준 작업(판매 사이트 미선택). 키가 없는 응답은 미선택으로 보지 않는다 */
@@ -872,7 +877,7 @@ export interface JobMetaViewModel {
 }
 
 export function toJobMetaViewModel(
-  job: { targetCountry?: string | null; channelSpecId?: number | null; regulatoryClass?: string | null; categoryId?: number | null; otcMonograph?: unknown },
+  job: { targetCountry?: string | null; channelSpecId?: number | null; specType?: string | null; regulatoryClass?: string | null; categoryId?: number | null; otcMonograph?: unknown },
   countries: readonly { code?: string; name?: string }[],
   categories: readonly { id?: number; name?: string }[],
   regulatoryClassLabels: Readonly<Record<string, string>>,
@@ -890,6 +895,7 @@ export function toJobMetaViewModel(
   return {
     countryLabel: countries.find((country) => country.code === job.targetCountry)?.name ?? null,
     channelLabel: channelName ? channelName : null,
+    isOutputSpecChannel: !!channelName && job.specType === 'site',
     regulatoryClassLabel: classLabel && otcName ? `${classLabel} — ${otcName}` : classLabel,
     categoryLabel: categories.find((category) => category.id === job.categoryId)?.name ?? null,
     isSalesSiteUnset: 'salesSite' in job && job.salesSite === null,

@@ -69,6 +69,28 @@ export function applyN5CleanBlock(block: ApiTextBlock): ApiTextBlock {
   return { ...block, signals, trans1: block.trans1 ?? 'Mock translation' };
 }
 
+/**
+ * n5-boundary-deadlock — 원본 규격 Job 107(섹션 324 · 블록 3384 · 3385) 재현용 고정 사례. 서버 저장값 기준으로 섹션 501(1000×900) 아래
+ * 경계를 두 블록이 실제로 넘는다(9102 · 9111 — 화면 표시 섹션 1-2 · 1-3, 글자 ink 기준 약 56px · 13.8px — Job 107 의 56 · 13.9 와 같은 조건). 배치를 고쳐 저장하지 않으면 확정할 수 없다.
+ * n5-clean 과 같이 저장 전 확인 항목(번역 실패 · 금지 표현 · 9104 넘침)은 없다. Mock 전용이며 실제 API 데이터가 아니다.
+ */
+export function isN5BoundaryDeadlockScenario(referrer: string): boolean {
+  return scenarioOf(referrer) === 'n5-boundary-deadlock';
+}
+
+export const N5_BOUNDARY_DEADLOCK_BOXES: Readonly<Record<number, { x: number; y: number; w: number; h: number }>> = {
+  9102: { x: 40, y: 855, w: 900, h: 100 },
+  9111: { x: 40, y: 871, w: 300, h: 40 },
+};
+
+export function applyN5BoundaryDeadlockBlock(block: ApiTextBlock): ApiTextBlock {
+  const clean = applyN5CleanBlock(block);
+  const box = N5_BOUNDARY_DEADLOCK_BOXES[block.id as number];
+  if (!box) return clean;
+  // 번역문은 서버 state 그대로(PATCH 뒤 GET 이 저장한 문장을 돌려준다) — 박스만 섹션 아래쪽으로 덮는다
+  return { ...clean, bbox: box };
+}
+
 /** n3-card-variants — N3 카드 7종 확인용. section 1~5의 상태를 덮는다(선택 variant는 클릭으로 본다) */
 export function isN3CardVariantsScenario(referrer: string): boolean {
   return scenarioOf(referrer) === 'n3-card-variants';

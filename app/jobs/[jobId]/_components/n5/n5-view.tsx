@@ -4,6 +4,9 @@ import { useState } from 'react';
 
 import { INSPECTION_BASIS_LABELS } from '@/lib/job/regulatory-class-labels';
 import { OTC_MONOGRAPH_NAMES } from '@/app/jobs/new/_lib/otc-monograph';
+import { classifyAplusJob } from '@/lib/aplus/channel';
+import { isAplusLiveEnabled } from '@/lib/aplus/live-release';
+import { AplusLiveReview } from '../aplus/aplus-live-review';
 import {
   useJobQuery,
   useMasterCategoriesQuery,
@@ -273,6 +276,25 @@ export function N5View({ jobId }: { jobId: string }) {
   const checkInProgress = (blocksQuery.data ?? []).some((block) => isN5VisibleBlock(block) && block.check?.state === 'in_progress');
   useN5CheckSync(jobId, checkInProgress);
   const sectionDtoById = useN5SectionStatusQuery(jobId);
+
+  // A+ 작업(site + amazon_us_aplus 채널)은 A+ 모듈 검수 화면으로 — A+ 실사용 릴리스 범위(lib/aplus/live-release.ts)가 켜졌을 때만.
+  // 꺼져 있으면 지금처럼 원본 규격 N5 다(A+ 응답을 부르지 않는다). specType=site 만으로 A+ 로 보지 않고 채널 code 로 정한다
+  const [aplusLive] = useState(isAplusLiveEnabled);
+  const aplusKind = aplusLive && jobQuery.data ? classifyAplusJob(jobQuery.data, channelSpecsQuery.data ?? null) : 'not-aplus';
+  if (aplusKind === 'aplus' && jobQuery.data) return <AplusLiveReview jobId={jobId} job={jobQuery.data} />;
+  if (aplusKind === 'unknown') {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-white">
+        {channelSpecsQuery.isError || channelSpecsQuery.isSuccess ? (
+          <p data-testid="n5-channel-unknown" className="text-sm text-red-500">
+            작업 규격을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.
+          </p>
+        ) : (
+          <span className="text-sm text-gray-400">검수 데이터를 불러오는 중...</span>
+        )}
+      </div>
+    );
+  }
 
   const isLoading = jobQuery.isLoading || blocksQuery.isLoading || previewQuery.isLoading;
   const isError = jobQuery.isError || blocksQuery.isError || previewQuery.isError;

@@ -7,8 +7,8 @@ import { APLUS_DESIGN, APLUS_DESIGN_SOURCE } from '@/lib/aplus/design-source';
 import { type AplusBox, type AplusRenderModel, buildAplusModule } from '@/lib/aplus/layout';
 import { type AplusModuleValue, adaptAplusPlan } from '@/lib/aplus/plan-adapter';
 import { APLUS_DEV_FIXTURES, APLUS_FE_DEV_FIXTURES, APLUS_SPEC } from '@/lib/aplus/spec-source';
-import { type AplusTypesetGraphic, aplusFlowLayout, aplusTypesetGraphics, aplusTypesetTexts } from '@/lib/aplus/typeset-input';
-import { measureAplusText, resolveAplusVcenter } from '@/lib/aplus/typeset-measure';
+import { type AplusTypesetGraphic, aplusTypesetGraphics } from '@/lib/aplus/typeset-input';
+import { measureAplusModelTexts, resolveAplusVcenter } from '@/lib/aplus/typeset-measure';
 import type { AplusVcenterPlan } from '@/lib/aplus/vcenter';
 import { APLUS_VCENTER_DEV_CASES } from '@/lib/aplus/vcenter-dev-cases';
 import { type TypesetMeasurer, openTypesetMeasurer } from '@/lib/n5/typeset-measurement';
@@ -62,42 +62,12 @@ declare global {
 }
 
 function measureModule(measurer: TypesetMeasurer, model: AplusRenderModel, slot: number, label: string, dom: Record<string, AplusBox | null>): ModuleRecord {
-  const W = model.canvas.width;
-  const texts = aplusTypesetTexts(model, APLUS_DESIGN.fonts.family);
   // vcenter 묶음: 렌더러와 같은 함수(resolveAplusVcenter)로 이동값을 정하고, 측정 결과는 이동 뒤 최종 좌표로 남긴다
   const plan = resolveAplusVcenter(measurer, model, APLUS_DESIGN.fonts.family);
   const members = new Set(model.vcenterGroup?.members ?? []);
-  const flow = model.elements.find((e) => e.kind === 'flow');
-  const flowHeights =
-    flow && flow.kind === 'flow'
-      ? Object.fromEntries(
-          flow.slots.map((sl) => {
-            const t = sl.text ? texts.find((x) => x.id === sl.text!.id) : undefined;
-            const r = t ? measureAplusText(measurer, t, W) : null;
-            return [sl.key, !sl.text ? 0 : r?.status === 'measured' ? r.textHeightPx : null];
-          }),
-        )
-      : null;
-  const flowLayout = flow && flow.kind === 'flow' && flowHeights ? aplusFlowLayout(flow, flowHeights) : null;
 
-  const records = texts.map((t): TextRecord => {
+  const records = measureAplusModelTexts(measurer, model, APLUS_DESIGN.fonts.family, plan).map(({ text: t, appliedBox: judge, measure: m }): TextRecord => {
     const base = { field: t.field, placement: t.placement, box: t.box, lines: [], ink: null, overflow: null, domDiff: null, drawTop: null, textHeightPx: null };
-    let judge = t.box;
-    let opts: { dy?: number; top?: number } = {};
-    if (members.has(t.id)) {
-      if (plan === null || plan.deltaY === null) return { ...base, status: 'failed', detail: `vcenter 이동값 없음 — ${plan?.status === 'unmeasurable' ? plan.reason : '계획 없음'}` };
-      opts = { dy: plan.deltaY };
-      judge = { ...t.box, y: t.box.y + plan.deltaY };
-    }
-    if (t.placement === 'flow') {
-      const r = flowLayout?.slots.find((x) => x.key === t.flowSlot);
-      if (t.text.trim() && !t.unsupported && !r) return { ...base, status: 'failed', detail: 'flow 칸 위치를 계산하지 못함' };
-      if (r) {
-        opts = { top: r.y };
-        judge = { x: t.box.x, y: r.y, w: t.box.w, h: r.h };
-      }
-    }
-    const m = measureAplusText(measurer, t, W, opts);
     if (m.status === 'unsupported') return { ...base, status: 'unsupported', detail: m.reason };
     if (m.status === 'empty') return { ...base, status: 'empty' };
     if (m.status === 'failed') return { ...base, status: 'failed', detail: m.detail };
