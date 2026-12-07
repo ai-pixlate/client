@@ -445,8 +445,10 @@ function TranslationEditor({
   // 저장 중([확인] → 저장 중…)에는 내지 않는다. 저장 실패(오류 문구 · 409 충돌)에는 입력을 남긴 채 함께 보인다
   // (PRD v3.6.6 F-CFM-02 「번역문 저장이 실패하면 칸에 입력한 글자를 남긴 채 「저장하지 않은 수정」으로 두고 실패를 안내한다」)
   const showUnsaved = isDirty && !isSaving;
+  // 「⚠ 검사하지 못했습니다」 — 규칙 검사 실패 · LLM 판정 실패(llmCheck failed) · LLM 판정 불가(근거 · 문맥 부족). 같은 블록이면 한 번만
+  const verifyFailedAny = taskFailures.verifyFailed || taskFailures.llmVerifyFailed || block.badges.some(isLlmUncheckable);
   // 지금 보이는 검사 결과(금지 표현 등 signal·검사 실패)는 입력 중인 초안이 아니라 마지막 저장값의 서버 결과다 — 그 기준을 함께 알린다
-  const hasServerChecks = taskFailures.verifyFailed || taskFailures.llmVerifyFailed || getSignalRows(block.badges).length > 0;
+  const hasServerChecks = verifyFailedAny || getSignalRows(block.badges).length > 0;
   // 인식 실패(empty_block + 원문 없음) — 원문이 없어 번역문 칸에 입력할 수 없다(PL-26). 섹션 제외로 정리한다
   const recognitionFailed = getBlockSourceState(block)?.kind === 'recognition-failed';
   // 조판 상태는 마지막 서버 결과다 — 입력 중에는 바꾸지 않고 [확인] 저장 뒤 새 결과가 오면 바뀐다
@@ -462,8 +464,6 @@ function TranslationEditor({
   const autoAdjusted = fitDisplay === 'shrunk';
   // 일반 넘침(박스 안에서 글이 넘침)은 셀 상태로 보이지 않는다(팀 QA 결정 · 2961d7a · PM 12-02 #52 리뷰로 재확인 — PRD v3.6.7 에서 정리).
   // 넘침 값(overflowing)은 그대로 둔다 — 서버 overflow 처리 · 글자 축소 안내 판단 · 확정 확인 정책은 바꾸지 않는다
-  // 「⚠ 검사하지 못했습니다」 — 규칙 검사 실패 · LLM 판정 실패(llmCheck failed) · LLM 판정 불가(근거 · 문맥 부족). 같은 블록이면 한 번만
-  const verifyFailedAny = taskFailures.verifyFailed || taskFailures.llmVerifyFailed || block.badges.some(isLlmUncheckable);
   // 「확인 중」 — 규칙 check · LLM llmCheck 중 하나라도 진행 중(두 상태는 독립 — inputKey 를 비교하지 않는다). 같은 블록이면 한 번만
   const checkInProgressAny = taskFailures.checkState === 'in_progress' || taskFailures.llmCheckState === 'in_progress';
   const hasFailureMessage =

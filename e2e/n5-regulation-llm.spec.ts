@@ -62,6 +62,10 @@ test('규칙 · LLM 근거 동시 표시 · 미확인 조건 · 근거 부족 ·
 
   await expect(page.getByTestId('n5-block-signal-9102-prohibited_expression')).toHaveCount(0);
   await expect(row(page, 9102).getByTestId('n5-cell-failure-verify')).toHaveText('검사하지 못했습니다');
+  // 근거 부족 안내만 있어도 그 결과는 마지막 저장값 기준이다 — 저장하지 않은 수정에 기준 안내를 함께 보인다
+  await page.getByTestId('n5-block-editor-9102').fill('Draft not saved yet');
+  await expect(page.getByTestId('n5-block-unsaved-9102')).toBeVisible();
+  await expect(page.getByTestId('n5-block-checks-basis-9102')).toContainText('검사 결과는 마지막 저장값 기준');
 
   await expect(row(page, 9104).getByTestId('n5-cell-failure-verify')).toHaveText('검사하지 못했습니다');
   // 근거 부족 · LLM 실패는 확정을 막지 않는다
