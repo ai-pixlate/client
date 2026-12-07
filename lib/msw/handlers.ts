@@ -24,6 +24,7 @@ import {
   applyN3CardVariant,
   applyN5CleanBlock,
   applyN5ErrorBlocks,
+  applyN5BoundaryDeadlockBlock,
   applyN5OverlapBlock,
   getN5ErrorFailedItems,
   n5ErrorTranslationRecovered,
@@ -33,6 +34,7 @@ import {
   applyN3ChannelPolicyVariant,
   isN5CleanScenario,
   isN5ErrorScenario,
+  isN5BoundaryDeadlockScenario,
   isN5OverlapScenario,
   n5ErrorRestoredSectionDetail,
   n5ErrorRestoredSectionListItem,
@@ -416,7 +418,9 @@ function getN5ScenarioBlockOverlay(referrer: string): ((block: ApiTextBlock) => 
       ? applyN5OverlapBlock
       : isN5CleanScenario(referrer)
         ? applyN5CleanBlock
-        : null;
+        : isN5BoundaryDeadlockScenario(referrer)
+          ? applyN5BoundaryDeadlockBlock
+          : null;
 }
 
 function getN5BlocksFromState(sectionId?: number, referrer = ''): ApiTextBlock[] {
