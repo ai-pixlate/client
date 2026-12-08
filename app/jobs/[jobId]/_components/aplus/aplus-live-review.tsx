@@ -26,7 +26,7 @@ import {
 } from '@/lib/aplus/applied-layout';
 import { aplusLayoutAdjustUnsupported, applyAplusSellerLayouts } from '@/lib/aplus/internal-render';
 import { type AplusLayoutDraft, type AplusLayoutStepKind, type AplusSlotLayoutContext, aplusContinueDraft, aplusDraftForSellerLayout, aplusDraftPatch, aplusSellerLayoutOf, sameAplusSellerLayout } from '@/lib/aplus/live-history';
-import { isAplusAutoAdjustEnabled, isAplusSlotC1Enabled } from '@/lib/aplus/live-release';
+import { isAplusAutoAdjustEnabled, isAplusImageBoundaryEnabled, isAplusSlotC1Enabled } from '@/lib/aplus/live-release';
 import { type AplusBox, type AplusRenderModel, buildAplusModule } from '@/lib/aplus/layout';
 import {
   APLUS_LIVE_BLOCK_MESSAGES,
@@ -382,9 +382,11 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
   const textOverlaps = useMemo(() => (isN5OverlapJudgementEnabled() ? aplusTextOverlaps(overlapModules((r) => measuredBySlot[r.review.slot], false)) : new Map<string, string[]>()), [renders, measuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
   const confirmOverlaps = useMemo(() => (isN5OverlapJudgementEnabled() ? aplusTextOverlaps(overlapModules(confirmMeasuredOf, true)) : new Map<string, string[]>()), [renders, measuredBySlot, confirmMeasuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 이미지(모듈 970×300) 경계 이탈 — FE 미리보기 측정(module_boundary). 공개 render 의 overflow 로 추정하지 않는다
+  // 이미지(모듈 970×300) 경계 이탈 — FE 미리보기 측정(module_boundary). 공개 render 의 overflow 로 추정하지 않는다.
+  // 판정이 꺼져 있으면(lib/aplus/live-release.ts APLUS_IMAGE_BOUNDARY_RELEASED · 12-08 임시) 칸 안내 · 확정 차단 모두 없다
   const boundaryOf = (useConfirm: boolean) => {
     const out = new Set<string>();
+    if (!isAplusImageBoundaryEnabled()) return out;
     for (const r of renders) {
       const model = useConfirm ? r.confirmModel : r.model;
       const measured = useConfirm ? confirmMeasuredOf(r) : measuredBySlot[r.review.slot];

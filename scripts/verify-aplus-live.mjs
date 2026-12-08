@@ -6,7 +6,7 @@
 
 import { readFileSync } from 'node:fs';
 import { APLUS_CHANNEL_CODE, classifyAplusJob, resolveAplusChannel } from '../lib/aplus/channel.ts';
-import { APLUS_LIVE_SERVER_RELEASED } from '../lib/aplus/live-release.ts';
+import { APLUS_IMAGE_BOUNDARY_RELEASED, APLUS_LIVE_SERVER_RELEASED, isAplusImageBoundaryEnabled } from '../lib/aplus/live-release.ts';
 import {
   aplusLiveConfirmBlocks,
   aplusLiveFieldIssue,
@@ -215,6 +215,15 @@ console.log('\n[필수 칸 행 누락 · 오류 모듈 유지(dev 작업 101 모
   // 개발 화면 · 다른 호출(옵션 없음)은 지금처럼
   const dev = buildAplusPublicReviewModel(rowMissing, spec, compatible, [], { tolerateEmptyRequired: true });
   check('옵션 없음 → 지금처럼 invalidSlots(목록에서 뺀다)', dev.modules.length === 1 && dev.invalidSlots.length === 1 && dev.modules[0].server.missingRequiredTexts.length === 0);
+}
+
+console.log('\n[A+ 글자 경계 이탈 판정 — 12-08 임시 꺼짐 · PR #65]');
+{
+  const saved = process.env.NEXT_PUBLIC_API_MOCKING;
+  delete process.env.NEXT_PUBLIC_API_MOCKING;
+  check('상수 꺼짐', APLUS_IMAGE_BOUNDARY_RELEASED === false);
+  check('실제 API 모드 → 판정 꺼짐(칸 안내 · 확정 차단 없음)', isAplusImageBoundaryEnabled() === false);
+  if (saved !== undefined) process.env.NEXT_PUBLIC_API_MOCKING = saved;
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

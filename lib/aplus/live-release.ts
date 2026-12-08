@@ -58,3 +58,26 @@ function readMockSwitch(key: string): boolean {
 
 export const isAplusAutoAdjustEnabled = () => APLUS_AUTO_ADJUST_RELEASED || readMockSwitch(APLUS_AUTO_ADJUST_MOCK_FLAG_KEY);
 export const isAplusSlotC1Enabled = () => APLUS_SLOT_C1_RELEASED || readMockSwitch(APLUS_SLOT_C1_MOCK_FLAG_KEY);
+
+/**
+ * A+ 글자 이미지 경계 이탈(module_boundary — 그린 글자가 모듈 970×300 밖으로 나감) 판정 · 확정 차단 릴리스 범위.
+ * 12-08 — N5 경계 이탈 판정(lib/n5/release-scope.ts N5_IMAGE_BOUNDARY_RELEASED)과 함께 1.2.0 에서 임시로 끈다(PR #65).
+ * 꺼진 동안 칸의 「이미지 밖으로 잘리는 글자」 안내와 [저장하러 가기] 차단이 없고, 넘친 글자는 잘린 채로 나온다.
+ * 박스 위치 검사(slot-save.ts out-of-canvas · 서버 400)는 별개라 그대로다. 서버 A+ 최종 렌더에는 원래 경계 판정이 없다.
+ * Mock 은 sessionStorage 스위치('on' 켬 · 'off' 끔)가 있으면 그 값을, 없으면 상수를 따른다. 다시 켤 때는 N5 와 함께 true 로 바꾼다.
+ */
+export const APLUS_IMAGE_BOUNDARY_RELEASED = false;
+export const APLUS_IMAGE_BOUNDARY_MOCK_FLAG_KEY = 'pixlate:test:aplus-image-boundary';
+
+export function isAplusImageBoundaryEnabled(): boolean {
+  if (isApiMockingEnabled() && typeof window !== 'undefined') {
+    try {
+      const forced = window.sessionStorage.getItem(APLUS_IMAGE_BOUNDARY_MOCK_FLAG_KEY);
+      if (forced === 'on') return true;
+      if (forced === 'off') return false;
+    } catch {
+      // sessionStorage 를 못 읽으면 상수를 따른다
+    }
+  }
+  return APLUS_IMAGE_BOUNDARY_RELEASED;
+}
