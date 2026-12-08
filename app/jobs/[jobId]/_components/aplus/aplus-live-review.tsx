@@ -26,7 +26,7 @@ import {
 } from '@/lib/aplus/applied-layout';
 import { aplusLayoutAdjustUnsupported, applyAplusSellerLayouts } from '@/lib/aplus/internal-render';
 import { type AplusLayoutDraft, type AplusLayoutStepKind, type AplusSlotLayoutContext, aplusContinueDraft, aplusDraftForSellerLayout, aplusDraftPatch, aplusSellerLayoutOf, sameAplusSellerLayout } from '@/lib/aplus/live-history';
-import { isAplusAutoAdjustEnabled, isAplusSlotC1Enabled } from '@/lib/aplus/live-release';
+import { isAplusAutoAdjustEnabled, isAplusImageBoundaryEnabled, isAplusSlotC1Enabled } from '@/lib/aplus/live-release';
 import { type AplusBox, type AplusRenderModel, buildAplusModule } from '@/lib/aplus/layout';
 import {
   APLUS_LIVE_BLOCK_MESSAGES,
@@ -43,6 +43,7 @@ import {
   replaceAplusTextSlot,
 } from '@/lib/aplus/live-review';
 import { aplusTextOverlaps } from '@/lib/aplus/overlap';
+import { isN5OverlapJudgementEnabled } from '@/lib/n5/overlap-release';
 import { type AplusPublicModule, aplusCheckBlocksConfirm, checkAplusRenderCompatibility, parseAplusPublicResult, readAplusJobVersions } from '@/lib/aplus/public-response';
 import { aplusPublicReviewKey, aplusReviewKeyOf, buildAplusPublicReviewModel } from '@/lib/aplus/public-review';
 import { type AplusLayoutAdjust, type AplusReviewField, type AplusReviewKey, type AplusReviewModule, aplusRequiredEmptyFields, applyAplusTextEdits } from '@/lib/aplus/review';
@@ -377,13 +378,15 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           ]
         : [],
     );
-  // 화면 칸 표시(미리보기 = 초안 반영) · 확정 판단(확정 기준)
-  const textOverlaps = useMemo(() => aplusTextOverlaps(overlapModules((r) => measuredBySlot[r.review.slot], false)), [renders, measuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
-  const confirmOverlaps = useMemo(() => aplusTextOverlaps(overlapModules(confirmMeasuredOf, true)), [renders, measuredBySlot, confirmMeasuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 화면 칸 표시(미리보기 = 초안 반영) · 확정 판단(확정 기준). 겹침 판정이 꺼져 있으면(lib/n5/overlap-release.ts) 계산하지 않는다
+  const textOverlaps = useMemo(() => (isN5OverlapJudgementEnabled() ? aplusTextOverlaps(overlapModules((r) => measuredBySlot[r.review.slot], false)) : new Map<string, string[]>()), [renders, measuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
+  const confirmOverlaps = useMemo(() => (isN5OverlapJudgementEnabled() ? aplusTextOverlaps(overlapModules(confirmMeasuredOf, true)) : new Map<string, string[]>()), [renders, measuredBySlot, confirmMeasuredBySlot, excludedSlots]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 이미지(모듈 970×300) 경계 이탈 — FE 미리보기 측정(module_boundary). 공개 render 의 overflow 로 추정하지 않는다
+  // 이미지(모듈 970×300) 경계 이탈 — FE 미리보기 측정(module_boundary). 공개 render 의 overflow 로 추정하지 않는다.
+  // 판정이 꺼져 있으면(lib/aplus/live-release.ts APLUS_IMAGE_BOUNDARY_RELEASED · 12-08 임시) 칸 안내 · 확정 차단 모두 없다
   const boundaryOf = (useConfirm: boolean) => {
     const out = new Set<string>();
+    if (!isAplusImageBoundaryEnabled()) return out;
     for (const r of renders) {
       const model = useConfirm ? r.confirmModel : r.model;
       const measured = useConfirm ? confirmMeasuredOf(r) : measuredBySlot[r.review.slot];
@@ -950,7 +953,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
                             style={{ backgroundColor: 'rgba(112, 112, 112, 0.24)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
                           >
                             <div className="flex w-max flex-col items-stretch gap-3 rounded-[4px] bg-white px-7 pt-4 pb-3 leading-[normal]">
-                              <p className="text-center text-[20px] font-semibold tracking-[-0.4px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
+                              <p className="text-center text-[18px] font-medium tracking-[-0.54px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
                               <button
                                 type="button"
                                 data-testid={`aplus-live-module-restore-${r.review.slot}`}
@@ -1083,7 +1086,7 @@ export function AplusLiveReview({ jobId, job }: { jobId: string; job: ApiJob }) 
           <div className="flex shrink-0 flex-col gap-1">
             {/* 저장 차단 안내 — 원본 규격 N5 와 같은 행. 필수 칸 공란(서버 저장값 기준)은 칸마다 한 줄 */}
             {(requiredEmptySaved.length > 0 || requiredMissing.length > 0) && (
-              <div data-testid="aplus-review-block-notice" role="status" className="mb-2 flex max-h-[68px] flex-col gap-1 overflow-y-auto leading-[normal]">
+              <div data-testid="aplus-review-block-notice" role="status" className="mb-2 pix-hover-scroll flex max-h-[68px] flex-col gap-1 leading-[normal]">
                 {requiredEmptySaved.map((r) => (
                   <div key={r.key} data-testid={`aplus-review-block-row-${r.key}`} className="flex items-center gap-4 text-[12px]">
                     <div className="flex shrink-0 items-center gap-3">
@@ -1215,7 +1218,8 @@ function LiveFieldRow({
 }) {
   const server = field.server;
   // 칸 signals 는 check.state=settled 일 때만 최신 판정으로 보인다(지금 서버는 늘 빈 배열)
-  const badges = server?.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[]) : [];
+  // A+ 칸 자체의 검사 신호는 규칙 검사만 지원한다(BE 12-08) — LLM 축은 읽지 않는다
+  const badges = server?.signalsCurrent ? toSignalBadges(server.signals as ApiReviewSignal[], { ruleOnly: true }) : [];
   return (
     <li ref={registerRow} data-testid={`aplus-review-field-${field.key}`} data-selected={selected || undefined} className="relative flex scroll-mt-12 scroll-mb-[72px] flex-col gap-1">
       <div className="mb-1 flex items-center justify-between">

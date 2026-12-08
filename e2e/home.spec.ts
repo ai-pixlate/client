@@ -498,3 +498,46 @@ test('푸터 — 이용약관·개인정보 처리방침은 G1 과 같은 문서
   const f = (await footer.boundingBox())!;
   expect([f.y, f.height]).toEqual([1555, 57]);
 });
+
+test('랜딩 — 5초 체류 뒤에만 메인 이미지로 G1 이동(자동 이동 없음) · 키보드로도 이동 · 로그인/회원가입은 그대로', async ({ page }) => {
+  test.info().setTimeout(test.info().timeout + 10_000);
+  await page.goto('/home');
+  await page.getByTestId('account-logout').click();
+  await page.waitForURL('**/login');
+  await pushRoute(page, '/');
+  await expect(page.getByTestId('home-landing')).toBeVisible();
+  const enteredAt = Date.now();
+  const hero = page.getByTestId('home-landing-hero-link');
+  // 진입 직후에는 이미지가 링크가 아니다(초점도 받지 않는다)
+  await expect(hero).toHaveCount(0);
+  await expect(hero).toBeVisible({ timeout: 8_000 });
+  expect(Date.now() - enteredAt).toBeGreaterThanOrEqual(4_500);
+  // 시간이 지나도 스스로 이동하지 않는다
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/\/$/);
+  await expect(hero).toHaveAttribute('href', '/login');
+  await expect(hero).toHaveAccessibleName('로그인 화면으로 이동');
+  await expect(hero).toHaveCSS('cursor', 'pointer');
+  // 이미지 전체를 덮고, 헤더 링크·문구 아래에 있다
+  expect(await box(page, 'home-landing-hero-link')).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });
+  await expect(page.getByTestId('home-landing-login')).toHaveAttribute('href', '/login');
+  await expect(page.getByTestId('home-landing-signup')).toHaveAttribute('href', '/login');
+  // 키보드 — [회원가입] 다음 Tab 이 메인 이미지 링크이고 Enter 로 G1 에 간다
+  await page.getByTestId('home-landing-signup').focus();
+  await page.keyboard.press('Tab');
+  await expect(hero).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/login');
+});
+
+test('H0 — 메인 배너 이미지를 누르면 기존 브랜드 관리(M0)로 간다 · 문구 위를 눌러도 같다', async ({ page }) => {
+  await page.goto('/home');
+  const link = page.getByTestId('home-banner-link');
+  await expect(link).toHaveAttribute('href', '/brand/select');
+  await expect(link).toHaveAccessibleName('브랜드 관리로 이동');
+  expect(await box(page, 'home-banner-link')).toEqual(await box(page, 'home-banner'));
+  // 문구는 클릭을 통과시킨다 — 제목 한가운데를 눌러도 링크가 받는다
+  const title = (await page.locator('#home-banner-title').boundingBox())!;
+  await page.mouse.click(title.x + title.width / 4, title.y + title.height / 2);
+  await page.waitForURL('**/brand/select');
+});

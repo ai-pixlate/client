@@ -4,6 +4,7 @@ import { APLUS_SLOT_C1_RELEASED } from '@/lib/aplus/live-release';
 import { MOCK_BRAND_ID, MOCK_JOB_ID } from '@/lib/mock-api/fixtures';
 import { pickRegulatoryClass } from './helpers/n1-regulatory-class';
 import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
+import { enableN5OverlapJudgement } from './helpers/n5-overlap-switch';
 
 // ─────────────────────────────────────────────────────────────────
 // A+ 1.2.0 실사용 연결 — Mock 검증(실서버 동작을 보증하지 않는다).
@@ -12,6 +13,8 @@ import { submitN1WithoutSalesSite } from './helpers/n1-sales-site-confirm';
 // ─────────────────────────────────────────────────────────────────
 
 test.use({ viewport: { width: 1920, height: 1080 } });
+// 겹침 판정은 v1.2.0 운영에서 꺼져 있다(lib/n5/overlap-release.ts) — 이 spec 은 A+ 확정 확인창의 겹침 항목도 보므로 Mock 스위치를 켠다
+test.beforeEach(({ page }) => enableN5OverlapJudgement(page));
 
 const LIVE_KEY = 'pixlate:test:aplus-live';
 const CONFIRM_KEY = 'pixlate:test:aplus-live-confirm';
@@ -140,6 +143,10 @@ test('3. N1 A+ 선택 → N5 A+ 모듈 검수: 조회 · 문구 저장 · 모듈
   await page.getByTestId('aplus-live-module-exclude-2').click();
   expect((await modPatch).postDataJSON()).toEqual({ action: 'exclude', revision: 0 });
   await expect(page.getByTestId('aplus-live-module-excluded-2')).toContainText('저장 시 제외됩니다');
+  // 원본 규격 N5 와 같은 되돌리기 모달(Figma 2132:144865) — 제목 Medium 18 −0.54
+  const excludedTitle = page.getByTestId('aplus-live-module-excluded-2').getByText('저장 시 제외됩니다', { exact: true });
+  await expect(excludedTitle).toHaveCSS('font-size', '18px');
+  await expect(excludedTitle).toHaveCSS('font-weight', '500');
   await expect(page.getByTestId('aplus-review-ui-layer-2')).toHaveCount(0);
   await expect(page.getByTestId('aplus-review-group-2')).toHaveAttribute('data-excluded', 'true');
   // 되돌리기
@@ -697,6 +704,11 @@ test('20. 필수 칸 행 누락 오류 모듈 — 그리지 못해도 헤더 · 
   await expect(page.getByTestId('aplus-live-module-required-missing-1')).toHaveAttribute('data-field', 'headline');
   await expect(page.getByTestId('aplus-review-group-1')).toBeVisible();
   await expect(page.getByTestId('aplus-review-block-row-missing-1')).toBeVisible();
+  // 저장 버튼 위 안내 — 원본 규격 N5 와 같이 높이 68 안에서만 스크롤하고 마우스를 올린 동안 기존 얇은 스크롤바(pix-hover-scroll)
+  const blockNotice = page.getByTestId('aplus-review-block-notice');
+  await expect(blockNotice).toHaveClass(/pix-hover-scroll/);
+  await expect(blockNotice).toHaveCSS('max-height', '68px');
+  expect((await blockNotice.boundingBox())!.y + (await blockNotice.boundingBox())!.height).toBeLessThanOrEqual((await page.getByTestId('aplus-review-save').boundingBox())!.y);
   await expect(page.getByTestId('aplus-review-invalid-1')).toHaveCount(0);
   // 정상 모듈은 그대로 그린다
   await expect(page.getByTestId('aplus-review-canvas-2').locator('[data-aplus-render-root]')).toBeVisible();

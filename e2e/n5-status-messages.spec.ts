@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 
+import { enableN5OverlapJudgement } from './helpers/n5-overlap-switch';
 import { reachN5 } from './helpers/reach-n5';
 
 // ─────────────────────────────────────────────────────────────────
@@ -13,6 +14,8 @@ import { reachN5 } from './helpers/reach-n5';
 // ─────────────────────────────────────────────────────────────────
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium 기준이다');
+// 겹침 판정은 v1.2.0 운영에서 꺼져 있다(lib/n5/overlap-release.ts) — 이 spec 은 겹침 경고 · 확인창 겹침 항목도 보므로 Mock 스위치를 켠다
+test.beforeEach(({ page }) => enableN5OverlapJudgement(page));
 
 const row = (page: Page, id: number) => page.getByTestId(`n5-block-row-${id}`);
 

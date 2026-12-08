@@ -78,8 +78,8 @@ export function VerdictCard({ verdict }: { verdict: ApiSectionVerdict }) {
   if (!verdict.verdictType) return null;
 
   return (
-    // Figma 1759:11546 — px8 · py12 · 배지와 본문 사이 16 · 본문 줄 간격 6
-    <div className="flex w-full shrink-0 flex-col items-start gap-4 rounded-[8px] bg-white px-2 py-3">
+    // Figma 1759:11546 — py12 · 배지와 본문 사이 16 · 본문 줄 간격 6. 왼쪽 여백은 두지 않는다(PM 12-07 — 상태 칩 · 제목과 같은 세로 기준선)
+    <div className="flex w-full shrink-0 flex-col items-start gap-4 rounded-[8px] bg-white py-3">
       <VerdictBadge type={verdict.verdictType} />
       <div className="flex w-full flex-col gap-1.5">
         {verdict.problemText && (

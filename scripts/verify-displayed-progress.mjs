@@ -154,5 +154,34 @@ console.log('\n[5] 실제 완료 응답 뒤 완료 표시');
   check('100% 를 확인할 유지 시간이 있다(≥ 200ms)', COMPLETION_PRESENTATION_MS - COMPLETION_ANIMATE_MS >= 200);
 }
 
+console.log('\n[6] N4 저장 키 v3 · 시작 기록(sessionStorage 대역)');
+{
+  const store = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  const storage = await import('../lib/processing/displayed-progress-storage.ts');
+  const job = 77;
+  const now = Date.now();
+  store.set(`pixlate:displayed-progress:n4:v2:${job}`, JSON.stringify({ value: 35, ceiling: 39, savedAt: now }));
+  check('N4 키는 v3', storage.n4DisplayedProgressKey(job) === `n4:v3:${job}`);
+  check('v2 의 35% 는 v3 키로 읽히지 않는다', storage.readDisplayedProgress(storage.n4DisplayedProgressKey(job), now) === null);
+  check('N2 키는 그대로 v1', storage.n2DisplayedProgressKey(job) === `n2:v1:${job}`);
+  check('시작 기록 전에는 없다', storage.hasN4StartMark(job, now) === false);
+  storage.markN4Started(job);
+  check('시작 기록은 표시 % 없이도 남는다(값 0 이어도)', storage.hasN4StartMark(job, Date.now()) === true);
+  check('시작 기록은 30분이 지나면 버린다', storage.hasN4StartMark(job, Date.now() + 31 * 60 * 1000) === false);
+  storage.writeDisplayedProgress(storage.n4DisplayedProgressKey(job), { value: 12, ceiling: 39 });
+  storage.writeDisplayedProgress(storage.n2DisplayedProgressKey(job), { value: 50, ceiling: 69 });
+  storage.clearN4ProcessingRecord(job);
+  check('새 실행 초기화는 표시 % 와 시작 기록을 함께 지운다', storage.readDisplayedProgress(storage.n4DisplayedProgressKey(job), Date.now()) === null && storage.hasN4StartMark(job, Date.now()) === false);
+  check('새 N4 실행 초기화가 N2 값은 건드리지 않는다', storage.readDisplayedProgress(storage.n2DisplayedProgressKey(job), Date.now())?.value === 50);
+  delete globalThis.window;
+}
+
 console.log(`\n결과: ${pass} PASS / ${fail} FAIL`);
 if (fail > 0) process.exit(1);

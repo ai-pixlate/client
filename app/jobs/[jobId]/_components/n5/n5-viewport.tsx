@@ -1121,9 +1121,9 @@ function ImageLayer({
                 className="absolute inset-0 z-[3] flex items-center justify-center overflow-hidden"
                 style={{ backgroundColor: 'rgba(112, 112, 112, 0.24)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
               >
-                {/* 되돌리기 모달(1898:45712) — 흰 바탕 radius 4 · 위 16 · 아래 12 · 좌우 28 · 간격 12. 제목 SemiBold 20 · 버튼 Primary 12 */}
+                {/* 되돌리기 모달(1898:45712 · 모듈 2132:144865) — 흰 바탕 radius 4 · 위 16 · 아래 12 · 좌우 28 · 간격 12 · 185×91. 제목 Medium 18 −0.54(PM 12-07 Figma 정합) · 버튼 Primary 12 */}
                 <div data-testid={`n5-section-excluded-card-${slice.sectionId}`} className="flex w-max flex-col items-stretch gap-3 rounded-[4px] bg-white px-7 pt-4 pb-3 leading-[normal]">
-                  <p className="text-center text-[20px] font-semibold tracking-[-0.4px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
+                  <p className="text-center text-[18px] font-medium tracking-[-0.54px] whitespace-nowrap text-[#171717]">저장 시 제외됩니다</p>
                   {/* N3 에서 제외된 섹션은 N5 에서 되살리지 않는다(SEC-03: 409 INVALID_STATE) — 버튼을 내지 않는다 */}
                   {slice.canRestore && (
                     <button

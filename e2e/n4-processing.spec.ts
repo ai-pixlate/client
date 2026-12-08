@@ -549,6 +549,8 @@ test('N4 E-10 — 01 묶음 stage(inpaint·translate)가 모두 done 이고 veri
 // ── 상세 단계 미관측(BE 12/3 확정 · 2f36a0d) — 특정 단계·제품 라벨 판단을 진행 중으로 추정하지 않는다 ──
 // 제품 라벨 · 브랜드 로고 확인 안내 문구는 두지 않는다(PM 12-04 — 최종 시안 · PRD 에 없고 규제 검사로 오해될 수 있음)
 const UNOBSERVED_CAPTION = '번역 처리 중';
+/** 실제 시작(running · done · failed)을 관측하기 전 — PM 12-07: 0% · 「작업 준비 중」(e2e/n4-progress-start.spec.ts) */
+const NOT_STARTED_CAPTION = '작업 준비 중';
 const allPending = ['inpaint', 'translate', 'verify', 'render'].map((key) => n4Stage(key, 'pending'));
 const sectionTask = (status: string, errorCode: string | null = null) => ({ taskId: 9901, taskType: 'section', unitType: 'section', unitId: 501, status, uiStatus: status, retryCount: 0, maxRetry: 2, retryable: false, errorCode, revision: null });
 
@@ -559,21 +561,21 @@ for (const c of [
   { name: '모르는 stage 만 running', tick: { progress: 0.5, stages: [n4Stage('label', 'running')] } },
   { name: 'section task running', tick: { progress: 0, stages: allPending, items: [sectionTask('running')] } },
 ]) {
-  test(`N4 F-1 — ${c.name}: 모든 묶음 대기 · 전체 처리 안내만 보이고 라벨 안내 문구는 없다`, async ({ page }) => {
+  test(`N4 F-1 — ${c.name}: 모든 묶음 대기 · 표시 0% · 「작업 준비 중」만 보이고 라벨 안내 문구는 없다`, async ({ page }) => {
     test.setTimeout(60_000);
     const rec = await recordProcessing(page);
     await setN4Script(page, [c.tick]);
     await reachN4(page);
-    await expect(page.getByTestId('processing-log-status')).toHaveText(UNOBSERVED_CAPTION, { timeout: 10_000 });
+    await expect(page.getByTestId('processing-log-status')).toHaveText(NOT_STARTED_CAPTION, { timeout: 10_000 });
     await expect(page.getByText('번역 과정에서 제품 라벨과 브랜드 로고를 확인합니다.')).toHaveCount(0);
     await page.waitForTimeout(4_000);
 
     const timeline = formatTimeline(rec);
     const snaps = processingSnaps(rec, N4_TITLE, 'N5');
     expect(new Set(snaps.map((d) => d.rows)), timeline).toEqual(new Set(['PPPP']));
-    expect(new Set(snaps.map((d) => d.cap)), timeline).toEqual(new Set([UNOBSERVED_CAPTION]));
-    for (const d of snaps) expect(d.pct!, timeline).toBeLessThanOrEqual(39);
-    expectSmoothProcessing(snaps, timeline);
+    expect(new Set(snaps.map((d) => d.cap)), timeline).toEqual(new Set([NOT_STARTED_CAPTION]));
+    // 시작 전에는 숫자를 먼저 올리지 않는다(예전 39 선행 증가 제거)
+    for (const d of snaps) expect(d.pct!, timeline).toBe(0);
     await expect(page.getByText('진행 중', { exact: true })).toHaveCount(0);
     await expect(page.getByTestId('processing-step')).toHaveCount(4);
     await expect(page.getByTestId('processing-abort')).toBeEnabled();
@@ -600,7 +602,9 @@ test('N4 F-2 — 미관측 → inpaint running → translate · verify · render
   const timeline = formatTimeline(rec);
   const snaps = processingSnaps(rec, N4_TITLE, 'N5');
   expect(rowSequence(snaps), timeline).toEqual(['PPPP', 'APPP', 'DAPP', 'DDAP']);
-  expect(snaps.map((d) => d.cap).filter((v, i, arr) => v !== arr[i - 1]), timeline).toEqual([UNOBSERVED_CAPTION, INPAINT_CAPTION, TRANSLATE_CAPTION, '규제 기준 확인 중', RENDER_CAPTION]);
+  expect(snaps.map((d) => d.cap).filter((v, i, arr) => v !== arr[i - 1]), timeline).toEqual([NOT_STARTED_CAPTION, INPAINT_CAPTION, TRANSLATE_CAPTION, '규제 기준 확인 중', RENDER_CAPTION]);
+  // 미관측(PPPP) 동안은 0%, inpaint running 부터 오른다
+  for (const d of snaps.filter((x) => x.rows === 'PPPP')) expect(d.pct!, timeline).toBe(0);
   expectSmoothProcessing(snaps, timeline);
   expectCompletionPresentation(rec, N4_TITLE, 'N5', timeline);
 });

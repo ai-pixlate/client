@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 
+import { enableN5OverlapJudgement } from './helpers/n5-overlap-switch';
 import { reachN5 } from './helpers/reach-n5';
 
 // ─────────────────────────────────────────────────────────────────
@@ -7,6 +8,8 @@ import { reachN5 } from './helpers/reach-n5';
 // ─────────────────────────────────────────────────────────────────
 
 test.use({ viewport: { width: 1920, height: 1080 } });
+// 겹침 판정은 v1.2.0 운영에서 꺼져 있다(lib/n5/overlap-release.ts) — 이 spec 은 겹침 경고 · 확인창 겹침 항목도 보므로 Mock 스위치를 켠다
+test.beforeEach(({ page }) => enableN5OverlapJudgement(page));
 
 const box = async (page: Page, id: string) => (await page.getByTestId(id).boundingBox())!;
 
@@ -261,4 +264,37 @@ test('[돌아가서 확인하기] 뒤 — 남은 항목이 [저장하러 가기]
   await expect(row).toHaveCount(0);
   await expect(notice).toHaveCount(0);
   expect(posts).toEqual([]);
+});
+
+test('저장 버튼 위 안내가 길면 높이 68 안에서만 스크롤하고(마우스를 올린 동안 기존 얇은 스크롤바) 버튼·화면을 밀거나 가리지 않는다', async ({ page }) => {
+  await reachN5(page, { mockScenario: 'n5-clean' });
+  const buttonBefore = await box(page, 'n5-confirm-button');
+  const editors = page.locator('[data-testid^="n5-block-editor-"]:not([readonly])');
+  const count = Math.min(await editors.count(), 8);
+  expect(count).toBeGreaterThanOrEqual(5);
+  for (let i = 0; i < count; i++) await editors.nth(i).fill(`Unsaved draft ${i} — long notice`);
+  await page.getByTestId('n5-confirm-button').click();
+  await expect(page.getByTestId('n5-review-dialog')).toBeVisible();
+  await page.getByTestId('n5-review-cancel').click();
+  const notice = page.getByTestId('n5-confirm-check-notice');
+  await expect(notice.locator('[data-testid^="n5-confirm-issue-row-"]')).toHaveCount(count);
+  await expect(notice).toHaveClass(/pix-hover-scroll/);
+  const size = await notice.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+  expect(size.client).toBeLessThanOrEqual(68);
+  expect(size.scroll).toBeGreaterThan(size.client);
+  // 버튼 자리는 그대로이고 안내와 겹치지 않는다
+  const buttonAfter = await box(page, 'n5-confirm-button');
+  const noticeBox = await box(page, 'n5-confirm-check-notice');
+  expect(buttonAfter.y + buttonAfter.height).toBeCloseTo(buttonBefore.y + buttonBefore.height, 0);
+  expect(noticeBox.y + noticeBox.height).toBeLessThanOrEqual(buttonAfter.y);
+  // 마우스를 올리면 스크롤바가 보이고 휠로 안내만 스크롤된다
+  const thumb = () => notice.evaluate((el) => getComputedStyle(el).getPropertyValue('--pix-hover-scrollbar-thumb').trim());
+  await page.mouse.move(5, 5);
+  expect(await thumb()).not.toBe('#999');
+  await page.mouse.move(noticeBox.x + noticeBox.width / 2, noticeBox.y + noticeBox.height / 2);
+  expect(await thumb()).toBe('#999');
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => notice.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.screenshot({ path: test.info().outputPath('n5-long-notice-1920x1080.png') });
 });

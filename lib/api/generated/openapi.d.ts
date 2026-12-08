@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * 셀러 로그인 / JWT 발급 🟢9월
-         * @description Cognito 자격 검증 → access(본문) + refresh(Set-Cookie HttpOnly). 🟢9월.
+         * @description Cognito 자격 검증 → access(본문) + refresh(Set-Cookie HttpOnly). 🟢9월. [현행 · 개발용 이메일 간이 로그인 — 정식 로그인 아님, local 계정만] 로그인마다 새 세션(공통 규칙 「로그인 세션」)과 refresh 쿠키 `pxl_refresh`를 발급한다. 요청에 이 브라우저의 유효한 refresh 쿠키가 실려 오면 새 세션 생성과 함께(한 번에) 그 이전 세션을 폐기한다(BE 구현 선택 — 그 계정의 다른 브라우저·기기 세션은 그대로). 한계(개발용): 같은 이전 쿠키로 로그인 두 건이 겹치면 새 세션이 둘 남는다 — 「한 브라우저 한 세션」을 서버가 완전히 보장하지 않는다. 세션 저장소 장애면 503(세션·쿠키를 만들지 않는다). [간이 로그인 차단(U7) · 구현(`fix/auth-local-login-gate`) · dev 환경 미적용] 서버 설정 `PIXLATE_AUTH_LOCAL_LOGIN`이 `disabled`인 환경에서는 404 `NOT_FOUND`(`details: null`)다 — 본문 필드 검증보다 먼저 판정한다(빈 본문·필드 누락도 404, JSON 문법 오류는 기존 422). 판매자·세션·refresh 쿠키를 만들지 않고, 요청에 실린 이전 쿠키의 세션도 폐기하지 않는다. 미설정 = `enabled`(기존 동작). 허용 값 밖(빈 문자열 포함)이면 서버가 기동하지 않는다(설정 오류). [로그인 허용 목록 · 계약 확정(PM·FE 11-18) · 구현(`fix/auth-allowlist`)] 허용 목록이 켜져 있고 요청 이메일이 목록 밖이면 401 `UNAUTHORIZED` + `account_not_allowed` — 판매자·세션·refresh 쿠키를 만들지 않고 이전 쿠키의 세션도 폐기하지 않는다(공통 규칙 「로그인 허용 목록」).
          */
         post: operations["authLogin"];
         delete?: never;
@@ -35,7 +35,9 @@ export interface paths {
         put?: never;
         /**
          * 액세스 토큰 갱신 🟢9월
-         * @description 쿠키의 refresh로 검증(+ CSRF 헤더 X-Requested-With). 바디 없음. 새 access 발급 + refresh 회전. 🟢9월.
+         * @description 쿠키의 refresh로 검증(+ CSRF 헤더 X-Requested-With). 바디 없음. 새 access 발급 + refresh 회전. 🟢9월. [정본 변경(공통 규칙 「로그인 세션」) · BE 병합·dev 배포 완료(release/1.1.0) · production FE 세션 연결은 로컬 가짜 제공자 검증 완료(P1) · 실제 제공자·배포 HTTPS 미검증] 회전은 원자적이다 — 같은 refresh의 동시 요청은 정확히 하나만 성공한다. **성공만** 세션의 활동 시각을 갱신해 비활성 기한을 다시 7일로 한다. 최초 로그인 시각·30일 기한은 늘지 않는다. 새 쿠키의 `Max-Age`는 남은 30일 기한이다. 거절은 모두 401 `UNAUTHORIZED` + `details.reason`이고 **Set-Cookie가 없다**(늦게 도착한 거절이 새 쿠키를 지우지 않는다). 거절은 기한을 늘리지 않는다. - `refresh_rotated`: 직전 refresh가 회전 뒤 30초 안에 다시 옴(경합·응답 유실). 세션은 그대로. - `refresh_reused`: 직전 refresh가 30초 뒤에 옴, 또는 **그보다 더 오래전에 발급한 refresh**가 옴. 그 세션만 폐기한다(그 계정의 다른 세션은 그대로). - `refresh_invalid`: 쿠키 없음·형식 오류·**서명 불일치**(변조·임의 값·다른 세션으로 옮긴 값·access를 넣은 경우 — 어떤 세션도 바꾸지 않는다)·발급한 적 없는 세대·폐기된 세션·비활성 7일 또는 30일 지난 세션(되살리지 않는다). - `account_not_allowed` [로그인 허용 목록 · 계약 확정(PM·FE 11-18) · 구현(`fix/auth-allowlist`)]: 허용 목록이 켜져 있고 세션의 계정 이메일이 목록 밖(이메일 없음 포함).
+         *       회전하지 않고 **그 세션을 폐기한다**(다른 거절과 같이 Set-Cookie 없음 — 같은 쿠키의 다음 갱신은 `refresh_invalid`). FE(11-18 합의): 자동 갱신·재시도 중단 → FE 인증 상태 초기화 → G1, 「허용되지 않은 계정입니다」 안내.
+         *     refresh 값은 세션·세대·용도가 서버 서명으로 묶인 불투명 값이다(쿠키 `pxl_refresh` — FE는 읽거나 만들지 않는다). 서명 키를 바꾸면 모든 refresh가 `refresh_invalid`가 되어 다시 로그인한다. CSRF 헤더가 없으면 422 `VALIDATION_ERROR`. **`Origin`이 허용 목록(서버 설정)과 정확히 같지 않으면**(누락·`null`·목록 밖) 401 `UNAUTHORIZED` `origin_not_allowed` — 회전·쿠키 변경 없음. (`origin_not_allowed`와 HTTP 401은 FE 11-10 회신으로 합의 — FE는 안내만 하고 자동 재시도하지 않는다.) 허용 목록이 비어 있으면 모두 거절한다. 판매자를 회전 전에 확인한다 — 세션은 있는데 판매자 행이 없으면 404(검증된 쿠키면 세션 폐기), DB 장애면 회전하지 않는다. 세션 저장소 장애 503. 회전 뒤 응답 전에 실패하면 응답 유실과 같다(이전 쿠키는 30초 안 `refresh_rotated`, 뒤에 `refresh_reused`). 응답에 계정 정보가 없다 — 계정이 바뀌었는지는 새 access로 `GET /auth/me`를 불러 확인한다. [FE 11-10 합의 — FE 처리] 갱신 성공 뒤 `GET /auth/me`로 계정을 확인한 다음에만 원 요청을 재전송한다. `refresh_rotated`는 다른 탭의 갱신 완료 알림을 2초 기다린 뒤 잠금(최대 10초) 안에서 다시 갱신한다(갱신 과정당 refresh 최대 2회, 원 요청 재시도 최대 1회). 실패별 처리: `503` = 세션 종료로 판단하지 않고 자동 반복하지 않음(FE). 서버 상태는 실패 시점에 따라 다르다 — 회전 전 실패(저장소 연결 실패 등)면 세션·쿠키 그대로라 같은 쿠키로 나중에 갱신된다. 회전이 저장소에서 실행된 뒤 응답을 잃은 경우(503)·응답 유실은 서버가 이미 회전했으므로 브라우저의 쿠키는 직전 세대다 → 30초 안이면 `refresh_rotated`, 그 뒤면 `refresh_reused`(세션 종료) — 응답 유실과 같은 한계. `refresh_reused`·`refresh_invalid` = 자동 복구 중단 → G1 · `refresh_rotated` 복구 한도 초과 = 자동 재시도 중단 → G1이지만 **서버 세션이 무효화된 것은 아니다**(유예 안의 `rotated`는 세션을 바꾸지 않는다). FE의 화면 정리·G1 이동과 서버 세션 폐기 완료는 다른 것이다.
          */
         post: operations["authRefresh"];
         delete?: never;
@@ -55,7 +57,26 @@ export interface paths {
         put?: never;
         /**
          * 로그아웃 / 토큰 무효화 🟢9월
-         * @description access 무효화(캐시) + refresh 쿠키 삭제. 쿠키 기반(+ CSRF 헤더). 🟢9월.
+         * @description access 무효화(캐시) + refresh 쿠키 삭제. 쿠키 기반(+ CSRF 헤더). 🟢9월. [정본 변경(공통 규칙 「로그인 세션」) · BE 병합·dev 배포 완료(release/1.1.0) · production FE 세션 연결은 로컬 가짜 제공자 검증 완료(P1) · 실제 제공자·배포 HTTPS 미검증] 「access 무효화 캐시」 대신 세션을 폐기한다 — 그 세션의 access·refresh 모두 다음 요청부터 401. 요청의 자격이 가리키는 **살아 있는 세션만** 폐기하고 refresh 쿠키를 지운다(204). 검증하지 않은 값으로는 어떤 세션도 폐기하지 않으며, 계정의 다른 브라우저·기기 세션은 건드리지 않는다. 자격 분류: Bearer = 서명이 맞으면 그 세션(만료 시각은 보지 않는다). 쿠키 = 서명이 맞으면 **세대와 관계없이** 그 세션(현재·직전·더 오래된 세대 — 서명에 세션·세대가 묶여 있다). **유효한 refresh 쿠키만으로 로그아웃할 수 있다**(계약 — FE 11-10 요청·사용자 결정: 브라우저 재시작 뒤 access가 없어도 「로그아웃 대기」를 끝내기 위해). Origin·CSRF 검사는 같다. - **204** — 살아 있는 세션을 폐기했거나, **끝낼 세션이 없는 정상 재로그아웃**(세션이 이미 종료·만료). 쿠키 삭제 포함.
+         *       [PM 11-10] 정상 로그아웃 · Bearer와 쿠키가 다른 계정이면 두 세션 모두 폐기. [FE 11-10 회신·사용자 결정] 이미 종료된 세션의 재로그아웃 → 204 + 쿠키 삭제.
+         *     - **401 `UNAUTHORIZED` + `invalid_token`** — Bearer 형식·서명 오류, 또는 서명은 맞지만 끝낼 세션이 없는 Bearer와 서명이 틀린 쿠키가 함께 옴. **아무것도 바꾸지 않는다**(쿠키 삭제 없음).
+         *       FE는 Authorization 없이 한 번 다시 보낸다(FE 11-10 회신). 재시도 횟수로 로그아웃 결과를 판단하지 않는다.
+         *     - **401 `UNAUTHORIZED` + `refresh_invalid` + refresh 쿠키 삭제(Set-Cookie)** — Authorization 없이 **쿠키만** 왔고 그 쿠키를 검증할 수 없음(서명 키 교체 뒤·손상·변조).
+         *       [FE 11-10 최종 합의 · 구현 완료(#124)·연동 검증 대기] 서버는 그 쿠키가 어느 세션인지 믿을 수 없어 **어떤 세션도 폐기하지 않는다.** 오류 응답 중 쿠키를 지우는 것은 이 경우뿐이다.
+         *       FE는 「로그아웃 대기」를 해제하고 G1로 간다. 서버 세션 폐기가 확인되지 않았으므로 정상 로그아웃 성공(204)과 구분한다.
+         *       [11-11 결함 수정 · C 구현·대역 시험 완료 · 연동 검증 전] 이 요청에 소셜 로그인 결속 쿠키(`pxl_oauth_bind`)가 함께 왔고 **서버에 그 결속의 기록이 있으면**,
+         *       서버는 그 결속의 진행 중 로그인 시도를 무효로 하고 그 결속으로 발급한 현재 세션을 끝낸다(204 로그아웃과 같은 결속 처리 — 로그아웃 전에 시작한 로그인이
+         *       완료·로그아웃 순서와 관계없이 세션을 남기지 않게). 검증할 수 없는 refresh 값으로는 여전히 어떤 세션도 식별·폐기하지 않는다. 결속 쿠키가 없거나
+         *       형식이 틀렸거나 서버 기록이 없으면 아무것도 바꾸지 않는다. 응답(401 `refresh_invalid` + refresh 쿠키 삭제, 결속 쿠키 Set-Cookie 없음)은 같다.
+         *       따라서 이 응답은 「서버 세션이 반드시 남아 있다」도 「이 브라우저의 서버 세션이 모두 끝났다」도 뜻하지 않는다 — 결속으로 확인한 시도·세션만 정리하며,
+         *       결속으로 확인하지 못한 세션의 폐기는 보장하지 않는다. FE 처리(대기 해제·G1)는 그대로다.
+         *     - **401 `UNAUTHORIZED` + `origin_not_allowed`**(FE 11-10 합의) · **422 `VALIDATION_ERROR`**(CSRF 헤더 없음) · **503 `SERVICE_UNAVAILABLE`**(세션 저장소 장애, 사유 없음) — 서버 로그아웃 **미완료**. 204로 바꾸지 않는다.
+         *       503에는 위 `refresh_invalid` 경우의 결속 처리 중 저장소 장애도 포함된다(11-11) — 결속 처리를 건너뛴 채 401로 답하지 않으며, 쿠키를 바꾸지 않는다.
+         *       FE는 미완료 안내·재시도를 주고, 토큰을 저장하지 않는 「로그아웃 대기」를 기록해 재진입 때 로그인 복원보다 로그아웃을 먼저 한다(FE 11-10 회신).
+         *     - [사용자 11-10 확정 — Origin·CSRF 검사를 통과한 요청 전제] 같은 계정의 서로 다른 두 세션도 둘 다 폐기 · 만료됐지만 그 밖의 검증을 통과한 access로 그 세션 폐기 ·
+         *       유효한 Bearer로 끝낼 세션이 있고 쿠키는 검증할 수 없으면 그 세션 폐기 + 쿠키 삭제 + 204 · 자격이 전혀 없는 요청 → 204 + 쿠키 삭제.
+         *       검증할 수 없는 자격(변조·형식 오류)은 「자격 없음」으로 보지 않는다.
+         *     FE의 「세션 종료·G1 이동」(화면 정리)과 서버 세션 폐기 완료(204)는 다른 것이다.
          */
         post: operations["authLogout"];
         delete?: never;
@@ -101,6 +122,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/social/{provider}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 소셜 로그인 시작 — 제공자 인가 주소 발급
+         * @description [계약 확정(PM 11-09·11-10 · FE 11-10) · BE 병합·dev 배포 완료(release/1.1.0) · production FE 세션 연결은 로컬 가짜 제공자 검증 완료(P1) · 실제 제공자·배포 HTTPS 미검증] 공통 규칙 「소셜 로그인」을 따른다. 로그인 시도를 만들고 제공자 인가 주소를 돌려준다. 바디 없음. FE는 `authorizeUrl`로 이동만 한다(`window.location.assign`, 값을 고치지 않는다). 서버는 시도마다 state · PKCE(S256, verifier는 서버 보관) · (Google) nonce를 만들고, 이 브라우저에 로그인 시도 쿠키(HttpOnly, Path=/auth, 수명 = 서버의 로그인 시도 수명)를 둔다 — FE는 이 쿠키를 읽거나 만들지 않는다. `authorizeUrl`의 `redirect_uri`는 환경별 FE 콜백 주소(`<FE 오리진>/login/callback/{provider}`)이며, 콘솔 등록 값·토큰 교환 값과 같다. FE는 버튼을 눌러 이동하기까지 다시 부르지 않는다(중복 호출 방지 — FE 11-10 합의). 503이면 사용자가 다시 시도할 수 있다(소비된 것이 없다). 카카오 scope `profile_nickname account_email`, Google scope `openid email profile`. 같은 브라우저에서 다시 부르면 새 시도가 이전 시도를 대신한다(마지막 시도만 유효). 쿠키 기반(+ CSRF 헤더 `X-Requested-With`, `Origin` 허용 목록 — refresh·로그아웃과 같은 검사). 오류별 처리(`error.code` / `details.reason` → FE): 401 `UNAUTHORIZED` / `origin_not_allowed` → 안내만, 자동 재시도 없음 · 404 `NOT_FOUND` / 없음 → 이 환경에서 소셜 로그인을 쓸 수 없음 · 422 `VALIDATION_ERROR` → CSRF 헤더 누락(FE 버그) · 503 `SERVICE_UNAVAILABLE` / 없음(`details: null`) → 안내만, 자동 반복 없음, 사용자가 다시 누르면 새 start.
+         */
+        post: operations["authSocialStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/social": {
         parameters: {
             query?: never;
@@ -111,8 +152,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 소셜 로그인/회원가입 🔵12월
-         * @description 🔵12월 · 상세 계약 미확정. 제공자+회원번호 식별 분기. TODO: 12월 확정(임의 설계 금지).
+         * 소셜 로그인 완료 — 로그인(첫 로그인이면 계정 생성)
+         * @description [계약 확정(PM 11-09·11-10 · FE 11-10) · BE 병합·dev 배포 완료(release/1.1.0) · production FE 세션 연결은 로컬 가짜 제공자 검증 완료(P1) · 실제 제공자·배포 HTTPS 미검증] 공통 규칙 「소셜 로그인」을 따른다. FE 콜백 페이지가 제공자에게서 받은 `code`·`state`를 그대로 넘긴다. **한 시도에 한 번만** 보낸다. `access_denied` 등 제공자 오류로 돌아온 경우에는 이 API를 부르지 않는다(G1에서 취소·재시도 안내). 서버: 로그인 시도 쿠키·state 확인 → 시도 점유(한 번만) → 코드 교환(PKCE · redirect_uri 같은 값) → 회원번호 확인(카카오 `id` · Google ID 토큰 `sub`) → (제공자, 회원번호)로 계정 조회, 없으면 생성 → 이 브라우저의 이전 로그인 세션을 끝내고 새 세션 발급(한 브라우저 한 계정 — PM 11-09) → access(본문) + refresh(Set-Cookie `pxl_refresh`). 신규·기존 응답 모양은 같다(가입 여부 필드 없음, 둘 다 M1 — FE 11-10 합의). 이메일·이름 저장 규칙은 서버 내부 규칙이며 응답의 `seller.email`은 `string | null`. 이 브라우저에서 로그아웃한 뒤에 끝난, 로그아웃 전에 시작한 시도는 세션을 만들지 않는다(`state_invalid`). 로그아웃보다 먼저 발급된 그 시도의 세션은 로그아웃이 끝낸다. 이 보장은 서버가 결속을 처리한 로그아웃 응답 두 가지에만 해당한다 — **204**와 **401 `refresh_invalid`**(쿠키만·검증 불가). 결속 쿠키가 로그아웃 요청에 실려 가고 서버에 그 결속 기록이 있을 때다(authLogout). 그 밖의 로그아웃 응답 — 401 `origin_not_allowed`·401 `invalid_token`(아무것도 바꾸지 않음)·422·503(서버 로그아웃 미완료) — 은 결속을 처리하지 않았으므로 이 보장의 근거가 아니다. FE는 authLogout 설명대로 다시 보낸다. 오류 응답에는 Set-Cookie가 없다. **로그인 시도의 상태와 재시도** — 서버는 시도를 「발급 → 점유(이 요청이 처리 중) → 코드 교환 → 완료/실패」로 다룬다. - 점유 전 실패(저장소 503 등): 시도·코드가 쓰이지 않았다. 그래도 FE는 같은 코드를 다시 보내지 않고 start부터 새로 시작한다(코드 수명이 짧고, 서버가 같은 요청 재처리를 보장하지 않는다). - 점유 뒤 처리 중: 같은 시도의 다른 요청은 409 `DUPLICATE` + `login_in_progress`. 점유는 서버 내부 상한까지만 유효하다(공통 규칙의 서버 내부 설정값 — FE 합의 수치가 아니다).
+         *       그 안에 끝나지 않으면 시도는 쓸 수 없게 되고(`state_invalid`) 409가 끝없이 이어지지 않는다. 상한이 지난 뒤 늦게 끝난 제공자 응답은 세션을 만들지 않고 성공을 돌려주지 않는다(`state_invalid`).
+         *     - 코드 교환 뒤 실패(제공자 장애 503 `provider_unavailable`, 저장소 503): 코드가 이미 쓰였다. 시도는 실패로 끝나며 같은 요청은 다시 받지 않는다(`state_invalid`) → start부터 새로 시작. - 완료·실패로 끝난 시도에 다시 오는 요청: `state_invalid`. 오류별 처리(`error.code` / `details.reason` → FE, FE 11-10 합의): 401 `UNAUTHORIZED` / `state_invalid` → 처음부터 다시 로그인 · / `provider_auth_failed` → 인증 실패 안내 · / `origin_not_allowed` → 안내만, 자동 재시도 없음 · / `account_not_allowed` → 「허용되지 않은 계정입니다」 안내, 자동 재시도 없음(로그인 허용 목록 — FE 11-18 합의: G1에 남아 안내. 계정·세션을 만들지 않고 시도는 닫힌다) · 409 `DUPLICATE` / `login_in_progress` → 먼저 보낸 요청 결과 대기(대기 종료는 FE 요청 timeout) · 503 `SERVICE_UNAVAILABLE` / `provider_unavailable` → start부터 새 로그인 · / 없음 → 안내만, 자동 반복 없음, 다시 할 때는 start부터 · 404 `NOT_FOUND` / 없음 → 이 환경에서 소셜 로그인을 쓸 수 없음 · 422 `VALIDATION_ERROR` → CSRF 헤더 누락·요청 본문 형식 오류(FE 버그).
          */
         post: operations["authSocial"];
         delete?: never;
@@ -128,7 +171,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 브랜드 목록 조회 🟢9월 */
+        /**
+         * 브랜드 목록 조회 🟢9월
+         * @description [PM 11-30 · 12-02 · 1.2.0 PM 순서 ④ 브랜드 정렬 · FE 12-02 서버 정렬 확인 — M0 · M2 · H0 모두 이 순서를 그대로 쓴다(FE 의 `updatedAt` 재정렬 없음)] 순서 = 그 브랜드 작업(취소 · 보관함 카드 삭제(LIB-02) 제외)의 마지막으로 바뀐 때(`lastJobChangedAt` — 기록 없는 옛 작업은 생성 시각) 최신순, 같으면 `id` 오름차순. 작업 없는 브랜드(`lastJobChangedAt` null — 작업이 없거나 취소 · 삭제 작업만 있는 브랜드)는 그 뒤에 먼저 등록한 순(`id` 오름차순). 카드를 지워도 그 브랜드가 앞으로 올라오지 않는다(남은 작업으로 다시 계산). 이전 순서는 등록순이었다.
+         */
         get: operations["brandList"];
         put?: never;
         /**
@@ -272,7 +318,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 카테고리 트리 🟢9월 */
+        /**
+         * 카테고리 트리 🟢9월
+         * @description 노드마다 한 원소인 **평면 배열**(`Category`)이다. 트리는 `parentId`로 잇는다(최상위는 `parentId` null). 순서는 `id` 오름차순. 선택 가능한 항목은 `isLeaf` true — 작업 생성·수정의 `categoryId` 검증과 같은 값이다. [2026-11-12 정정 · 구현 완료·서버 배포 대기] 이전 서버는 명세와 달리 최상위만 담은 중첩 트리(`children`, `parentId`·`amazonNode`·`path` 없음)를 돌려줬다.
+         */
         get: operations["masterCategories"];
         put?: never;
         post?: never;
@@ -289,7 +338,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 규격(채널) 목록 🟢9월 */
+        /**
+         * 규격(채널) 목록 🟢9월
+         * @description [A+ · 합의(FE 11-26 · AI 11-26) · 계약 확정·서버 구현 대기] 아마존 A+ 채널은 이 목록의 `code: amazon_us_aplus` 행이다(`ChannelSpec.code`). 지원하지 않는 규격은 화면에서 고를 수 없게 한다(FE 11-26). N1에 어느 채널을 보일지(A+만 · 목록 전체)는 미정(PM — README 7.9).
+         */
         get: operations["masterChannelSpecs"];
         put?: never;
         post?: never;
@@ -308,8 +360,51 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 규격 종속 업로드 안내 🟢9월 */
+        /**
+         * 규격 종속 업로드 안내 🟢9월
+         * @description **[A+ · 합의(FE 11-26) · 계약 확정·서버 구현 대기] A+ 채널의 업로드 안내** — A+ 채널(`code: amazon_us_aplus`)에는 모듈별 업로드 안내가 없다. A+ 채널의 응답에서 모듈 목록이 비어 있으면 「안내 없음」이며 **「제한 없음」이 아니다**. FE는 A+ 업로드 안내 기준이 정해지기 전까지 임의의 제한값을 표시하지 않는다. A+ 규격(가이드 상한 · 템플릿 정의)은 A+ 규격 파일(`spec.json`)에만 있고 채널 마스터 DB에 넣지 않는다(AI · BE 확정 — README 7.9). 없는 `channelSpecId`는 404 `NOT_FOUND`다(이 명세의 기존 응답 — 구현 완료·서버 배포 대기, 배포 전 서버는 200을 돌려준다. `details.reason`은 정하지 않았다). 이 응답 스키마(`UploadGuide`)와 현행 서버 응답의 키(`modules` · `recommendedCount` 등)가 다르다 — 정리는 미합의(README 7.9).
+         */
         get: operations["masterUploadGuide"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/master/sales-sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 판매 사이트 목록 (3차 · 계약 확정 · 미배포)
+         * @description [3차 · FE 동의 12-01 · 계약 확정 · 서버 구현(로컬) · 미배포] 고를 수 있는 판매 사이트. 활성이고 채널 규칙 행이 있는 사이트만 보인다(F-CH-12). 12월은 아마존만(PM 결정). 고를 사이트가 없으면 빈 배열. 조회 실패는 기존 500 · 503.
+         */
+        get: operations["masterSalesSites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/master/otc-monographs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OTC 종류 목록(국가별) (PM 11-30 · 서버 구현(로컬) · 미배포 · FE 미사용)
+         * @description [PM 11-30 결정 · 서버 구현(로컬) · 미배포 — FE 는 쓰지 않음(12-03 FE 동의 — 선택지는 FE 기존 화면 4개) · 서버 내부 기준과 같은 출처] 그 국가에서 고를 수 있는 OTC 종류(`displayOrder` 순). 선택지가 없는 국가는 빈 배열. 작업 otcMonograph 검증 · 최초 분석 「OTC 종류 조건」과 같은 기준이다. 인증은 masterSalesSites 와 같이 로그인 필요. `country` 누락 · 형식 오류는 공통 본문 검증 처리. 조회 실패는 기존 500 · 503.
+         */
+        get: operations["masterOtcMonographs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -343,15 +438,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 작업 목록 조회 🔵12월
-         * @description 🔵12월 · 상세는 M3 화면과 함께 확정. TODO: 필터·정렬·페이징 미확정.
+         * 작업 목록 조회 — H0 최근 작업 🔵12월
+         * @description [PRD F-ACC-09 · PM 11-27 H-2 · PM 11-30 · 12-02 · 1.2.0 PM 순서 ④ · FE 12-02 `{items}` · 최대 4건 확인] H0 최근 작업. 로그인한 셀러의 **모든 브랜드** 작업 중 취소(`cancelled`) 작업과 보관함에서 카드를 삭제한 작업(LIB-02 · PM 12-02)을 빼고, 마지막으로 바뀐 때(`lastChangedAt` — 기록 없는 옛 작업은 생성 시각, `RecentJob` 참고) 최신순으로 **최대 4건**을 준다(매개변수 없음). 같은 시각이면 `jobId` 큰 것 먼저. 상태 9가지(완료 · 오류 포함)를 모두 포함한다. 저장하지 않은 작업(`isSaved=false`)은 삭제가 아니므로 그대로 보인다. 보일 작업이 없으면 200 `{ items: [] }`. M3 용 필터 · 페이지는 이후 선택 매개변수로 덧붙인다.
          */
         get: operations["jobList"];
         put?: never;
         /**
          * 작업 생성 = N1 완료 🟢9월
          * @description **2차 상태**(PRD v3.5.10 기준)
-         *     - 계약 확정·서버 구현 대기: category leaf만 허용(`categoryId`) · 브랜드 생성 시점 스냅샷
+         *     - 구현 완료·서버 배포 대기: category leaf만 허용(`categoryId` — 없는 id·상위 분류 400 `VALIDATION_ERROR`)
+         *     - 계약 확정·서버 구현 대기: 브랜드 생성 시점 스냅샷
          *     - 현행: 호출 시점·책임 동의(`consentId` 미사용 — 동의 체크는 화면) · 500·503 오류 응답
          *
          *     draft 생성 (A3 draft-first). brandId만으로 빈 draft를 만들고 jobId 반환. 흐름: POST /jobs(draft) → SRC-02(원본 업로드) → PATCH /jobs/{jobId}(N1 값) → analyze. N1 필수값 검증은 analyze(ANL-01) 게이트. Idempotency-Key 헤더 권장. 🟢9월.
@@ -384,7 +480,7 @@ export interface paths {
         post?: never;
         /**
          * 작업 취소 🟢9월
-         * @description 본문 없음. status=archived + 종속 리소스 정리(DELETE) + audit_log. 🟢9월.
+         * @description status=archived + 종속 리소스 정리(DELETE) + audit_log. 🟢9월. [PRD v3.5.10 · 계약 확정(FE 11-06) · 현행] 응답은 200 `{jobId, status}`다. 이미 취소한 작업을 다시 취소해도 같은 200이다. 없는 작업과 남의 작업은 404 NOT_FOUND `job_not_found`로 구분하지 않는다(존재 은닉). [PRD v3.6.4 · 계약안 11/26 · 로컬 구현(feature/job-auto-cancel) · 미배포] 상태 값 `archived` → `cancelled`(G17 15번, 응답 `status`도 같다 — 배포 전 서버는 `archived`). 작업 이벤트(`event_log`)는 지우지 않는다(F-JOB-07 남는 것). 24시간 자동 취소(G17 24번)도 이 처리와 같다 — 대상 · 기산점 · 삭제 범위 · 취소 뒤 조작 응답은 README 7.8 ④.
          */
         delete: operations["jobCancel"];
         options?: never;
@@ -392,7 +488,8 @@ export interface paths {
         /**
          * N1 입력값 세팅/수정 (draft-first) 🟢9월
          * @description **2차 상태**(PRD v3.5.10 기준)
-         *     - 계약 확정·서버 구현 대기: category leaf만 허용(`categoryId`) · OTC 종류 규칙·임시 M020·2차 M020 적용 규칙 ①~⑥(`regulatoryClass`)
+         *     - 구현 완료·서버 배포 대기: category leaf만 허용(`categoryId` — 보냈을 때만, 없는 id·상위 분류 400 `VALIDATION_ERROR`)
+         *     - PM 11-30 결정 · FE 동의 12-03 · 서버 구현(로컬) · 미배포: OTC 종류 필수(신규 OTC·복합) · 고른 종류 기준 검사 · 종류 없는 기존 작업 현행 유지(`regulatoryClass` 설명) — OTC 종류 필드 `otcMonograph`
          *
          *     draft job의 N1 입력값을 세팅/수정(A3 draft-first · 8차 #32). 부분 갱신 — 보낸 필드만 반영. 전부 기존 job 컬럼(스키마 무변경). draft/N1 단계에서만 허용(아니면 409 INVALID_STATE). N1 필수값 최종 검증은 analyze 게이트. 🟢9월.
          */
@@ -437,7 +534,7 @@ export interface paths {
         put?: never;
         /**
          * 실패 작업 재시도 🟢9월
-         * @description task_type ∈ {translate, render} ∧ failed ∧ retry_count<max_retry. 그 외 409 RETRY_NOT_ALLOWED. render(미리보기·최종) 시도의 고정 입력 renderer 가 실행 렌더러와 다르거나 없어도 409 RETRY_NOT_ALLOWED(같은 입력으로는 성공할 수 없어 새 시도·횟수를 만들지 않음 — 그 시도의 JOB-05 retryable=false). 🟢9월.
+         * @description task_type ∈ {translate, render} ∧ failed ∧ retry_count<max_retry. 그 외 409 RETRY_NOT_ALLOWED. render(미리보기·최종) 시도의 고정 입력 renderer 가 실행 렌더러와 다르거나 없어도 409 RETRY_NOT_ALLOWED(같은 입력으로는 성공할 수 없어 새 시도·횟수를 만들지 않음 — 그 시도의 JOB-05 retryable=false). 🟢9월. 경계 실패 처리가 켜져 있을 때, 최종 렌더 시도가 이미지 경계 이탈(errorCode `IMAGE_BOUNDARY_EXCEEDED`)로 실패했으면 같은 이유로 409 RETRY_NOT_ALLOWED(새 시도·횟수 없음 · JOB-05 retryable=false · PM 12-01 · 12-02). 경계 이탈이 아닌 렌더 실패의 재시도는 바뀌지 않는다. 1.2.0 서버는 경계 실패 처리를 끈다(12-08 임시 — FIN-01) — 꺼지기 전에 저장된 `IMAGE_BOUNDARY_EXCEEDED` 실패도 이 이유로는 막지 않고, 위의 다른 조건으로 재시도 여부를 정한다.
          */
         post: operations["jobTaskRetry"];
         delete?: never;
@@ -460,7 +557,7 @@ export interface paths {
         put?: never;
         /**
          * 처리 중단·직전 화면 복귀 🟢9월
-         * @description N2·N4 처리 중만(아니면 409 INVALID_STATE). 진행 task는 cancelled. N2→draft/N1 · N4→review/N3. 🟢9월.
+         * @description N2·N4의 처리 중(`processing`)·오류(`failed`)에서만 받는다 — 그 밖(다른 단계·상태, 취소된 작업)은 409 INVALID_STATE(사유 값 없음). 진행 task는 cancelled. N2→draft/N1 · N4→review/N3. N1 입력값과 (N4→N3) 섹션 버킷 선택은 유지한다(콘텐츠 삭제는 JOB-04 취소). 🟢9월. [PRD v3.6.4 · 합의(FE 11-26) · 구현 완료·서버 배포 대기] 받는 상태를 「N2·N4 처리 중만」에서 「N2·N4의 처리 중·오류」로 정정 — 오류 화면의 [중단]이 `failed`에서 눌린다. 응답은 `AbortResponse`(`returnTo` · `job` · `jobId`). 서버는 (단계, 상태) 허용 목록으로 판정한다 — 예상 밖 상태값도 409. 배포 전 서버는 N2·N4이면서 취소되지 않은 작업을 받고(실제로는 처리 중·오류) 응답이 `{returnTo, jobId}`다. [PRD v3.6.4 · PM 11-27 N-1 · N-2 · 합의(FE 11-29) · 구현 완료·서버 배포 대기] **N6 확장** — N6에서는 최종 렌더 실패(`failed`)에서만 받아 N5 검수로 돌아간다(`returnTo: N5`, `job` = `review` · `N5` · `reviewing`). 요청 본문 없음(지금과 같음). 실패한 최종 렌더 실행을 닫아 늦게 온 결과는 채택하지 않고, N5의 번역문 · 배치 조정 · 섹션 포함/제외는 그대로 남는다(새로 쓰지 않음). 확정 때 중단된 미리보기 · 검사는 다시 만든다(재시도 횟수를 쓰지 않음) — 복귀 뒤 FE는 작업 · 블록 · 미리보기 · 검사를 다시 조회한다. 복귀 뒤 [확정](confirmReview)은 새 최종 렌더 실행을 만들어 최종 렌더 재시도 한도를 그 실행 기준으로 새로 센다(N-1 — 이전 실행의 소진이 막지 않음). N6의 다른 상태는 409 INVALID_STATE에 `details.reason`을 싣는다 — 최종 렌더 진행 중(`processing`) `render_in_progress`(N-2), 저장 대기(`review`) · 저장 뒤(`done`) `render_completed`. N2 · N4 · 그 밖 상태 · 취소된 작업 · 복귀 뒤 N5의 재요청은 지금처럼 사유 없음(멱등 재생 없음). 배포 전 서버는 N6을 받지 않는다(409 · 사유 없음).
          */
         post: operations["jobAbort"];
         delete?: never;
@@ -482,8 +579,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 실패 단계 전체 재시도 📌조건부
-         * @description 📌9월 조건부(PM 확정 대기 · openapi 개수 미합산). status=failed의 실패 task만 재큐잉, 인페인팅 실패는 재실행 안 함. TODO: 상세 계약 미확정.
+         * N4 오류 작업 단위 재시도 [다시 시도]
+         * @description [PM 11-27 정책 · FE 11-27·11-28 계약 합의 · 로컬 구현(feature/job-auto-cancel) · 미배포] N4 오류 화면의 [다시 시도]는 이 요청 하나로 잇는다 (FE 는 개별 시도를 모아 JOB-06 으로 각각 보내지 않는다. JOB-06 은 N5 개별 미리보기 재시도 등 기존 화면에서 그대로). 요청 본문 없음. 받는 상태는 `failed · N4`(진행 중인 하류 실행이 있을 때)만이다 — 그 밖(이미 처리 중인 중복 요청 포함)은 409 `INVALID_STATE`이고 FE 는 작업을 다시 조회한다(이미 처리 중이면 진행 화면). 판정(README 7.8 ⑤ 「N4 [다시 시도]」): 현재 하류 실행의 실패한 현재 시도마다 다시 실행 · 대체 진행 · 차단으로 나눈다. 시간 초과로 닫힌 처리는 단계별 기존 누적 한도 안에서 다시 실행하고(시간 초과라고 횟수를 더하지 않음), 재시도할 수 있는 일반 실패(번역 · 렌더)도 함께 다시 실행한다. 한도를 다 쓴 처리와 다시 실행하지 않는 실패(시간 초과가 아닌 인페인트 · 스타일 일반 실패 등 — 범위는 README 7.8 ⑤)는 실패 규칙으로 대체 진행한다. **대체 진행은 차단이 아니다.** 차단이 하나라도 있으면 아무것도 바꾸지 않고(새 시도 0 · 상태 그대로) 요청 전체를 409 `RETRY_NOT_ALLOWED`로 거절하며 `details.blocking`에 차단 항목을 싣는다. 일부만 다시 실행하지 않는다. 성공하면 202 — 작업은 `processing · N4`가 되고 30분 상한을 새로 센다. 다시 실행할 것 없이 모두 대체 진행으로 끝나면 같은 요청 안에서 바로 `review · N5`가 될 수 있다(FE 는 진행 화면 없이 N5 로). 이후 진행은 JOB-05 로 따른다. JOB-05 `jobRetry`와 같은 판정 함수를 쓰지만, 조회 뒤 상태가 바뀔 수 있으므로 이 요청에서 작업 행을 잠근 뒤 다시 판정한다 — `jobRetry.available: true`가 이 요청의 성공을 보장하지 않는다.
          */
         post: operations["jobResume"];
         delete?: never;
@@ -575,6 +672,11 @@ export interface paths {
         /**
          * 분석 시작 (OCR→분해→판정) 🟢9월
          * @description draft·원본 존재·N1 게이트(product_name NULL이면 400 VALIDATION_ERROR). 큐 등록까지만(202), 산출물은 오케스트레이터. 진행은 JOB-05 폴링. 🟢9월.
+         *     **[PRD v3.5.10 F-SRC-04 J41① · 2026-11-12 결정 · 구현 완료·서버 배포 대기] 최초 분석의 카테고리 조건** — 최초 분석(작업이 draft/N1 — [중단]으로 N1에 돌아온 작업 포함)은 저장된 `categoryId`가 있고, 그 항목이 지금 카테고리 마스터에 있으며 `isLeaf`여야 시작한다. 아니면 400 `VALIDATION_ERROR` — `details.fields`에 `loc: [body, categoryId]`(그 값을 넣는 N1 필드 — JobCreate·JobPatch 거절과 같은 표시) 한 항목, `msg`는 `category is required`(미선택) · `category is not a leaf`(상위 분류) · `unknown category`. 새 code·reason 없음. 실행·시도를 만들지 않고 큐에 보내지 않으며 작업 값·단계는 그대로다. 매핑 없는 leaf는 통과한다(용어집 common만 — F-SRC-04b). 상위 분류가 저장된 기존 draft 작업도 보정하지 않는다 — leaf로 PATCH한 뒤 시작한다.
+         *     **N2 오류 [다시 시도]**(N2 · failed)는 카테고리를 확인하지 않는다 — 이 조건 이전에 분석을 시작한 기존 작업의 재시도 호환을 위한 예외다 (재시도는 이전 시도의 입력을 재사용하지 않고 현재 작업 값으로 새 실행을 만든다. N2에서는 카테고리를 바꿀 수 없다). 카테고리를 고치려면 [중단](jobAbort: N2 → draft/N1) → PATCH → 최초 분석이며, 이때 위 조건이 적용된다. N3 이후 작업은 이 API를 쓰지 않는다(409).
+         *     **여러 조건이 함께 틀릴 때 먼저 나오는 응답(현행 순서 유지, 카테고리는 마지막):** 인증 401 → 없는·남의 작업 404 → 취소된 작업 409 → (진행 중인 분석이 있으면 그 시도를 202로 돌려줌) → 시작할 수 없는 단계 409 → 상품명 400 → 규제 분류 미선택 409 → 대상 국가 미선택 409 → 원본 없음·원본 파일 없음 409 → 카테고리 400(최초 분석만) → 채널 400(최초 분석 · `site` — 아래 「채널 조건」, 카테고리 다음 자리는 FE 합의 · 사용자 전달 12-01) → OTC 종류 400(최초 분석 · 신규 OTC · 복합 작업 — 아래 「OTC 종류 조건」).
+         *     **[PM 11-30 결정 · FE 동의 12-03(대상 · 오류 형식 · 켜는 순서) · 서버 구현(로컬) · 미배포] 최초 분석의 OTC 종류 조건** — 신규 OTC · 복합 작업은 저장된 `otcMonograph`가 있어야 시작한다. 아니면 400 `VALIDATION_ERROR` — `details.fields`에 `loc: [body, otcMonograph]` 한 항목(`msg` 는 계약 값이 아니다), 새 `error.code` · `details.reason` 없음. 실행 · 시도를 만들지 않고 작업 값 · 단계는 그대로다. 「신규 작업」 = 종류 필수 기능을 켠 서버가 만든 작업(서버 내부 표시 — 응답 필드 아님). 켜기 전에 만든 작업 · 기존 작업은 종류 없이 지금 동작(분류 기준 검사)으로 시작한다(PM 11-30). 그 국가에 고를 종류가 없으면(OTC 종류 마스터에 그 국가 행 없음 — 지금은 미국만 4종) 신규 작업도 확인하지 않고 종류 없이 지금 동작으로 시작한다. 미국 종류를 다른 국가에 쓰지 않는다(사용자 12-03 확정). 기능은 서버 배포 → FE 종류 선택 저장 배포 → dev 저장 · 복원 확인 뒤에 켠다(서버 설정 — 그 환경 DB 의 사전 열쇠 적재가 먼저 · 켜기 전에는 아무 작업도 막지 않는다 · 지금 꺼짐). N2 오류 [다시 시도]는 카테고리 · 채널과 같이 확인하지 않는다. 저장된 종류는 분석 실행에 고정되어 그 실행의 규제 검사가 고른 종류 기준으로 이뤄진다(`regulatoryClass` 설명).
+         *     **[A+ · 합의(FE 11-26 · AI 11-26) · 구현 완료·서버 배포 대기] 최초 분석의 채널 조건** — 저장된 `specType`이 `site`이면 저장된 `channelSpecId`가 있고, 그 채널이 지금 활성이고 `specType`이 `site`여야 시작한다. 아니면 400 `VALIDATION_ERROR` — `details.fields`에 `loc: [body, channelSpecId]` 항목, 새 `error.code` · `details.reason` 없음(`msg` 값은 정하지 않았다). 실행 · 시도를 만들지 않고 작업 값은 그대로다. A+ 작업(`code: amazon_us_aplus`)의 채널 누락 · 잘못된 조합을 원본 경로나 다른 규격으로 바꿔 진행하지 않는다. A+가 아닌 `site` 채널(`coupang` 등)에도 이 조건을 적용한다([FE 12-03] README 7.9 ③ O6). 미합의(README 7.9 ③ O5): N2 오류 [다시 시도]에도 이 조건을 적용할지(지금은 최초 분석만).
          */
         post: operations["analyzeStart"];
         delete?: never;
@@ -633,7 +735,7 @@ export interface paths {
          * @description **2차 상태**(PRD v3.5.10 기준)
          *     - 구현 완료·서버 배포 대기: 섹션 제외·복원 revision·같은 상태 변경 없음·전체 Section 응답·근거 없는 복원 409(#107) · 저장 공통(#107) · N5 복원 때 미리보기 시도 확보(#108)
          *     - 서버 미완료(`docs/README.md` 7.2 ①): 진행 중인 하류 실행이 없는 N5 섹션의 미리보기 확보
-         *     - 계약 확정·서버 구현 대기: N5 복원 때 검사 시도 확보
+         *     - 구현 완료·서버 배포 대기(기본 꺼짐): N5 복원 때 검사 시도 확보
          *     - 화면: N5 섹션 Undo/Redo
          *
          *     excludedStage는 서버가 currentStep으로 기록. 🟢9월.
@@ -660,7 +762,7 @@ export interface paths {
          *       같은 입력의 최종 실패는 그대로 둔다. 실행이 진행 중일 때만이며 취소·종료된 실행은 재개하지 않는다.
          *       **미확보 경로 — 서버 미완료(응답 표현은 FE 11-05 수용)**: 진행 중인 하류 실행이 없는 N5 섹션(실행 기록 이전 작업 등)은 확보하지 않는다 —
          *       시도 없음(`render.attempt = null`)이고 화면은 원본 + 미리보기 없음이다(reviewPreview 「구현 상태」).
-         *     - **계약 확정·서버 구현 대기(별도 항목)**: N5 복원 때 검사 시도 확보 — 규칙 검사 연결 구현에서 같은 기준으로 붙인다. - **N5 섹션 Undo/Redo**(FE 합의 11-03 — 서버 revision 사용) · 화면: N5에서 직접 제외한 것의 Undo = 복원 요청, 그 복원의 Undo = 제외 요청(`user_manual`·`excludedStage=N5`).
+         *     - **구현 완료·서버 배포 대기(기본 꺼짐)**: N5 복원 때 검사 시도 확보 — 규칙 검사 연결에서 같은 기준(현재 입력의 유효한 시도가 있으면 그대로, 없을 때만 등록)으로 붙였다. - **N5 섹션 Undo/Redo**(FE 합의 11-03 — 서버 revision 사용) · 화면: N5에서 직접 제외한 것의 Undo = 복원 요청, 그 복원의 Undo = 제외 요청(`user_manual`·`excludedStage=N5`).
          *       별도 Undo 동작 없이 위 규칙과 일반 [되돌리기](F-CFM-14)의 복원 규칙을 그대로 쓴다. N5 범위로 한정한다 —
          *       N3 자동 제외를 되살린 뒤 Undo로 다시 제외하면 사유가 `auto_*`가 아니라 `user_manual`이 되므로 N3 Undo는 이 범위 밖이다.
          */
@@ -749,10 +851,15 @@ export interface paths {
          * 텍스트 블록 표(대조) 🟢9월
          * @description **2차 상태**(PRD v3.5.10 기준)
          *     - 구현 완료·서버 배포 대기: 섹션 입력 지문 `sectionInputFingerprint`(지문 A, #108)
-         *     - 계약 확정·서버 구현 대기: `layoutAdjust`·`check`·배치만 바꾼 저장의 `blockStatus`
+         *     - 구현 완료·서버 배포 대기: `layoutAdjust`·배치만 바꾼 저장의 `blockStatus`
+         *     - 구현 완료·서버 배포 대기(기본 꺼짐): `check`
          *     - 현행: `overflow`는 유지하되 넘침 판정에 쓰지 않음
+         *     - 구현 완료·서버 배포 대기(1.1.0 수정): 빈 원문 블록 제외
+         *     - 구현(미병합) · F-CFM-04: 최초 번역근거 `translationBasis`(서버 반영 전 응답에는 키 없음)
          *
          *     sectionId 필터(섹션 단위 lazy-load), 페이징 없음. signals[] 조립(admin 2종 제외). 🟢9월.
+         *
+         *     **빈 원문 블록은 목록에 없다** — `sourceKo`가 null이거나, 공백(줄바꿈·탭·전각 공백 포함)을 지우면 빈 문자열인 블록은 응답에서 뺀다. 기준은 렌더 대상 판정(/preview `renderInput.blocks` — 라벨·로고·빈 원문·빈 번역문 제외)의 빈 원문과 같다. OCR이 글자 위치는 찾았지만 인식 결과가 빈 영역이다. 번역·렌더 대상이 아니어서 신호(`translation_failed`·`width_overflow`)도 없다 — 빼도 확정 확인 집합(confirmReview)은 같다. DB에서는 지우지 않는다(인페인팅 보호 영역으로 쓴다). 남은 블록의 값(`sectionInputFingerprint` 포함)은 빼기 전과 같다. 빈 원문 블록만 있는 섹션은 행이 없다(아래 「블록이 없는 섹션」과 같게 다룬다). 블록 수정(blockPatch)은 바뀌지 않는다 — 빈 원문 블록을 id로 PATCH해도 지금과 같은 응답이다(응답 `block`·충돌 `details.current`에 그 블록이 실린다).
          *
          *     **[PRD v3.5.10 · 계약 확정(FE 11-04·11-05) · 구현 완료·서버 배포 대기] 섹션 입력 지문 세 가지의 관계** — 셋은 같은 계산(섹션 렌더 입력의 SHA-256)이다.
          *     - A = `/blocks`의 `sectionInputFingerprint` — 이 `/blocks` 응답 시점의 현재 섹션 입력.
@@ -763,7 +870,7 @@ export interface paths {
          *       ② 표와 뷰어의 입력 일치 = A와 B. 같으면 표(`/blocks`)와 뷰어(`/preview`)가 같은 섹션 입력을 봤으므로 함께 쓴다. A ≠ B = C면 미리보기는 최신이지만 표가 다른 입력을 봤다.
          *       A와 C를 직접 비교해 최신 여부를 정하지 않는다.
          *     - **null**: 어느 하나라도 null이면(N5 제외·입력 오류·입력 준비 중) 비교하지 않는다 — 일치로도 불일치로도 보지 않는다. 결과가 없으면 C가 없다.
-         *     - **블록이 없는 섹션**: `/blocks`에 그 섹션의 행이 없어 A가 없다 — 표와 맞출 것이 없으므로 `/preview` 안의 B·C로 미리보기 최신성만 판단한다.
+         *     - **블록이 없는 섹션**(빈 원문 블록만 있는 섹션 포함): `/blocks`에 그 섹션의 행이 없어 A가 없다 — 표와 맞출 것이 없으므로 `/preview` 안의 B·C로 미리보기 최신성만 판단한다.
          *     - **불일치는 선후를 알려 주지 않는다**(· 화면): 지문은 같은 입력인지만 알려 주고 어느 응답이 더 오래됐는지는 알려 주지 않는다. 그래서 응답 교체는 **요청을 보낸 순서**로 한다 —
          *       같은 종류의 응답은 나중에 보낸 요청의 응답만 앞의 응답을 덮는다(먼저 보낸 요청의 응답이 늦게 와도 덮지 않는다).
          *       A ≠ B면 두 조회를 함께 다시 보낸다(그 섹션의 `/blocks?sectionId=` 와 `/preview`). 다시 받은 A·B도 다르면 그 사이에도 입력이 바뀐 것이므로, 표는 `/blocks`, 뷰어는 `/preview`로 각자 그리고
@@ -801,16 +908,16 @@ export interface paths {
         /**
          * 번역문 셀 수정 🟢9월
          * @description **2차 상태**(PRD v3.5.10 기준)
-         *     - 구현 완료·서버 배포 대기: 같은 값 저장 no-op·`rerenderTaskId: null`(#104) · 저장 공통 — 처리 순서·멱등 키·422/409/503·`Idempotent-Replayed`(#105)
-         *     - 계약 확정·서버 구현 대기: 블록 배치 저장(`layoutAdjust`)과 저장 공통의 배치 항목(업무 검증 400·배치 요청 422·409 `not_render_target`)
+         *     - 구현 완료·서버 배포 대기: 같은 값 저장 no-op·`rerenderTaskId: null`(#104) · 저장 공통 — 처리 순서·멱등 키·422/409/503·`Idempotent-Replayed`(#105) · 블록 배치 저장(`layoutAdjust`)과 저장 공통의 배치 항목(업무 검증 400·배치 요청 422·409 `not_render_target`)
          *     - 서버 미완료(`docs/README.md` 7.2 ②): 적용 박스를 읽을 수 없는 섹션의 블록 저장은 렌더 실패 기록을 남기지 못하고 500으로 끝난다
          *     - 현행: 실행 취소·재실행(전용 API 없음) · `trans1` 필수(현재 공개안 — 배치 요청의 생략 허용은 후속 협의)
+         *     - 구현(미병합) · F-CFM-04: 응답 `block.translationBasis`(blockList 와 같은 계산 · 저장으로 바뀌지 않음)
          *
          *     revision 낙관적 잠금(불일치 409 REVISION_CONFLICT · details.current). char_count 즉시, overflow·autoAdjust는 재렌더 후. 응답 `rerenderTaskId`가 숫자면 /tasks 폴링, null이면 새 task 없음(BlockPatchResponse 설명). 🟢9월.
          *
-         *     **[PRD v3.5.10 · 계약 확정 · 현행] 실행 취소·재실행(F-CFM-03)** — 전용 API가 없다. 화면이 이력을 갖고, 되돌릴 때는 과거 값을 **현재 revision으로 이 API에 다시 저장**한다(새 수정 — 과거 revision으로 되돌리지 않는다). 일반 수정과 같은 상태 검사·revision 충돌·재렌더를 거치며, 실제 값이 바뀌는 저장이 성공하면 revision이 증가한다. 배치(박스·배율)의 Undo/Redo도 같은 방식이다(배치 저장은 아래 「블록 배치」 — 계약 확정·서버 구현 대기).
+         *     **[PRD v3.5.10 · 계약 확정 · 현행] 실행 취소·재실행(F-CFM-03)** — 전용 API가 없다. 화면이 이력을 갖고, 되돌릴 때는 과거 값을 **현재 revision으로 이 API에 다시 저장**한다(새 수정 — 과거 revision으로 되돌리지 않는다). 일반 수정과 같은 상태 검사·revision 충돌·재렌더를 거치며, 실제 값이 바뀌는 저장이 성공하면 revision이 증가한다. 배치(박스·배율)의 Undo/Redo도 같은 방식이다(배치 저장은 아래 「블록 배치」 — 구현 완료·서버 배포 대기).
          *
-         *     **[PRD v3.5.10 · 계약 확정(FE 합의)] 같은 값 저장** — 소유·작업 상태(N5 검수 중)·revision 검사를 통과한 뒤 `trans1`이 현재 값과 같으면 아무것도 바꾸지 않는다: revision·`blockStatus` 유지, 수정 기록 없음, 새 재렌더를 만들지 않고 진행 중인 재렌더도 취소하지 않는다. 응답은 전체 TextBlock과 `rerenderTaskId: null`이다. revision 검사가 먼저라 같은 값이어도 revision이 다르면 409 REVISION_CONFLICT다. 비교는 저장된 문자열 그대로다 — 번역문이 없는(null) 블록에 빈 문자열을 저장하면 같은 값이 아니다(일반 수정). `layoutAdjust`를 함께 보내면 번역문과 정규화한 배치가 모두 지금과 같을 때만 변경 없음이다(배치 저장은 계약 확정·서버 구현 대기).
+         *     **[PRD v3.5.10 · 계약 확정(FE 합의)] 같은 값 저장** — 소유·작업 상태(N5 검수 중)·revision 검사를 통과한 뒤 `trans1`이 현재 값과 같으면 아무것도 바꾸지 않는다: revision·`blockStatus` 유지, 수정 기록 없음, 새 재렌더를 만들지 않고 진행 중인 재렌더도 취소하지 않는다. 응답은 전체 TextBlock과 `rerenderTaskId: null`이다. revision 검사가 먼저라 같은 값이어도 revision이 다르면 409 REVISION_CONFLICT다. 비교는 저장된 문자열 그대로다 — 번역문이 없는(null) 블록에 빈 문자열을 저장하면 같은 값이 아니다(일반 수정). `layoutAdjust`를 함께 보내면 번역문과 정규화한 배치가 모두 지금과 같을 때만 변경 없음이다(배치 저장은 구현 완료·서버 배포 대기).
          *
          *     **[PRD v3.5.10 · 계약 확정(FE 11-03·11-04) · 구현 완료·서버 배포 대기(블록 PATCH)] 저장 공통 — 처리 순서·멱등·오류 구분**. 확정 범위: 처리 순서 1~9·오류 분류(422·400·409)·키 생성(조작마다 UUID v4, 통신 재시도는 같은 키·같은 본문)·결과 불명 동안 후속 조작 보류, 보관 24시간·기록 만료 뒤 새 요청 처리·잠금 대기 초과 503·재전송 표시 헤더 `Idempotent-Replayed: true`(CORS 노출 헤더에 포함). 아래 키 범위·같은 요청 판별·작업 취소 때 기록 삭제는 이 구현의 서버 동작이다. 섹션 PATCH도 같은 규칙을 따른다(sectionPatch 설명).
          *     1. 인증(401) · 요청 형식(422 VALIDATION_ERROR) · `Idempotency-Key` 형식(422).
@@ -822,26 +929,26 @@ export interface paths {
          *
          *     6. 대상 블록 확인(없으면 404) → revision 검사 — 다르면 409 REVISION_CONFLICT(`details.current`). 같은 값 저장이어도 revision이 다르면 409다.
          *     7. 업무 검증(저장된 상태와 비교해야 아는 것) — 번역문 저장에는 없다(현행). 배치 저장은 박스가 섹션 크기를 넘으면 400 VALIDATION_ERROR(`details.fields`),
-         *        그리지 않는 블록이면 409 INVALID_STATE `details.reason: not_render_target`이다 — 계약 확정·서버 구현 대기. 요청 전체가 한 단위라 일부만 적용하지 않는다.
+         *        그리지 않는 블록이면 409 INVALID_STATE `details.reason: not_render_target`이다 — 구현 완료·서버 배포 대기. 요청 전체가 한 단위라 일부만 적용하지 않는다.
          *
          *     8. 변경 없음 판정 — 같은 값이면(배치를 보내면 정규화한 배치까지 같을 때) 200, revision 유지, `rerenderTaskId: null`, 부수 기록 없음(위 「같은 값 저장」).
-         *     9. 적용 — 변경·revision+1·부수 처리(edit_signal·재렌더 시도, 규칙 검사 연결 뒤에는 검사 등록 — 계약 확정·서버 구현 대기)와 멱등 기록을 **같은 DB 트랜잭션**으로 커밋한다. 변경만 남거나 기록만 남는 일이 없다.
+         *     9. 적용 — 변경·revision+1·부수 처리(edit_signal·재렌더 시도, 규칙 검사를 켠 실행에서는 검사 등록 — 구현 완료·서버 배포 대기(기본 꺼짐))와 멱등 기록을 **같은 DB 트랜잭션**으로 커밋한다. 변경만 남거나 기록만 남는 일이 없다.
          *     - **키 범위**: (판매자, 작업, 오퍼레이션, 키). **같은 요청** = 오퍼레이션 + 경로의 대상(작업·블록 ID) + 정규화한 본문(`trans1`·`revision`, 배치 저장 뒤에는 `layoutAdjust`도 — 생략과 null은 다른 요청이다)의 SHA-256이 같음 —
          *       같은 키를 다른 블록에 쓰거나 본문·revision이 다르면 다른 요청(409 DUPLICATE)이다. 키 없는 요청은 멱등 보장 없이 처리한다.
          *     - **기록**: 2xx 응답만(값 변경과 no-op 200 모두). 4xx·5xx는 기록하지 않으므로 같은 키로 다시 보내면 그때 상태로 다시 판정한다.
          *       보관 24시간 — 기한이 지난 기록은 없는 것으로 보고 새 요청으로 처리한다(최초가 실제 변경이었으면 revision이 올라 409, no-op이었고 그 뒤 변경이 없으면 다시 no-op 200 — 두 번 적용되지 않는다).
          *       작업을 취소하면 그 작업의 기록을 지운다(응답에 번역문이 들어 있음).
          *     - **동시 재전송**: 작업 잠금으로 직렬화되므로 뒤 요청은 앞 요청이 커밋된 뒤 기록을 보고 최초 응답을 받는다. - **오류 분류**: 요청 형식(본문·헤더만 보고 판단 — 타입(`revision`은 정수 값만 — 0·0.0은 같은 0, false·문자열·0.5는 422 / `trans1` 숫자는 422)·필수 필드 누락·`trans1` null·정의되지 않은 키·키 형식) → **422 VALIDATION_ERROR** `details.fields: [{loc, msg}]` /
-         *       배치 요청 형식(계약 확정·서버 구현 대기 — 빈 `layoutAdjust`·`box` 좌표 일부만·`layoutAdjust` 안의 정의되지 않은 키·`fontScale` ≤ 0) → **422** /
-         *       업무 검증(섹션 크기를 넘는 박스 — 계약 확정·서버 구현 대기) → **400 VALIDATION_ERROR** `details.fields` /
-         *       상태 거절(N5 아님 → `job_not_editable`, 그리지 않는 블록의 배치 저장 → `not_render_target` — 계약 확정·서버 구현 대기) → **409 INVALID_STATE** `details.reason`(FE 확정 409 구분 — `error.code` + `details.reason`). (참고: Error 스키마 enum 주석은 VALIDATION_ERROR를 400으로 적었지만 요청 형식 오류는 422로 낸다.)
+         *       배치 요청 형식(구현 완료·서버 배포 대기 — 빈 `layoutAdjust`·`box` 좌표 일부만·`layoutAdjust` 안의 정의되지 않은 키·`fontScale` ≤ 0) → **422** /
+         *       업무 검증(섹션 크기를 넘는 박스 — 구현 완료·서버 배포 대기) → **400 VALIDATION_ERROR** `details.fields` /
+         *       상태 거절(N5 아님 → `job_not_editable`, 그리지 않는 블록의 배치 저장 → `not_render_target` — 구현 완료·서버 배포 대기) → **409 INVALID_STATE** `details.reason`(FE 확정 409 구분 — `error.code` + `details.reason`). (참고: Error 스키마 enum 주석은 VALIDATION_ERROR를 400으로 적었지만 요청 형식 오류는 422로 낸다.)
          *     - **POST /jobs와 다른 점**: POST /jobs는 같은 키면 본문이 달라도 최초 응답을 돌려주고 처리 중이면 409 DUPLICATE다(Redis 기록).
          *       PATCH는 본문이 다르면 거절하고(다른 편집을 성공으로 오인하지 않게) 기록을 변경과 같은 트랜잭션에 둔다.
          *     - FE 처리(합의): 결과 불명이면 같은 키·같은 본문으로 재시도하고 그 대상의 후속 저장·Undo/Redo를 보류한다. 재전송 응답은 성공 확인으로만 쓰고
          *       과거 `block`으로 화면 캐시를 덮지 않으며 재조회로 맞춘다.
          *
          *
-         *     **[PRD v3.5.10 · 합의(FE 11-03 · 정규화 FE 수용·AI 동의 11-04) · 계약 확정·서버 구현 대기] 블록 배치(F-CFM-15)** — 이 API를 확장한다(새 엔드포인트 없음). 확정 범위: 요청 구조·생략/null 의미·[+][−] 계산식·섹션 밖 400·소수 유지(고정 자릿수 없음)·저장 뒤 서버 반환값으로 동기화·2차 정규화. 서버 구현 전(현행)에는 `layoutAdjust`가 정의되지 않은 키라 422다.
+         *     **[PRD v3.5.10 · 합의(FE 11-03 · 정규화 FE 수용·AI 동의 11-04) · 구현 완료·서버 배포 대기] 블록 배치(F-CFM-15)** — 이 API를 확장한다(새 엔드포인트 없음). 확정 범위: 요청 구조·생략/null 의미·[+][−] 계산식·섹션 밖 400·소수 유지(고정 자릿수 없음)·저장 뒤 서버 반환값으로 동기화·2차 정규화.
          *     - 요청 `layoutAdjust: { box, fontScale }`(`LayoutAdjustPatch`) — 셀러 조정만. 좌표 = 섹션 로컬 원본 px, 소수 유지. 배율 = 기준 글자 크기 대비 절대 배율.
          *     - **`trans1` 필수(현재 공개안)**: 배치만 바꾸는 요청도 현재 `trans1`을 함께 보낸다(같은 값은 no-op 규칙대로 번역문 변경 없음). 빠지면 422 VALIDATION_ERROR다.
          *       생략 허용은 후속 협의 항목이다(`docs/README.md` 7.3).
@@ -851,7 +958,13 @@ export interface paths {
          *     - 정규화(저장·응답 — 2차): `fontScale` 1.0 = 배율 없음(null), `box`가 원본 bbox와 같으면 박스 조정 없음(null), 둘 다 없으면 `layoutAdjust: null`.
          *       `box`와 `fontScale`은 따로 판단한다(한 필드만 기본값이면 그 필드만 정규화). 같은 상태를 한 모양으로 저장해 같은 값 판정·content.csv 빈칸·Undo가 어긋나지 않게 한다.
          *       적용값은 정규화와 별개로 배율 1.0·원본 bbox다. FE는 null을 적용 배율 1.0·원본 bbox로 해석하고, Undo/Redo도 정규화된 서버 상태를 쓰며, 실제로 바꾼 필드만 싣는다(안쪽 생략 = 그 값 유지).
-         *     - 원본 `bbox`는 바뀌지 않는다. 적용 박스 = 셀러 박스, 없으면 원본 bbox / 적용 배율 = 셀러 배율, 없으면 1.0. FE는 적용값을 /preview `renderInput`에서 읽는다.
+         *     - 원본 `bbox`는 바뀌지 않는다. 적용 박스 = 셀러 박스, 없으면 원본 bbox / 적용 배율 = 셀러 배율, 없으면 1.0. FE는 적용값을 /preview `renderInput`에서 읽는다. - **[PRD v3.5.10 · 계약 확정(FE 11-09) · 구현 완료·서버 배포 대기] 기존 배치 박스(출처 불명)**: 이전 데이터에 출처를 확인할 수 없는 배치 박스가 있으면 셀러 조정으로 보지 않고 보존하며
+         *       이전처럼 그 박스로 그린다 — `layoutAdjust`는 null이고 적용 박스(/preview `renderInput`)는 원본 bbox와 다를 수 있다. 편집 시작값은 이 적용 박스다.
+         *       해제(`layoutAdjust: null`·`box: null`·원본 bbox 전송)는 원본 bbox로 그린다. `layoutAdjust`가 null → null로 같아도 적용 박스가 바뀌므로 revision+1·재렌더 시도이며 정상 변경이다.
+         *       FE는 응답 `block.revision`을 정본으로 쓰고, `rerenderTaskId`가 있으면 그 작업을 추적한 뒤 /blocks·/preview를 다시 읽는다.
+         *       Undo는 이전 적용 박스를 `box`로 명시해 보내 화면을 되돌린다. 그 박스는 셀러 조정으로 저장된다(`layoutAdjust.box`·content.csv에 나온다). 처음의 출처·저장 상태는 복원하지 않으며 이를 위한 API도 없다.
+         *       해제 뒤 다시 보내는 경우: 최신 revision으로 같은 해제 = 변경 없음(no-op) / 멱등 키 없이 이전 revision = 409 REVISION_CONFLICT / 같은 Idempotency-Key·같은 본문 재전송 = 최초 성공 응답.
+         *
          *     - **화면 조작(PM 확정 F-CFM-15) · 화면**: 손잡이 끌기 = `box` 크기만(배율 그대로) / 영역 옮기기 = `box` 위치만 /
          *       [+][−] = 지금 영역·지금 배율에서 `box`와 `fontScale`을 함께 — FE가 새 절대값 둘을 계산해 한 요청으로 보낸다. 서버는 [+][−]를 해석하거나 박스를 다시 계산하지 않는다.
          *       화면 규칙: 증감량 0.05 · 확대 기준점 = 박스 중심 · 섹션 경계를 넘으면 크기를 유지한 채 안쪽으로 이동 · 다음 확대가 섹션보다 커지면 [+] 비활성 ·
@@ -870,6 +983,129 @@ export interface paths {
         patch: operations["blockPatch"];
         trace?: never;
     };
+    "/jobs/{jobId}/aplus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 작업 ID (미소유 시 404 NOT_FOUND) */
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A+ 결과 판 조회(모듈 · 텍스트 슬롯)
+         * @description **[A+ · 합의(FE 12-01 D1 ~ D4 — 사용자 전달 · FE 원문 미수령) · 구현 완료·서버 배포 대기]** 작업의 현재 A+ 결과 판(`docs/README.md` 7.9). 소유하지 않은 · 없는 작업은 404. 작업 상태와 무관하게 200이며, 결과 판이 없으면 `resultId: null` · `modules: []` · `omittedPositions: []`(D4 — 원본 규격 작업 · 구성 채택 전 · 구성 실패).
+         *
+         *     - 순서: `modules`는 `displayOrder`(D1), `texts`는 `order`(D2) 오름차순 — 배열 순서도 같다.
+         *     - 같은 결과 판 안에서 id(`resultId` · `moduleId` · `textSlotId`)는 유지된다. 재구성(새 결과 판)은 새 id다 — 이전 id로 온 수정의 거절 응답은 ③ A4(미결).
+         *     - 서버가 아직 채우지 않는 것(미결 · 미연결): 모듈 `render`(늘 null) · `images`(늘 빈 배열) · 슬롯 `check`(늘 null) · 슬롯 `signals`(늘 빈 배열).
+         *       값 목록 필드(`state` · `omittedPositions[].reason` · `textOrigin`)는 A9 확정 값만 온다(`docs/README.md` 7.9 ① 「결과 판 값 목록」).
+         *
+         *     - A+ 결과 판을 만드는 경로(N4 A+ 구성 · 압축 · 재검사 연결)는 아직 없다 — 지금 운영 데이터로는 늘 결과 판 없음 응답이다.
+         */
+        get: operations["aplusGet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jobs/{jobId}/aplus/text-slots/{textSlotId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 작업 ID (미소유 시 404 NOT_FOUND) */
+                jobId: components["parameters"]["JobId"];
+                /** @description [A+ · 합의(FE 12-01 D5)] A+ 텍스트 슬롯 id(서버 발급 — aplusGet `texts[].textSlotId`). 저장 대상은 이 id로만 지목한다 */
+                textSlotId: components["parameters"]["TextSlotId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * A+ 텍스트 슬롯 수정(문구 · 배치)
+         * @description **[A+ · 합의(FE 12-01 D5 · D6 — 사용자 전달 · FE 원문 미수령) · 구현 완료·서버 배포 대기]** 텍스트 슬롯 하나의 문구 · 배치 저장(`docs/README.md` 7.9). 대상은 경로의 `textSlotId`로만 지목한다.
+         *
+         *     **저장 공통** — 처리 순서 · 멱등 · 오류 구분은 blockPatch 「저장 공통」 1~9 그대로다(같은 `Idempotency-Key` 규칙 · 24시간 · `Idempotent-Replayed` · 잠금 503). A+에서 다른 점만 적는다.
+         *     - 4. 작업 상태: N5 검수 중이 아니면 409 INVALID_STATE `details.reason: job_not_editable`.
+         *     - 6. 대상 슬롯: 작업의 **현재 결과 판** 슬롯이 아니면(없는 · 남의 작업의 슬롯) 404. revision이 다르면 409 REVISION_CONFLICT `details.current` = 최신 `AplusTextSlot`.
+         *       이전 결과 판 id의 거절 코드 · 사유는 ③ A4(미결) — 지금은 결과 판을 다시 만드는 경로가 없어 생기지 않는다.
+         *
+         *     - 7. 업무 검증(FE 동의 12-02): `layoutAdjust`를 보낸 요청은 저장값과 합성한 **최종 셀러 상자**(부분 `layoutAdjust` — 예 `fontScale`만 — 포함)가
+         *       캔버스(970×300)를 벗어나면 400 VALIDATION_ERROR `details.fields`(`loc: [body, layoutAdjust, box]`) — 보정하지 않는다.
+         *       셀러 상자가 없으면(해제 · 처음부터 없음) 적용 상자는 고정 규격 · 디자인 판의 기본 글 영역이고 서버는 그 값을 모르므로 검사하지 않는다. 글자 ink 넘침과 별개다.
+         *
+         *     - 8. 같은 값: `text`(보냈을 때)와 정규화한 배치가 모두 지금과 같으면 200 · revision 유지 · `rerenderTaskId: null` · 부수 처리 없음.
+         *     - 9. 적용(멱등 기록과 한 트랜잭션): revision+1 한 번. 문구가 바뀌면 `edited: true`. 블록의 `trans1` · revision은 바꾸지 않는다(FE v3 · PRD F-CFM-02a). 배치만 바뀌면 `edited` · 원문 블록 그대로.
+         *       **원본 블록은 바꾸지 않는다** — 슬롯 저장은 원본 블록의 `blockStatus` · `trans1` · revision과 번역 처리(`translation_failed` 경고 · 번역 실패 재시도 · 자동 번역 채택 · 확정 확인)를 바꾸지 않는다.
+         *       출처 블록의 A+ 「사용자수정」 표시는 슬롯 `edited` + `sourceBlockIds`로 FE가 만든다(FE 12-02) — 원본 `blockStatus`로 만들지 않는다. `edited` 상세 의미는 ③ A12.
+         *       문구가 바뀌면 슬롯 규칙 검사(내부 시도 — 규칙 검사 활성 실행에서 그 모듈의 현재 입력 결과가 없는 칸만)를 등록한다. 모듈 측정(내부 시도 —
+         *       작업 판 고정 뒤)은 문구 · 배치 변경 때 등록한다. 둘 다 공개 TaskType이 아니어서 `rerenderTaskId`는 null 그대로다(③ O4).
+         *
+         *     - 키 범위 · 같은 요청: (판매자, 작업, 오퍼레이션 `aplusTextSlotPatch`, 키) · 대상 = 작업 · 슬롯 id · 정규화한 본문(생략과 null은 다른 요청).
+         *
+         *     **배치(`layoutAdjust` — D6)** — 생략 · null · 요청 형식은 블록 배치(blockPatch 「블록 배치」)와 같고 좌표만 모듈 캔버스다(`AplusLayoutAdjustPatch`). 서버는 템플릿 기본 글 영역을 모르므로 기본 영역과 같은 상자를 null로 바꾸지 않는다.
+         *     - **[C-1 A+ 한정 — 의미 FE · AI · BE 동의 12-01 · A+ 슬롯만 먼저 적용 FE 동의 12-04 · 구현(미병합)]** A+ 슬롯은 다음 의미다:
+         *       생략 = 유지 / `null` = 셀러 조정 전부 해제 → 항목별 자동 조판값(`autoAdjust`)이 있으면 그 값, 없으면 기본값 / 안쪽 `box: null` · `fontScale: null` = 그 값만 해제(같은 규칙) /
+         *       `fontScale: 1.0` 명시 = 셀러 값으로 보존(정규화 없음 — 자동 배율보다 우선) · 1.0이 아닌 셀러 배율은 기본 크기 대비 배율로 자동 배율을 대신한다(곱하지 않음).
+         *       1.0과 null은 다른 값이다(같은 값 판정 · 멱등 비교 — 1.0 저장 상태에서 null을 보내면 revision+1). 기존 저장값은 일괄 보정하지 않는다.
+         *     - 원본 블록(blockPatch)은 바꾸지 않는다 — 블록의 C-1 전환 시점은 FE · BE가 함께 정한다(그 전까지 블록은 `fontScale` 1.0 → null).
+         */
+        patch: operations["aplusTextSlotPatch"];
+        trace?: never;
+    };
+    "/jobs/{jobId}/aplus/modules/{moduleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 작업 ID (미소유 시 404 NOT_FOUND) */
+                jobId: components["parameters"]["JobId"];
+                /** @description [A+ · FE 12-03] A+ 모듈 id(서버 발급 — aplusGet `modules[].moduleId`). `position`은 식별자가 아니다 */
+                moduleId: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * A+ 모듈 제외 · 복원
+         * @description **[A+ · FE 12-03 구조 동의 · 세부 BE 확정 12-03 · 구현 완료·서버 배포 대기]** 셀러의 모듈 제외 · 복원(`docs/README.md` 7.9 ① 「모듈 제외」). A+ 화면에는 섹션 제외 · 단계 되돌리기가 없고 모듈 제외만 있다(PM 12-02 — ③ P2). 대상은 경로의 `moduleId`로만 지목한다.
+         *
+         *     **처리 순서 — sectionPatch 1~7 그대로**(오퍼레이션 = 이 PATCH, 같은 요청 = 작업 · `moduleId` · `action` · `revision`)
+         *     1. 형식(422) — `action` · `revision` 누락 · 잘못된 값 · 정의되지 않은 키.
+         *     2. 작업 소유(404) → 작업 행 잠금(대기 한도 초과 503) → 작업 상태 — N5 검수 중이 아니면 409 INVALID_STATE `details.reason: job_not_editable`.
+         *     3. 멱등 기록 — 같은 키 · 같은 요청이면 최초 응답(`Idempotent-Replayed: true`), 다른 요청이면 409 DUPLICATE `idempotency_key_reused`. 키 범위 · 24시간은 blockPatch 「저장 공통」과 같다.
+         *     4. 모듈(404 — 작업의 현재 결과 판 모듈이 아니면) → revision — 보낸 `revision`이 지금과 다르면 409 REVISION_CONFLICT(`details.current` = 최신 모듈 전체 · aplusGet `modules[]` 한 항목과 같은 모양).
+         *        **같은 상태 요청이어도 revision 검사가 먼저다.**
+         *
+         *     5. 이미 같은 상태(제외인데 exclude · 포함인데 restore) → 200 변경 없음 — revision 그대로. 이 응답도 멱등 기록 대상이다.
+         *     6. 적용 — `bucket`을 바꾸고 모듈 `revision` +1(실제 변경에만 · 한 번), 멱등 기록과 같은 트랜잭션. 응답은 갱신된 모듈 전체.
+         *
+         *     - **바꾸지 않는 것**: 제외 · 복원은 `bucket`과 모듈 `revision`만 바꾼다. `moduleId` · `position` · `displayOrder` · `state` · 슬롯 문구 · `edited` · `layoutAdjust` · 슬롯 `revision` · 이미지 · 배치값 ·
+         *       `omittedPositions` · 원본 섹션 · 블록 상태는 그대로다. 슬롯 저장도 모듈 `revision`을 바꾸지 않는다(두 revision은 독립). 검사 · 렌더를 등록하지 않는다.
+         *
+         *     - 제외 모듈도 aplusGet 목록에 남는다. 제외 모듈의 슬롯 저장(aplusTextSlotPatch)은 막지 않는다.
+         *     - **마지막 포함 모듈의 제외도 허용한다**(200). 포함 모듈이 0개인 결과 판의 확정은 confirmReview가 409 `ALL_SECTIONS_EXCLUDED`로 막는다(기존 코드 재사용 · 새 코드 없음).
+         *     - **지문**: 모듈 렌더 지문(모듈 `render` 입력 — 미연결)에는 `bucket`을 넣지 않는다 — 제외 · 복원만으로 바뀌지 않는다. 최종 포함 구성 지문(포함 모듈의 `displayOrder` 차례 `moduleId`와
+         *       각 모듈 렌더 지문 — 최종 렌더 · 산출물 최신성용)은 별개 값이다(미연결). 복원한 모듈의 렌더 재사용은 입력 · 고정 판 · 글꼴 등 기존 최신성 조건을 통과할 때만이다.
+         */
+        patch: operations["aplusModulePatch"];
+        trace?: never;
+    };
     "/jobs/{jobId}/preview": {
         parameters: {
             query?: never;
@@ -884,7 +1120,7 @@ export interface paths {
          * 검수 뷰어 프리뷰 — 다폭 대응 🟢9월
          * @description **2차 상태**(PRD v3.5.10 기준)
          *     - 구현 완료·서버 배포 대기: 공통 렌더 입력·지문 B·현재 시도/표시 결과·키 제공 규칙(required 키 항상·상태별 null)(#108)
-         *     - 서버 미완료(`docs/README.md` 7.2 ①·②): 진행 중인 하류 실행이 없는 N5 섹션의 미리보기 확보 · 적용 박스를 읽을 수 없는 섹션의 렌더 실패 기록
+         *     - 서버 미완료(`docs/README.md` 7.2 ①): 진행 중인 하류 실행이 없는 N5 섹션의 미리보기 확보. ② 적용 박스를 읽을 수 없는 섹션의 렌더 실패 기록은 구현(#157 · 미병합 · 서버 배포 전 — 아래 「구현 상태」 ②)
          *     - 미착수(`docs/README.md` 7.2 ③): 서버 HTML/Playwright 공통 렌더 연결 — 현행 Pillow
          *
          *     displayTop·scale·previewHeight 서버 계산(미저장). scale=previewWidth/maxOriginalWidth · align=left. 섹션별 presigned. N3 제외 제외 · N5 제외는 bucket=exclude 포함. 🟢9월.
@@ -927,8 +1163,15 @@ export interface paths {
          *       렌더러 전환 때 새 시도를 등록하는 방식과 완료 시간은 BE 배포 설계에서 정한다(현행 서버는 전환 때 일괄 등록하지 않는다).
          *     - **렌더 대상 블록 0개**(`renderInput.blocks = []`)는 판정의 예외가 아니다 — 결과 이미지는 배경만 그린 이미지이고, 현재 결과면 `overflow = {}`다. - **렌더러 제약**: 서버 이미지는 Pillow 조판이며 자간을 적용하지 않는다(PreviewRenderer). style 8키 제공은 FE·서버 렌더 일치를 뜻하지 않는다 — 서버 HTML/Playwright 공통 렌더 연결은 2차 의존 작업이다. - **구현 상태**(FE의 응답 표현 수용 11-05와 별개로, 아래 경로는 서버 처리가 끝나지 않았다):
          *       ① 진행 중인 하류 실행이 없는 N5 섹션의 미리보기 확보 — **서버 미완료**. 시도를 만들지 않아 `attempt = null`(→ 원본 + 미리보기 없음)로 남는다.
-         *       ② 적용 박스를 읽을 수 없는 섹션의 렌더 실패 기록 — **서버 미완료**. /preview·/blocks 조회는 `inputError` RENDER_INPUT_INVALID로 답하고 N5 복원도 성공하지만,
-         *       그 섹션의 블록 저장은 실패 시도를 남기지 못하고 500으로 끝나며 자동 진행 처리도 그 섹션에서 오류로 멈춘다.
+         *       ② 적용 박스를 읽을 수 없는 섹션의 렌더 실패 기록 — **구현(#157 · 미병합 · 서버 배포 전)**. 미리보기 시도를 만들 자리(자동 진행 · N4 작업 단위 재시도 ·
+         *       블록 저장 뒤 재렌더 · N5 복원)에서 그 섹션의 렌더 입력을 만들 수 없으면(블록의 적용 박스를 읽을 수 없음), 렌더할 시도 대신 실패 시도
+         *       (`attempt.status = failed` · `errorCode: RENDER_INPUT_INVALID` · `retryable: false`)를 남기고 실행 대기열로 보내지 않는다. 정상 입력 · 지문은 만들지 않는다
+         *       (/preview 는 지금처럼 `inputError` RENDER_INPUT_INVALID · `inputFingerprint` null — 위 렌더 판정 c 와 「표시 결과가 없을 때」의 입력 오류 안내가 함께 적용된다.
+         *       이 실패 기록 시도의 `render.attempt.inputFingerprint` · `pendingBlockIds` 는 null — `PreviewRenderAttempt` 참고. 이전 성공 결과가 있으면 `render.result` 는 그대로 · `isCurrent: false`).
+         *       상태 전이는 다른 미리보기 실패와 같다(렌더 실패는 원본 표시로 진행 — D9-3). 같은 입력 오류 상태로 반복해도 새 시도가 생기지 않고 재시도 횟수도 쓰지 않는다.
+         *       입력이 고쳐지면 다음 진행 · 저장 · 복원 때 정상 미리보기 시도를 만든다. 이 경우 블록 저장 응답의 `rerenderTaskId`는 null 이다(실행할 재렌더 시도가 없음).
+         *       최종 렌더 입력(확정)에서 같은 오류가 나는 경로는 포함하지 않았다 — 그 섹션이 있으면 확정이 아직 500 이다(처리안 별도).
+         *       섹션 크기를 읽을 수 없는 경우 · 박스 범위 오류는 /preview 가 RENDER_INPUT_INVALID 로 답하지만 이 기록 범위 밖이다.
          *       ③ 서버 HTML/Playwright 공통 렌더 연결 — **미착수**(현행 Pillow).
          */
         get: operations["reviewPreview"];
@@ -955,21 +1198,61 @@ export interface paths {
         /**
          * 검수 확정 = N5→N6 🟢9월
          * @description **2차 상태**(PRD v3.5.10 기준)
-         *     - 계약 확정·서버 구현 대기: 규칙 검사 연결·검사 중 확정 거절(409 `check_not_settled`)·검사 최종 실패 통과 · `translation_failed` 확인 기준 `taskId`(선택 필드) · 확인 기록 감사 로그
+         *     - 구현 완료·서버 배포 대기(기본 꺼짐 — 활성화는 별도): 규칙 검사 연결·검사 중 확정 거절(409 `check_not_settled`)·검사 최종 실패 통과(셀러가 고칠 수 없는 검사 오류 포함 — PM 11-10)
+         *     - 계약 확정·서버 구현 대기: 확인 기록 감사 로그(`translation_failed` 필수 확인만 — 12월 FE 화면 확인은 대상 아님, PM 12-02)
+         *     - 구현 완료·서버 배포 대기: `translation_failed` 확인 기준 `taskId`(선택 필드) 검증 · 409 `acknowledgement_mismatch`·`acknowledgement_outdated`
          *     - 현행: 재렌더 중 확정 허용·넘침 경고 비차단 · 필수 확인 = `translation_failed`(`mandatory_term_unapplied` 제외) · 섹션 실행 실패의 출력(인페인팅 실패·이전 성공 이미지가 있는 N5 재렌더 실패)
          *     - 화면: 미저장 번역문 확인창 · 표시 결과 없이 렌더 시도가 실패한 섹션의 N5 원본 표시
          *     - 남은 계약 항목: N6 출력 정책 P14·P15(「섹션 실행 실패의 출력」)
          *
-         *     전 섹션 제외 차단. acknowledgedWarnings 정합 아니면 409 INVALID_STATE(+현재 경고 목록). job→review/N6. confirm 트랜잭션에서 렌더 task(job_async_task)를 서버가 자동 등록 — FE는 N6에서 JOB-05 폴링만(A4·Q9 채택). 수동 재렌더는 FIN-01 POST /render 유지. 🟢9월.
-         *     **[PRD v3.5.10 · 계약 확정] 2차(11/6) 확정 규칙** - 미리보기 재렌더가 진행 중이어도 확정을 허용한다 — 현행(진행 중 재렌더는 취소하고 N6가 다시 그린다). - **검사 중 확정 거절**([PRD v3.5.10 · 합의(PM 10-29 · 409 구분 FE 11-04) · 계약 확정·서버 구현 대기]) — 확정 대상 번역문에 필요한 규칙 검사가 끝나지 않았으면
+         *     전 섹션 제외 차단(A+ 작업은 결과 판의 포함 모듈 0개도 같은 409 `ALL_SECTIONS_EXCLUDED` — aplusModulePatch · 12-03). acknowledgedWarnings 정합 아니면 409 INVALID_STATE(+현재 경고 목록). A+ 작업은 포함 모듈(제외 모듈 제외)의 필수 텍스트 슬롯(모듈 칸 `required` + 항목 칸 `items.required`) 중 문구가 빈(JS `trim()` 뒤 빈 문자열) 슬롯이 있으면 409 INVALID_STATE `details.reason: aplus_required_slots_empty` + `details.textSlotIds`(오름차순 · 중복 없음) — FE는 A+ 결과 재조회 후 경고 재표시 · 합의(FE 12-04) · 구현 완료·서버 배포 대기(PM 11-27 A-1 · README 7.9 ③ A7). A+ 작업에서 필수 칸 판정 근거(작업 판 고정)를 확인할 수 없으면 reason 없는 409 INVALID_STATE(사용자 12-04 · 원본 규격 작업은 해당 없음) · 구현 완료·서버 배포 대기. A+ 작업은 포함 모듈(제외 모듈 제외)의 필수 글 칸(위와 같은 필수 판정) 중 **슬롯 행 자체가 없는** 칸이 있으면 reason 없는 409 INVALID_STATE(`details` 없음 — 가리킬 슬롯 id 가 없어 `textSlotIds` 를 쓰지 않는다). 항목 칸은 이미 있는 항목(텍스트 슬롯 · 이미지 칸 · 항목 색의 itemIndex)만 본다. 행은 있고 문구가 빈 칸은 위 `aplus_required_slots_empty` 가 먼저다. 셀러는 그 모듈을 제외한다(README 7.9 ① PM 11-27 4-1) — FE는 일반 상태 오류로 A+ 결과를 재조회해 누락 모듈 · 제외 안내를 다시 보인다. 새 응답 필드 없음 · 확정 거절 조건 추가(사용자 12-07 · FE 요청) · 구현 완료·서버 배포 대기. job→processing/N6(userFacingStatus `rendering` — 최종 렌더 중) [PRD v3.6.4 · 계약안 11/26 · 로컬 구현(feature/job-auto-cancel) · 미배포 — 배포 전 서버는 job→review/N6(`reviewing`)]. 렌더가 성공하면 review/N6(`awaiting_save`), 자동 재시도가 없거나 끝난 실패면 바로 failed/N6(PM 확정 11-25 — 사용자 [다시 시도]는 JOB-05 `retryable` 에 따름, README 7.8 ③). confirm 트랜잭션에서 렌더 task(job_async_task)를 서버가 자동 등록 — FE는 N6에서 JOB-05 폴링만(A4·Q9 채택). 수동 재렌더는 FIN-01 POST /render 유지 — 단, 저장 대기(review/N6 `awaiting_save`)에서는 409 INVALID_STATE(PM 11-25 재렌더 차단, [로컬 구현 · 미배포]). 받는 상태는 FIN-01 설명. 🟢9월.
+         *     **[PRD v3.5.10 · 계약 확정] 2차(11/6) 확정 규칙** - 미리보기 재렌더가 진행 중이어도 확정을 허용한다 — 현행(진행 중 재렌더는 취소하고 N6가 다시 그린다). - **검사 중 확정 거절**([PRD v3.5.10 · 합의(PM 10-29 · 409 구분 FE 11-04) · 구현 완료·서버 배포 대기(기본 꺼짐)]) — 확정 대상 번역문에 필요한 규칙 검사가 끝나지 않았으면
          *       서버가 409 INVALID_STATE `details.reason: check_not_settled`로 확정을 거절하고, 화면은 같은 동안 [저장하러 가기]를 비활성으로 둔다(F-CFM-09 J110⑥). 아래 「규칙 검사 연결」.
-         *     - 검사가 최종 실패한 블록(「⚠ 검사하지 못했습니다」)은 추가 확인 없이 확정을 통과한다 — 계약 확정·서버 구현 대기(규칙 검사 연결과 함께). - 저장되지 않은 번역문이 남아 있을 때 개수를 안내하는 확인창 — 화면(FE). 검사 중 거절·비활성을 해제하지 않는다. - 블록 넘침 경고는 표시만 하고 확정을 막지 않는다 — 현행. - 필수 확인 대상은 `translation_failed`다 — 현행. `mandatory_term_unapplied`는 확인 대상이 아니다 — 현행. 확인 기준 `taskId`·감사 로그는 ConfirmRequest 설명.
+         *       이 거절은 규칙 `check`만 본다 — LLM 판정(`llmCheck`)은 진행 중이어도 확정을 거절하지 않는다(아래 「LLM 규제 판정 연결」).
+         *     - 검사가 최종 실패한 블록(「⚠ 검사하지 못했습니다」)은 **서버가 추가 확인을 요구하지 않고** 확정을 통과시킨다 — 구현 완료·서버 배포 대기(기본 꺼짐).
+         *       **확인은 FE 화면에서 한다**([PM 12-02 · 사용자 전달]): 12월에는 규칙 검사 실패와 미해결 규제 경고(`prohibited_expression`)를 확정 전에 FE 화면에서 확인받는다.
+         *       이것은 화면 처리이며 서버 계약을 늘리지 않는다 — 서버 확인 이력 · 새 확인 API · 이 확인을 이유로 한 확정 409는 없다. 확정 요청 `acknowledgedWarnings`에 이 항목을 넣어도 서버는 무시하고,
+         *       서버가 요구하는 필수 확인은 그대로 `translation_failed`뿐이다(ConfirmRequest). 셀러가 고칠 수 없는 검사 오류(용어 공급 실패 · 강제 용어 충돌 · 금지/허용 같은 구간 충돌 · `input_invalid` · `bundle_invalid` · 사전 묶음 변환 실패 · 검사 보고/요청 무결성 오류)도 failed 로 보이고 확정을 막지 않는다(PM 11-10). 다른 확정 조건(확인 집합 · `taskId`)은 그대로다. 검사 요청 객체 저장에 실패한 입력도 failed 로 보이고 확정을 막지 않는다(실행 없음 · `errorCode: CHECK_REQUEST_STORE_FAILED`). 현재 inputKey 를 계산할 수 없는 입력은 failed · `inputKey: null`(블록 저장은 200 + 그 상태). 검사 부가 처리 오류는 번역 저장을 되돌리지 않고, 등록되지 못한 섹션 때문에 N4 에서 멈추지 않는다(DB 오류는 기존대로 저장 실패). 실패 범위: 섹션 공통 용어 공급 실패는 섹션, 블록 하나의 충돌(강제 용어끼리 · 금지/허용 같은 구간)은 그 블록만 failed 이고 같은 섹션의 다른 블록은 실제로 검사한다.
+         *     - 저장되지 않은 번역문이 남아 있을 때 개수를 안내하는 확인창 — 화면(FE). 검사 중 거절·비활성을 해제하지 않는다. - 블록 넘침 경고는 표시만 하고 확정을 막지 않는다 — 현행. - 필수 확인 대상은 `translation_failed`다 — 현행. `mandatory_term_unapplied`는 확인 대상이 아니다 — 현행. 확인 기준 `taskId`·감사 로그는 ConfirmRequest 설명.
          *
-         *     **[PRD v3.5.10 · 계약 확정·서버 구현 대기] 규칙 검사 연결**(실행계획 BE 6번 · 2차 J 묶음)
-         *     - 정책(PM 확정): 검사 중에는 확정할 수 없고 화면도 비활성이다. 최종 실패는 「⚠ 검사하지 못했습니다」로 안내하고 2차에는 확인 없이 확정을 통과한다.
+         *     **[PRD v3.5.10 · 구현 완료·서버 배포 대기(기본 꺼짐)] 규칙 검사 연결**(실행계획 BE 6번 · 2차 J 묶음)
+         *     - 정책(PM 확정): 검사 중에는 확정할 수 없고 화면도 비활성이다. 최종 실패는 「⚠ 검사하지 못했습니다」로 안내하고, 서버는 추가 확인을 요구하지 않고 확정을 받는다.
+         *       12월 FE 화면 확인(규칙 검사 실패 · 미해결 규제 경고 — PM 12-02)은 화면 처리다 — 위 「검사가 최종 실패한 블록」.
          *       **글자가 바뀌지 않은 박스·배율 변경과 섹션 제외·복원은 규제·강제 용어 검사를 다시 실행하지 않는다**(PM 11-04).
          *
          *     - 활성 검사(2차 — AI 회신): 규칙 검사(`run_text_check`)만. 결과는 블록별 flag이고 화면에는 기존 `signals`(SignalCode)로 낸다.
+         *     - **검사 신호 연결**(기존 계약 대응 — API 6-11 확인 · 구현 완료·서버 배포 대기(기본 꺼짐)): 강제 용어 미적용 flag → `mandatory_term_unapplied`,
+         *       규칙 규제 flag 중 사전 원판정이 regulated·conditional인 것 → `prohibited_expression`. allowed·그 밖의 원판정 값은 신호로 내지 않는다.
+         *       신호는 확인 필요 표시이며 위반 확정이 아니다. `basisArticle`·`evidenceUrl`은 null, `taskId`·`retryable`은 `translation_failed` 전용이라 null.
+         *       규칙 `prohibited_expression`의 `reason`은 검사 요청 때 고정한 사전 묶음의 사유 원문(없으면 null — AI-10), `regulationVerdict`는 사전 원판정값(AI-30)이다 — 둘 다 채택 때 저장한 값이다.
+         *       원판정 값은 검사 결과를 채택할 때 저장하고, 나중에 사전이 바뀌어도 저장값으로 판단한다. 원판정 값이 없는 이전 저장분은 신호로 내지 않는다(현재 사전으로 추정하지 않는다).
+         *       블록의 `check.state`가 settled일 때만 낸다. `GET /blocks`와 블록 저장 응답이 같은 규칙을 쓴다.
+         *       N3 원문 판정과 합치거나 지우지 않으며, 확정의 필수 확인 대상(`translation_failed`)에는 들어가지 않는다 — 확인 집합·`taskId` 판정은 그대로다.
+         *
+         *     - **신호 단위 · 항목 · 위치**([PRD v3.5.10 · 합의(FE 11-30 · 12-01 · 12-01 후속) · 구현 완료·서버 배포 대기(`feature/preview-last-overflow-signals` · 기본 꺼짐)]):
+         *       `prohibited_expression`은 **블록 × 검사 항목(`itemKey` = 블록 안 사전 `external_id`)** 으로 하나씩 낸다 — 같은 항목의 매칭 여러 개는 한 신호의 `locations`로 모은다.
+         *       칩은 사전값 기준이다(AI-31) — FE가 (blockId, code, `regulationVerdict`)로 묶되 항목별 문제 표현 · 사유는 그대로 둔다. `regulationVerdict`가 null이면(이전 저장분에 금지 · 조건부가 섞임) 공통 경고 칩이다.
+         *       `mandatory_term_unapplied`는 지금처럼 같은 블록 · 같은 코드 1개다.
+         *       목록 키는 (blockId, code, itemKey) — 한 응답 안에서만 쓰는 식별자다(재검사 전후 동일성 · 확정 확인 키 아님).
+         *       최신성은 revision이 아니라 `check.state` · `check.inputKey`로 판단한다(배치만 바꾼 저장은 revision이 올라도 결과가 그대로 settled). 문제 표현은 늘 보존하고, 강조 좌표는
+         *       서버가 검사 대상 번역문 SHA-256을 현재 `trans1`과 서버 안에서 대조하고 구간 문자열을 확인한 뒤에만 UTF-16으로 싣는다. 어느 하나라도 실패하면 `start` · `end`가 둘 다 null이다
+         *       (`ReviewSignal.locations`). 좌표는 강조 가능 여부일 뿐 최신성 판단에 쓰지 않는다. SHA 값은 공개하지 않는다.
+         *       이전 저장분(항목 키 없음)은 `itemKey: null` 한 신호에 여러 표현 · 위치를 담는 호환 형식이다(현재 사전 추정 · 숨김 · 자동 재검사 없음 — `ReviewSignal.itemKey`).
+         *       서버는 출처별 위치와 대응(규칙 매칭 구간 · 항목)을 저장값에 그대로 보존한다 — 화면에 위치 출처를 따로 표시하지 않아도 내부 출처 · 대응 정보를 지우지 않는다.
+         *       규칙 사유(`reason`)는 고정 사전 묶음의 사유 원문(AI-10), 금지 · 조건부 구분은 `regulationVerdict`(AI-30)로 낸다 — `ReviewSignal` 해당 필드.
+         *       LLM 결과는 아래 「LLM 규제 판정 연결」대로 같은 신호의 LLM 축으로 싣는다(규칙 축 필드의 뜻은 바뀌지 않는다).
+         *
+         *     - **LLM 규제 판정 연결**([합의(FE 12-03) · 사용자 지시 12-03] · 구현 완료·서버 배포 대기(기본 꺼짐) — 운영 활성화 전에는 모든 응답이 `llmCheck: null`):
+         *       상태는 블록 `llmCheck`(규칙 `check`와 같은 모양 · 다섯 값 · 독립), 결과는 같은 `prohibited_expression` 신호(블록 × `itemKey`)의 LLM 축 필드
+         *       `judgment` · `undeterminedReason` · `judgmentReason` · `unverifiedConditions`다. 규칙 사유는 `reason`, LLM 판단 이유는 `judgmentReason` — 서로 덮어쓰지 않는다.
+         *       `regulationVerdict`는 판정 당시 고정 사전값(LLM 판정으로 바꾸지 않음), 확인할 조건은 `unverifiedConditions`로 따로 보인다. 각 축은 그 축이 settled 일 때만 실리고,
+         *       **최신 규칙 신호는 LLM 진행 · 실패 · 미등록과 관계없이 그대로 나간다.** `insufficient_evidence` · `insufficient_context`는 LLM 축 신호(`judgment: undetermined`)로 나가고 화면은 「⚠ 검사하지 못했습니다」다.
+         *       **확정은 `llmCheck`로 막지 않는다** — 서버 확정 409 · 서버 확인 이력 · 새 확인 식별자는 없다(PM 12-02). LLM 판정 중 [저장하러 가기] 비활성 · 확인창은 FE 화면 정책이다.
+         *       LLM 판정이 대기 · 실행 중이어도 확정은 진행되고, 그 시도는 확정이 하류 실행을 닫을 때 취소된다(늦은 결과는 채택하지 않는다).
+         *       등록: 활성 검사에 LLM 이 있는 실행에서 규칙 검사와 같은 자리(번역 채택 · 블록 번역문 저장 · N5 섹션 복원 · 확정 화면 복귀)에서 섹션 단위로 등록한다 — 확정 요청은 LLM 을 등록 · 복구하지 않는다.
+         *       N4→N5: 번역 직후 LLM 판정도 끝나야(채택 또는 최종 실패) N5 로 넘어간다 — 최종 실패 · 등록 실패는 기다리지 않는다(be-handoff 8.2).
+         *       실패 · 재시도 · 오류 코드는 `docs/README.md` 7.1 「LLM 검사 실패 · 재시도」.
+         *
          *     - 등록 단위: 섹션(검사 가능한 블록 전체 — 포함 섹션·제외되지 않은 블록·비공백 원문·비공백 번역문).
          *     - **등록 보장(원래 흐름)** — 아래 흐름이 같은 트랜잭션에서 등록하므로 정상 흐름에서 `missing`·`outdated`는 생기지 않는다:
          *       ① N4 번역 채택 ② 번역 재시도 채택 ③ N5 번역문이 실제로 바뀐 저장(이전 시도 대체)
@@ -985,13 +1268,18 @@ export interface paths {
          *     - **블록 상태와 FE 처리 — 계약 확정(FE 동의, 11-03)**(블록 `check.state` — 검사 대상이 아니면 null). 확정 버튼은 포함 섹션 검사 대상 블록의 상태로 정한다:
          *       settled = 결과(`signals`) 표시. 모든 블록이 settled·failed면 버튼 활성 /
          *       in_progress = 「검사 중」 표시, 버튼 **비활성**(PRD J110⑥). /tasks(taskType=verify, unitType=section)를 기존 2초 폴링으로 추적하고 끝나면 /blocks 재조회 /
-         *       failed = 「⚠ 검사하지 못했습니다」, 버튼 활성 — 2차에는 확인 없이 확정을 통과한다 /
+         *       failed = 「⚠ 검사하지 못했습니다」, 버튼 활성 — 서버는 추가 확인 없이 확정을 받는다(확정 전 화면 확인은 FE 정책 — PM 12-02) /
          *       missing·outdated = 「검사 준비 중」 표시, 버튼 **활성으로 둔다**(정상 흐름에서는 생기지 않는 상태). 화면 진입·재조회 때 그대로면 확정 요청이 보조 복구 경로가 되어
          *       서버가 검사를 등록하고 409 `check_not_settled`로 답한다 → 그 블록이 in_progress가 되고 버튼이 비활성으로 바뀐다. 버튼을 막아 복구 요청이 나가지 않는 일이 없게 한다.
          *
-         *     - **확정 조건**: 포함 섹션의 검사 대상 블록이 모두 `settled`·`failed`이면 통과한다(2차에는 `failed`도 확인 없이 통과 — 거절은 검사 중·미종료만).
+         *     - **확정 조건**: 포함 섹션의 검사 대상 블록이 모두 `settled`·`failed`이면 통과한다(`failed`도 서버는 추가 확인을 요구하지 않는다 — 서버 거절은 검사 중·미종료만. 화면 확인은 FE 정책 — PM 12-02).
          *       그 밖의 블록이 있으면 409 INVALID_STATE `details.reason: check_not_settled`, `details.blocks: [{blockId, state}]`, 이 요청이 검사를 등록한 블록 `details.registeredBlockIds`(FE 확정 — 등록으로 생긴 409를 다른 충돌과 구분).
-         *       `missing`·`outdated`는 같은 요청에서 서버가 검사를 등록한다 — 등록은 커밋하고 확정만 거절하므로, FE는 그 블록이 `in_progress`가 된 것을 보고 끝나기를 기다린다.
+         *       `missing`·`outdated`이면 같은 요청에서 서버가 검사를 등록한다. **실행할 검사를 새로 등록했으면** 등록을 커밋하고 확정은 409 `check_not_settled`로 거절한다(`registeredBlockIds` = 실행 등록한 블록). FE는 그 블록이 `in_progress`가 된 것을 보고 끝나기를 기다린다.
+         *       **실행할 검사 없이 그 입력의 검사 실패만 기록했으면**(예: 고정 요청 저장 실패 — `CHECK_REQUEST_STORE_FAILED`) 같은 요청에서 다시 판정한다. 모두 `settled`·`failed`이면 나머지 확정 조건(확인 집합·`taskId`)을 이어서 본다 — `missing`·`outdated` 블록이 있던 화면에서도 200이 될 수 있다. 그 요청이 다른 조건으로 거절되면 이번 기록도 함께 되돌린다(거절 응답에는 쓰기가 없다) — 다음 확정 요청이 다시 판정한다.
+         *       실행 등록과 실패 기록이 섞이면 둘 다 커밋하고 409로 끝난다. `registeredBlockIds`에는 실행 등록한 블록만 들어가고 실패를 기록한 블록은 빠진다(`blocks[].state`는 판정 시점 상태 — 기록된 블록은 다음 조회에서 failed). 실행 등록이 없고 다시 판정해도 진행 중 검사가 남으면 기록을 커밋하고 409(`registeredBlockIds: []`).
+         *       **[A+ · Q-S-1 — FE c1e1382 회신 · 구현 완료·서버 배포 대기]** A+ 작업은 포함 모듈 텍스트 칸(`AplusTextSlot.check`)도 같은 조건으로 본다 — 같은 409 · 같은 `details`이고 새 필드는 없다.
+         *       `blocks` · `registeredBlockIds`에는 원본 블록만 들어간다(칸 id를 넣지 않는다). 칸만 걸리면 `blocks: []` · `registeredBlockIds: []`이며 FE는 A+ 결과를 다시 조회한다.
+         *       `missing` · `outdated` 칸은 같은 요청에서 그 모듈의 칸 검사를 등록한다. 칸 검사 최종 실패 · 모듈 측정 결과 없음 · 측정 실패는 이 조건과 무관하다.
          *
          *
          *     **[PRD v3.5.10 · 계약 확정(PM 11-04)] 섹션 실행 실패의 출력**
@@ -1028,7 +1316,7 @@ export interface paths {
         put?: never;
         /**
          * 최종 이미지 렌더링 (FE가 N6 진입 시 호출) 🟢9월
-         * @description review/N6 확인. 진행 중이면 그 시도, 현재 시도 실패면 같은 실행의 재시도 시도(retry_count 누적·max_retry 한도, 초기화 없음), 완료면 새 최종 렌더 실행. 한도 소진으로 실행이 실패 종료되면 409 RETRY_NOT_ALLOWED(새 실행·시도 없음). 현재 시도 고정 입력의 renderer 가 실행 렌더러와 다르거나 없으면 재시도하지 않고 409 RETRY_NOT_ALLOWED(새 시도·횟수 없음). 202 renderTaskId(시도 id) → JOB-05 폴링. 최초 렌더는 confirm(CFM-04)이 자동 등록하므로 이 엔드포인트는 수동 재렌더용(A4·Q9). 렌더 실패 여부는 renderTaskId로 JOB-05 폴링(taskType=render·status=failed · 섹션 단위는 unitType=section) — deliverable.render_status로 판별하지 않음(10차 #E). 🟢9월.
+         * @description N6 확인 — [로컬 구현 · 미배포] processing/N6(최종 렌더 중 `rendering`) · failed/N6(렌더 오류) · done/N6(저장 뒤)에서 받는다. 저장 대기(review/N6 `awaiting_save`)는 409 INVALID_STATE(PM 11-25 — 저장 대기 재렌더 차단, 새 실행·시도 없음, 사유 값 없음). 그 밖도 409 INVALID_STATE (배포 전 서버는 review/N6 · done/N6 만). 렌더 오류에서 부르면 작업은 processing/N6(`rendering`)이 되고(처리 시간 30분을 새로 셈), 저장 뒤(done)는 상태를 바꾸지 않는다(README 7.8 ③). 무엇을 만들지는 작업 상태가 아니라 **최신 최종 렌더 실행**으로 정한다: 진행 중 실행이 있으면 — 현재 시도가 진행 중이면 그 시도(새 시도 없음), 현재 시도가 실패(처리 시간 초과 `PROCESSING_TIMEOUT` 포함)면 같은 실행의 재시도 시도(retry_count 누적·max_retry 한도, 초기화 없음). 진행 중 실행이 없고 최신 실행이 성공 종료(done) · 취소(cancelled)이거나 실행이 아직 없으면 새 최종 렌더 실행 (저장 뒤 재렌더가 보통 이 경우). 최신 실행이 한도 소진으로 실패 종료(failed)됐으면 작업 상태(done 포함)와 무관하게 409 RETRY_NOT_ALLOWED(새 실행·시도 없음). 현재 시도 고정 입력의 renderer 가 실행 렌더러와 다르거나 없으면 재시도하지 않고 409 RETRY_NOT_ALLOWED(새 시도·횟수 없음). A+ 작업도 같다: 현재 시도 고정 입력에 판 고정(디자인 · 렌더러) 또는 렌더 환경이 없어 `INPUT_CHANGED` 로 실패했으면, 같은 입력으로는 성공할 수 없어 JOB-05 retryable=false · 이 엔드포인트와 JOB-06 은 409 RETRY_NOT_ALLOWED(새 시도·횟수 없음)다. **이미지 경계 이탈(PM 12-01 · 12-02 · 로컬 구현 · 미배포)**: 최종 렌더는 섹션마다 글자가 섹션 촬영 영역 밖으로 잘리는지, 원본별로 쌓은 최종 이미지 밖으로 나가는지 판정한다(같으면 정상 · 허용 오차 0). 경계 실패 처리가 켜져 있을 때(1.2.0 은 아래 「임시 꺼짐」) 잘림이 있으면 그 시도는 failed · errorCode `IMAGE_BOUNDARY_EXCEEDED` · JOB-05 retryable=false — 자동 재시도 없음, 같은 입력의 [다시 시도](이 엔드포인트 · JOB-06)는 409 RETRY_NOT_ALLOWED(새 시도·횟수 없음), 작업은 failed/N6, 산출물(deliverable)은 만들지 않는다(부분 산출물 없음). [중단](JOB-07 N6 확장)은 수정 내용을 유지한 N5 로 돌아간다. 글자가 배치 박스만 넘고 섹션 안에 있는 일반 넘침은 실패가 아니다. 한 시도에 경계 이탈과 다른 섹션 실패가 함께 있으면 errorCode 는 `IMAGE_BOUNDARY_EXCEEDED`, 시도 전체를 멈춘 실패(입력 변경 · 렌더 환경 등)가 있으면 그 실패의 코드다. 확정(CFM-04)에 새 409 차단은 없다. 실패한 섹션 · 블록 · 입력 식별은 응답에 싣지 않는다(후속 — PM 12-02). **1.2.0 임시 꺼짐(12-08 · N5 경계 이탈 오탐 — 원인 수정 전까지)**: 서버는 위 판정을 하고 내부 기록(채택 인계)에 남기지만 경계 이탈을 실패로 처리하지 않는다 — 글자가 잘린 결과도 성공 · 산출물로 채택된다(잘린 그대로 다운로드). 경계 이탈이 아닌 렌더 실패 · 입력 revision · 렌더러 판 · 산출물 정합성 검사는 그대로 실패다. 꺼지기 전에 저장된 `IMAGE_BOUNDARY_EXCEEDED` 실패는 그대로 남고, 경계 이탈을 이유로는 재시도를 막지 않는다 — 재시도 여부는 경계 이탈이 아닌 기존 조건(남은 횟수 · 실행 상태 · 고정 입력 렌더러 등)으로 정하고, 조건을 채우면 JOB-05 retryable=true · 이 엔드포인트와 JOB-06 이 새 시도를 만든다. 새 시도는 다른 렌더 오류나 입력 · 판 불일치가 없으면 (잘린 결과로) 성공할 수 있다. A+ 최종 렌더에는 원래 경계 판정이 없다(변화 없음). 다시 켤 때는 FE N5 경계 판정과 함께 켠다. 202 renderTaskId(시도 id) → JOB-05 폴링. 최초 렌더는 confirm(CFM-04)이 자동 등록하므로 이 엔드포인트는 수동 재렌더용(A4·Q9). 렌더 실패 여부는 renderTaskId로 JOB-05 폴링(taskType=render·status=failed · 섹션 단위는 unitType=section) — deliverable.render_status로 판별하지 않음(10차 #E). 🟢9월.
          */
         post: operations["renderStart"];
         delete?: never;
@@ -1049,7 +1337,7 @@ export interface paths {
         };
         /**
          * 산출물 목록 + 검증 + 구성요소 상태 🟢9월
-         * @description 이미지(presigned) + validation 요약 + components[]. 🟢9월.
+         * @description 이미지(presigned) + validation 요약 + components[]. 🟢9월. A+ 작업(결과 판이 있는 작업)은 원본 섹션 대신 포함 모듈당 1건(970×300 PNG)이고 모듈 표시 순서(`displayOrder`)대로 온다 — `usageType` 기본값 · `sourceImageId` null · 제외 모듈은 없다(docs/README.md 7.9 ①「A+ 최종 렌더 · 내보내기」 — 새 필드 없음).
          */
         get: operations["deliverableList"];
         put?: never;
@@ -1095,11 +1383,32 @@ export interface paths {
         /**
          * 산출물 묶음 생성 (export.zip) 🟢9월
          * @description **2차 상태**(PRD v3.5.10 기준)
-         *     - 계약 확정·서버 구현 대기: content.csv 배치 5열
+         *     - 구현 완료·서버 배포 대기: content.csv 배치 5열
+         *     - 구현 완료·서버 배포 대기(1.1.0 수정): content.csv 빈 원문 행 제외
          *
          *     content.csv(formula injection 방어) + zip. 🟢9월. (manifest(서버 보관·미배포)는 1.0.0 범위에서 제외 — 2026-10-14 범위 변경 승인, 이후 릴리즈에서 규격과 함께 추가) 1.0.0: 만들 수 있는 구성요소 = csv(content.csv)·images. html·psd 는 이번 릴리즈 범위 밖 → 요청에 있으면 아무것도 만들지 않고 400 VALIDATION_ERROR(error.details.unsupported). csv·images와 html·psd가 섞여 있어도 전체 400이고 산출물을 만들지 않는다. 둘 이상 고르면 하나의 zip 으로 묶어 artifactType=zip 을 반환하고, 하나만 고르면 그 구성요소(csv·images)를 반환한다.
          *
-         *     **content.csv 열** — 현행 `sectionId, blockOrder, role, sourceKo, trans1`. **[PRD v3.5.10 · 합의(PM) · 계약 확정·서버 구현 대기]** 뒤에 배치 조정 5열 `layout_x, layout_y, layout_w, layout_h, font_scale`을 더한다(F-CFM-15 H109). 값은 셀러 배치 조정값(`TextBlock.layoutAdjust`) — 좌표·크기는 섹션 로컬 원본 px(소수 그대로), font_scale은 무차원 배율. 조정하지 않은 항목은 빈칸 (박스만 조정하면 font_scale만 빈칸, 배율만 조정하면 layout_* 4열이 빈칸). 수식 주입 방어는 모든 열에 같게 적용.
+         *     **content.csv 열** — 현행 `sectionId, blockOrder, role, sourceKo, trans1`. **[PRD v3.5.10 · 합의(PM) · 구현 완료·서버 배포 대기]** 뒤에 배치 조정 5열 `layout_x, layout_y, layout_w, layout_h, font_scale`을 더한다(F-CFM-15 H109). 값은 셀러 배치 조정값(`TextBlock.layoutAdjust`) — 좌표·크기는 섹션 로컬 원본 px(소수 그대로), font_scale은 무차원 배율. 조정하지 않은 항목은 빈칸 (박스만 조정하면 font_scale만 빈칸, 배율만 조정하면 layout_* 4열이 빈칸). 수식 주입 방어는 모든 열에 같게 적용.
+         *
+         *     **content.csv 행** — 빈 원문 블록은 행으로 내보내지 않는다. 기준은 N5 블록 목록(blockList 「빈 원문 블록은 목록에 없다」)과 같다 (`sourceKo`가 null이거나 공백을 지우면 빈 문자열). DB의 블록은 지우지 않는다.
+         *
+         *     **A+ 작업**(A+ 결과 판이 있는 작업) **[PM 12-02(A6) · PM 12-04 · 합의(FE 12-04) · 구현 완료·서버 배포 대기]** — 위 원본 열 · 행 대신 아래를 쓴다 (docs/README.md 7.9 ①「A+ 최종 렌더 · 내보내기」). 파일 이름 `content.csv` · 인코딩 · 수식 주입 방어는 원본과 같다.
+         *     - content.csv 헤더 8열 `displayOrder, moduleId, template, textSlotId, fieldPath, text, bakedFile, imageFiles`.
+         *       줄 = 포함 모듈(`bucket` include)의 텍스트 슬롯 하나(모듈 `displayOrder` · 슬롯 `order` 순서). 텍스트 슬롯이 0개인 포함 모듈은 대표 줄 1개
+         *       (`textSlotId` · `fieldPath` · `text` 빈칸 — 가짜 id 없음). 값이 빈 슬롯은 그 슬롯의 보통 줄(`textSlotId` 있음 · `text` 빈칸). 제외 모듈 줄은 없다.
+         *
+         *     - `bakedFile` = 그 모듈의 `baked/` 파일 경로(같은 모듈 줄은 같은 값). `imageFiles` = 그 모듈의 `images/` 파일 경로를 이미지 칸 id 순서로 `;` 로 이음(없으면 빈칸).
+         *       경로 = ZIP 맨 위 기준 상대 경로 · `/` 구분(images.zip · export.zip 안에서 같은 경로).
+         *
+         *     - 파일명 `baked/module_{NN}.png` · `images/module_{NN}_{칸}_{crop|cutout}.{확장자}` — NN = 모듈 `displayOrder` 두 자리(제외 모듈도 번호를 유지해 빈 번호가 생길 수 있다),
+         *       칸 = `fieldPath`에서 연속된 영문 · 숫자 아닌 글자를 `-` 하나로(`items[0].image` → `items-0-image`).
+         *
+         *     - images 구성요소: `baked/` = 포함 모듈당 970×300 PNG 한 장(N6 최종 렌더 산출물 — 이어 붙인 긴 한 장 없음), `images/` = 렌더에 실제로 쓴 이미지 칸 파일
+         *       (누끼 완료면 누끼, 아니면 크롭)을 크기 · 비율 변환 없이. 제외 모듈의 파일은 넣지 않는다.
+         *
+         *     - images 를 고른 요청은 현재 최종 렌더가 성공하지 않았거나(확정 전 · 렌더 중 · 렌더 실패) 넣을 파일이 하나라도 없으면 아무것도 만들지 않고
+         *       409 `INVALID_STATE`(사유 없음 — 불완전한 묶음을 만들지 않는다). 이 최종 렌더 완료 조건은 csv 단독 생성에 더하지 않는다.
+         *       기존 검사(인증 · 소유권 · 삭제 404 · 취소된 작업 409 `INVALID_STATE`)는 구성요소와 관계없이 그대로다.
          */
         post: operations["exportCreate"];
         delete?: never;
@@ -1121,11 +1430,15 @@ export interface paths {
         };
         /**
          * 산출물 다운로드 — presigned 🟢9월
-         * @description presigned URL(5분)을 JSON으로 반환. manifest·미생성·남의 job은 404. 🟢9월.
+         * @description presigned URL(5분)을 JSON으로 반환. manifest·미생성·남의 job은 404. 작업 상태를 바꾸지 않는다 — N6 첫 다운로드(완료 기록)는 같은 경로의 POST. 이 GET 을 완료(done/N6) 작업에서만 허용하는 제한(D2)은 FE 전환 뒤 후속 변경 · 오류 값 합의 전(README 7.8 ⑧). 🟢9월.
          */
         get: operations["exportDownload"];
         put?: never;
-        post?: never;
+        /**
+         * 첫 다운로드 — 다운로드 링크 + 완료 기록(F-FIN-03)
+         * @description [PM 11-25 D1~D4 확정 · FE D1 동의 · 로컬 구현 · 미배포] N6 의 다운로드(묶음 · 행별)가 부른다. 요청 본문 없음. 두 동선 모두 POST /jobs/{jobId}/export(행별은 components 하나)의 응답 artifactId 로 부른다 — 타입별 GET(exportDownloadByType)에는 POST 짝이 없다. 저장 대기(review/N6 · awaiting_save, 최종 렌더 성공)면 완료로 기록하고(done/N6 · is_saved=true · saved_at — FIN-06 과 같은 열), 이미 완료(done/N6)면 상태 · saved_at 을 바꾸지 않고 링크만 준다. 응답은 GET 과 같은 DownloadResponse 이고 링크는 완료 기록이 커밋된 뒤에만 나간다. 반복 · 동시 · 응답 유실 뒤 재요청은 작업 행 잠금 아래 실제 상태로 다시 판정해 완료 전이는 한 번뿐이다(보관함 카드 1개). 재렌더 전에 만든 묶음도 받는다(D4). 산출물 검증(그 작업 소속 · 배포 가능 · 생성됨 · 파일 있음)은 두 상태 모두 하고, 아니면 404 — 상태 변화 없음. 취소된 작업은 409 INVALID_STATE(사유 없음), 처리 중 · 렌더 오류 · N5 이전은 409 INVALID_STATE(사유 값 없음 — 합의 전). 오류 때는 다운로드를 시작하지 않고 GET 으로 대신하지 않는다. 성공 뒤 FE 는 작업 · 보관함을 다시 조회한다. 이 경로 전용 503 · retryable 구분은 합의 전이라 두지 않는다(기존 공통 오류 처리). README 7.8 ⑧.
+         */
+        post: operations["exportDownloadComplete"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1144,7 +1457,7 @@ export interface paths {
         };
         /**
          * 산출물 개별 다운로드 — 타입별 presigned 🟢9월
-         * @description N6 행별 개별 다운로드. artifactType으로 구성요소(zip|images|csv|html)를 지정 — 기본 zip. export_artifact 구성요소 행에서 presigned URL(5분) 반환. manifest·미생성·남의 job은 404. 🟢9월.
+         * @description 타입별 개별 다운로드. artifactType으로 구성요소(zip|images|csv|html)를 지정 — 기본 zip. export_artifact 구성요소 행에서 presigned URL(5분) 반환. manifest·미생성·남의 job은 404. 작업 상태를 바꾸지 않는다 — N6 행별 다운로드도 POST /jobs/{jobId}/export 응답 artifactId 로 `/exports/{artifactId}/download` 의 POST(첫 다운로드 · 완료 기록)를 부르며, 이 경로에는 POST 짝을 두지 않는다. 이 GET 을 완료(done/N6) 작업에서만 허용하는 제한(D2)은 FE 전환 뒤 후속 변경 · 오류 값 합의 전(README 7.8 ⑧). 🟢9월.
          */
         get: operations["exportDownloadByType"];
         put?: never;
@@ -1169,7 +1482,7 @@ export interface paths {
         put?: never;
         /**
          * 저장 = 보관함 카드 생성 🟢9월
-         * @description 렌더 성공 확인 후 done/N6·is_saved=true. 보관함 카드 = job 투영(테이블 아님). 🟢9월.
+         * @description 렌더 성공 확인 후 done/N6·is_saved=true. [로컬 구현 · 미배포] 저장 대기(review/N6 · `awaiting_save`)와 이미 저장한 done/N6 에서 받는다 — 최종 렌더 중(processing/N6) · 렌더 오류(failed/N6)는 409 INVALID_STATE(README 7.8 ③). 보관함 카드 = job 투영(테이블 아님). 🟢9월.
          */
         post: operations["jobSave"];
         delete?: never;
@@ -1210,7 +1523,7 @@ export interface paths {
         };
         /**
          * 보관함 카드 목록 🟢9월
-         * @description job(is_saved=true) 투영 + deliverable 썸네일(presigned). 🟢9월.
+         * @description job 투영 + deliverable 썸네일(presigned). 🟢9월. **카드 = 셀러 소유 · 저장함(`is_saved`) · 완료(`done`) · 카드 삭제(LIB-02) 아님** — 카드 삭제(libraryDelete)의 대상 판정과 같은 조건이다 (PM 12-02 「보관함에 표시되는 완료 카드」). 저장한 뒤 취소된 작업 · 삭제한 카드는 나오지 않는다. [FE 동의 11-26 · 1.2.0 PM 순서 ① 브랜드별 보관함] `brandId` 를 주면 그 브랜드의 카드만 준다(셀러 조건은 그대로 — 남의 · 없는 브랜드는 404 `NOT_FOUND` · `details.reason: brand_not_found`, 존재 은닉). 내 브랜드인데 카드가 없으면 200 `[]`. 생략하면 셀러의 카드 전체. 정렬(`savedAt` 최신순 · 같으면 `jobId` 큰 것 먼저)은 그대로. 페이지 번호(F-LST-01) · 검색은 이 계약에 없다.
          */
         get: operations["libraryList"];
         put?: never;
@@ -1236,7 +1549,15 @@ export interface paths {
         post?: never;
         /**
          * 카드 삭제 🔵12월
-         * @description 🔵12월 · 상세 계약 미확정. TODO: 12월 확정.
+         * @description [PRD F-LST-04 · PM 12-02 LIB-02 회신 · A 결정 12-02 · FE 동의 12-03 · 로컬 구현 · 미배포] 보관함 카드 1장을 지운다. 요청 본문 없음. 여러 장은 선택한 카드마다 이 요청을 보낸다(일괄 API 없음). 대상 = 보관함에 표시되는 완료 카드(libraryList 의 카드 조건과 같다).
+         *
+         *     **지우는 것**: 업로드 원본 · 섹션 이미지 · 인페인팅 배경 · 결과물 · 내보내기(zip · 이미지 · content.csv) 파일과 그 파일을 가리키는 참조, 그리고 A+ 결과 판(모듈 · 텍스트 슬롯 — 셀러 문구 · 번역문 포함, A 결정 12-02). **남는 것**: 작업 행(`status=done` 그대로) · 상품명 · 코드 · 번역문 등 텍스트 기록(A+ 결과 판 제외). 결과물이 사라진 사유는 「삭제」로 기록한다 (`job.content_removed_reason='deleted'` · 시각 — 응답에 내지 않음). **되살릴 수 없다**(복원 API 없음). 버전 원본 경고는 없다.
+         *
+         *     **성공 204(본문 없음)** = 그 카드의 삭제 상태와 저장소 정리 재시도 근거가 기록된 상태. 이 응답부터 그 카드는 보관함 · H0 최근 작업 (jobList) · 브랜드 최근 시각과 순서(brandList)에서 빠지고, 그 작업의 `/jobs/{jobId}` 아래 모든 경로(조회 · 다운로드 · 내보내기 · 저장 · 렌더 · 원본 · 취소 포함)는 **404 `NOT_FOUND`**(없는 작업)다. 저장소 파일 정리는 **응답 뒤에도 이어질 수 있다** (지울 키 목록 · 미완료가 DB 에 남아, 실패분은 서버 복구 점검이 다시 지운다 — README 「LIB-02」). 다른 작업 · 공유 대상(브랜드 로고)이 참조하는 파일만 남긴다. 응답 전에 받아 둔 서명 다운로드 링크(최대 5분)는 남은 유효시간 동안 파일이 지워질 때까지 열릴 수 있다(FE 수용 12-03). 새 다운로드 요청은 위 404 로 막힌다. 진행 중인 처리(완료 카드의 재렌더 등)가 있으면 중단하고 지운다(409 없음).
+         *
+         *     **같은 본인 카드를 다시 지우는 요청**(중복 클릭 · 동시 요청 · 응답 유실 뒤 재요청)은 이미 삭제된 상태이므로 **204** 다. 남의 작업 · 없는 작업 · 처음부터 보관함 카드가 아닌 작업(저장 안 함 · 완료 아님 · 취소됨)은 **404 `NOT_FOUND`**(사유 값 없음 · 존재 은닉)이며 204 로 처리하지 않는다.
+         *
+         *     **FE 처리(FE 동의 12-03)**: 여러 장은 카드별로 **순차** 요청한다(동시에 보내는 요청 1개). **204 만 삭제 성공으로 센다.** 404 는 성공으로 세지 않고 목록 재조회로 카드 존재 여부를 맞춘다. 네트워크 실패 · 5xx 는 아직 완료되지 않은 카드만 다시 요청한다(완료된 카드를 다시 보내도 204 다). 모든 요청이 끝나면 보관함(libraryList) · 최근 작업(jobList) · 브랜드 목록(brandList)을 다시 조회한다. 확인창 문구(PM): 「선택한 카드 n개를 삭제할까요? / 결과물(이미지 · content.csv)이 함께 지워지며 되살릴 수 없습니다.」
          */
         delete: operations["libraryDelete"];
         options?: never;
@@ -1406,7 +1727,7 @@ export interface components {
                 message: string;
                 /** @description 재시도 가능 여부(FE 재시도 버튼 노출 판단) */
                 retryable: boolean;
-                /** @description 코드별 부가 정보 (예 REVISION_CONFLICT → { current }). [PRD v3.5.10 · 계약 확정(FE 11-04)] **409 구분** — `error.code` + `details.reason` 조합으로 나눈다(15종 enum은 늘리지 않는다). 2차 조합과 서버 상태(조합 뒤 `·` 표기): REVISION_CONFLICT(reason 없음) → `details.current` 최신 대상으로 교체 · 현행 / DUPLICATE `idempotency_key_reused` → 같은 멱등 키를 다른 요청에 썼음 — 재조회 · 구현 완료·서버 배포 대기(블록·섹션 PATCH) / INVALID_STATE `job_not_editable` → 작업이 그 단계가 아님(N5 아님·취소 등) — 작업 재조회 · 구현 완료·서버 배포 대기(블록·섹션 PATCH) / INVALID_STATE `n3_excluded_section` → N5에서 N3 제외 섹션 복원 · 구현 완료·서버 배포 대기(섹션 PATCH) / INVALID_STATE `restore_basis_missing` → 최초 판정 기록이 없는 직접 제외 섹션의 복원(PM-R8 결정 전까지 거절) · 구현 완료·서버 배포 대기(섹션 PATCH) / INVALID_STATE `not_render_target` → 그리지 않는 블록의 배치 저장 · 계약 확정·서버 구현 대기(blockPatch 「블록 배치」) / INVALID_STATE `check_not_settled` → 검사 미종료, `details.blocks: [{blockId, state}]`, 이 요청이 검사를 새로 등록한 블록은 `details.registeredBlockIds` — 검사 상태 재조회 · 계약 확정·서버 구현 대기(confirmReview 「규칙 검사 연결」) / INVALID_STATE `acknowledgement_mismatch` → 확인 목록이 서버의 미해결 집합과 다름, `details.warnings` = 서버 집합 — 확인창 갱신 · 계약 확정·서버 구현 대기(현행 서버는 같은 409에 `details.warnings`만 내고 reason이 없다) / INVALID_STATE `acknowledgement_outdated` → 확인 기준(`translation_failed`의 실패 시도 `taskId`)이 현재와 다름 — 재조회 후 확인창 갱신 · 계약 확정·서버 구현 대기(ConfirmRequest) / ALL_SECTIONS_EXCLUDED·RETRY_NOT_ALLOWED → 현행 그대로. 이후 새로 제안하는 사유는 일괄 승인이 아니라 따로 확인한다. `details.reason`이 없는 INVALID_STATE(현행)는 FE가 일반 상태 오류로 처리한다. 요청 형식 오류(422 VALIDATION_ERROR)와 업무 검증 실패(400 VALIDATION_ERROR)는 둘 다 `details.fields: [{loc, msg}]`. */
+                /** @description 코드별 부가 정보 (예 REVISION_CONFLICT → { current }). [PRD v3.5.10 · 계약 확정(FE 11-04)] **409 구분** — `error.code` + `details.reason` 조합으로 나눈다(15종 enum은 늘리지 않는다). 2차 조합과 서버 상태(조합 뒤 `·` 표기): REVISION_CONFLICT(reason 없음) → `details.current` 최신 대상으로 교체 · 현행 / DUPLICATE `idempotency_key_reused` → 같은 멱등 키를 다른 요청에 썼음 — 재조회 · 구현 완료·서버 배포 대기(블록·섹션 PATCH) / INVALID_STATE `job_not_editable` → 작업이 그 단계가 아님(N5 아님·취소 등) — 작업 재조회 · 구현 완료·서버 배포 대기(블록·섹션 PATCH) / INVALID_STATE `n3_excluded_section` → N5에서 N3 제외 섹션 복원 · 구현 완료·서버 배포 대기(섹션 PATCH) / INVALID_STATE `restore_basis_missing` → 최초 판정 기록이 없는 직접 제외 섹션의 복원(PM-R8 결정 전까지 거절) · 구현 완료·서버 배포 대기(섹션 PATCH) / INVALID_STATE `not_render_target` → 그리지 않는 블록의 배치 저장 · 구현 완료·서버 배포 대기(blockPatch 「블록 배치」) / INVALID_STATE `check_not_settled` → 검사 미종료, `details.blocks: [{blockId, state}]`, 이 요청이 검사를 새로 등록한 블록은 `details.registeredBlockIds` — 검사 상태 재조회 · 구현 완료·서버 배포 대기(기본 꺼짐)(confirmReview 「규칙 검사 연결」) / INVALID_STATE `acknowledgement_mismatch` → 확인 목록이 서버의 미해결 집합과 다름, `details.warnings` = 서버 집합 — 확인창 갱신 · 구현 완료·서버 배포 대기(배포 전 서버는 같은 409에 `details.warnings`만 내고 reason이 없다) / INVALID_STATE `acknowledgement_outdated` → 확인 기준(`translation_failed`의 실패 시도 `taskId`)이 현재와 다름 — 재조회 후 확인창 갱신 · 구현 완료·서버 배포 대기(ConfirmRequest) / INVALID_STATE `aplus_required_slots_empty` → A+ 결과 판의 포함 모듈(제외 모듈은 보지 않음)에 문구가 빈 필수 텍스트 슬롯이 있음, `details.textSlotIds` = 그 슬롯 id(int64 정수 · 오름차순 · 중복 없음). 필수 = 작업 고정 규격의 모듈 칸 `required` + 항목 칸 `items.required`(배치 변형·모드 반영), 공란 = JS `trim()` 뒤 빈 문자열(공백만 있어도 공란) — A+ 결과 재조회 후 경고 재표시 · 합의(FE 12-04) · 구현 완료·서버 배포 대기(confirmReview) / INVALID_STATE `render_in_progress` → N6 최종 렌더 진행 중의 [중단](JOB-07) — 받지 않음, 재조회 뒤 진행 화면 유지 · 합의(FE 11-29) · 구현 완료·서버 배포 대기(jobAbort) / INVALID_STATE `render_completed` → N6 저장 대기 · 저장 뒤의 [중단](JOB-07) — 성공 결과를 버리게 되어 받지 않음, 재조회 뒤 그 화면 · 합의(FE 11-29) · 구현 완료·서버 배포 대기(jobAbort) / ALL_SECTIONS_EXCLUDED·RETRY_NOT_ALLOWED → 현행 그대로. 이후 새로 제안하는 사유는 일괄 승인이 아니라 따로 확인한다. `details.reason`이 없는 INVALID_STATE(현행)는 FE가 일반 상태 오류로 처리한다. 요청 형식 오류(422 VALIDATION_ERROR)와 업무 검증 실패(400 VALIDATION_ERROR)는 둘 다 `details.fields: [{loc, msg}]`. (서버 미완료: 400 중 `productName` 누락·원본 순서 변경·JSON 객체가 아닌 본문에는 아직 `details.fields`가 없다. 내보내기 구성 오류는 `details.unsupported`다 — `docs/README.md` 7.2 ⑥) [PRD v3.5.10 · 계약 확정(FE 11-06) · 구현 완료·서버 배포 대기] **404·401·재시도 사유** — HTTP 상태와 `message`는 그대로이고 `error.code`는 15종만 쓴다. NOT_FOUND `details.reason`: `job_not_found` · `brand_not_found` · `section_not_found` · `block_not_found` · `logo_not_found` · `source_image_not_found` · `artifact_not_found` · `seller_not_found`. reason은 리소스 종류만 나타낸다 — 없는 리소스와 남의 리소스는 같은 응답이다(존재 은닉). 없는 task의 NOT_FOUND와 정의되지 않은 경로의 404에는 reason이 없다. UNAUTHORIZED `invalid_token` → 토큰 형식·서명 오류(토큰 없음은 reason 없음). RETRY_NOT_ALLOWED `retry_limit_exceeded` → 재시도 한도 초과(0008 이전 실행 행). 현행 실행의 한도 초과는 reason 없는 RETRY_NOT_ALLOWED다. [소셜 로그인 · 계약 확정(PM 11-09·11-10 · FE 11-10) · BE 병합·dev 배포 완료(release/1.1.0) · production FE 세션 연결은 로컬 가짜 제공자 검증 완료(P1) · 실제 제공자·배포 HTTPS 미검증] **인증 사유** — `error.code`는 15종 공통 코드이고 `details.reason`은 그 안의 구분이다(새 `error.code`를 만들지 않는다). UNAUTHORIZED `state_invalid` → 로그인 시도 없음·만료·이미 사용·state 불일치·로그아웃 전 시작 시도 — 처음부터 다시 로그인 / UNAUTHORIZED `provider_auth_failed` → 제공자가 코드를 거절했거나 회원 확인 실패 — 인증 실패 안내 / UNAUTHORIZED `account_not_allowed` → 로그인 허용 목록 밖 계정(공통 규칙 「로그인 허용 목록」 — 계약 확정 PM·FE 11-18) — 「허용되지 않은 계정입니다」 안내, 자동 재시도 없음(authSocial·authLogin·authRefresh) / UNAUTHORIZED `origin_not_allowed` → Origin이 허용 목록 밖 — 안내만, 자동 재시도 없음(refresh·로그아웃과 같은 값) / DUPLICATE `login_in_progress` → 같은 로그인 시도를 다른 요청이 처리 중 — 먼저 보낸 요청 결과 대기 / SERVICE_UNAVAILABLE `provider_unavailable` → 제공자 일시 장애 — start부터 새 로그인. 사유 없는 SERVICE_UNAVAILABLE(`details: null`) = 세션·시도 저장소 장애 또는 켰지만 필수 설정 오류 — 안내만, 자동 반복 없음. refresh·로그아웃의 사유(`refresh_rotated`·`refresh_reused`·`refresh_invalid`·`invalid_token`·`origin_not_allowed`)는 authRefresh·authLogout 설명이 기준이다. */
                 details?: {
                     [key: string]: unknown;
                 } | null;
@@ -1424,20 +1745,56 @@ export interface components {
              */
             taskId?: number | null;
         };
+        /** @description JOB-08 202 응답 [FE 11-27·11-28 합의 · 로컬 구현(feature/job-auto-cancel) · 미배포]. 화면 전환은 `status` · `currentStep`과 이어지는 JOB-05 재조회로 한다 (`processing · N4` → 진행 화면, `review · N5` → 바로 N5). 두 목록은 정보 확인용이며 FE 가 재시도 대상 · 진행률을 따로 계산하지 않는다. 실제 처리 진행 · 완료 여부는 JOB-05 로 판단한다. */
+        JobResumeAccepted: {
+            /** Format: int64 */
+            jobId: number;
+            status: components["schemas"]["JobStatus"];
+            currentStep: components["schemas"]["JobStep"];
+            /** @description 이번 요청이 새로 만든 재시도 시도의 taskId(실패한 현재 시도를 대체한 것)만. 대체 진행 뒤 새로 생긴 후속 처리(미리보기 등)는 넣지 않는다. 다시 실행한 것이 없으면 빈 배열. */
+            retriedTaskIds: number[];
+            /** @description 이번 요청에서 대체 진행으로 마무리한 처리가 하나 이상 있는 섹션(중복 제거 · 오름차순). 그 섹션의 모든 처리가 끝났다는 뜻이 아니다. 대체 진행이 없으면 빈 배열. */
+            fallbackSectionIds: number[];
+        };
+        /** @description JOB-05 작업 단위 재시도 판정 [FE 11-27·11-28 합의 · 로컬 구현(feature/job-auto-cancel) · 미배포] — N4 오류 화면 [다시 시도] 버튼 상태의 기준. JOB-08 과 같은 서버 판정 함수로 계산한다. 조회 뒤 상태가 바뀔 수 있어 JOB-08 이 다시 판정하므로 `available: true`가 요청 성공을 보장하지 않는다. `items[].retryable`(시도 하나의 JOB-06 가능 여부) · HTTP `error.retryable`과 다른 값이다. 이 속성이 없는 서버 응답에서 FE 는 `items[].retryable`을 조합해 작업 전체의 재시도 가능 여부를 추정하지 않는다. */
+        JobRetry: {
+            /** @description 차단이 없어 [다시 시도]를 받을 수 있는 상태(대체 진행만 있는 경우 포함). */
+            available: boolean;
+            /** @description available=false 의 사유. JOB-08 409 `details.blocking`과 같은 항목. */
+            blocking: components["schemas"]["JobRetryBlockingItem"][];
+        };
+        /** @description 작업 단위 재시도의 차단 항목 [FE 11-27 요청 필드 · 11-28 값 합의 · 로컬 구현(feature/job-auto-cancel) · 미배포]. FE 는 `sectionId`를 사용자용 번호로 그대로 보이지 않고 작업의 섹션 순서와 잇는다. 이 항목은 JOB-08 409 · JOB-05 `jobRetry` 응답 시점의 판정이다 — [중단] 뒤 N3 에서 다시 조회할 수 있는 실패 정보가 아니다. */
+        JobRetryBlockingItem: {
+            /**
+             * Format: int64
+             * @description 값이 있으면 그 섹션의 그 처리가 막힘. `null` 이면 작업 전체 판정으로 막힘(작업 전체 번역 성공 0 — 섹션별 항목을 늘어놓지 않고 항목 하나, `stage: translate` · `reason: job_translation_zero`).
+             */
+            sectionId: number | null;
+            /**
+             * @description 차단 항목 전용 단계 값. JOB-05 `TaskType`은 바꾸지 않는다(TaskType 으로는 라벨 · 로고 · 스타일이 모두 `section` 이라 무엇이 막혔는지 나뉘지 않는다).
+             * @enum {string}
+             */
+            stage: "label" | "logo" | "translate";
+            /**
+             * @description `retry_limit_exceeded` = 누적 한도 소진. `not_retryable` = 한도는 남았지만 다시 할 수 없음(라벨 · 로고의 일반 실패). `job_translation_zero` = 작업 전체 번역 성공 0(`sectionId: null` · `stage: translate`).
+             * @enum {string}
+             */
+            reason: "retry_limit_exceeded" | "not_retryable" | "job_translation_zero";
+        };
         /**
-         * @description DB job.status (6종)
+         * @description DB job.status (6종). [PRD v3.6.4 · 계약안 11/26 · 로컬 구현(feature/job-auto-cancel) · 미배포] `archived` → `cancelled` 이름 바꾸기(G17 15번). 서버 배포 전까지 운영 응답은 `archived`다 — FE는 둘 다 취소로 다룬다(README 7.8 ⑥ⓓ). 처리가 도는 중은 `processing`(N2 · N4 · **N6 최종 렌더 중**), 셀러 차례는 `review`(README 7.8 ②).
          * @enum {string}
          */
-        JobStatus: "draft" | "processing" | "review" | "done" | "failed" | "archived";
+        JobStatus: "draft" | "processing" | "review" | "done" | "failed" | "cancelled";
         /** @enum {string} */
         JobStep: "N1" | "N2" | "N3" | "N4" | "N5" | "N6";
         /**
-         * @description 사용자 노출 상태 영문 enum 8종 (GENERATED · 한글은 FE i18n gloss, API 값 아님)
+         * @description 사용자 노출 상태 영문 enum 10종(PRD 05 상태표 · F-JOB-04. 한글은 FE i18n gloss, API 값 아님). [PRD v3.6.4 · PM 확정 11-25 · 계약안 11/26 · 로컬 구현(feature/job-auto-cancel) · 미배포] 새 값 `rendering`(최종 렌더 중 = processing · N6) · `awaiting_save`(저장 대기 = review · N6), `archived` → `cancelled`. 지금 서버는 N6에서 렌더 중 · 저장 대기 모두 `reviewing`이고 취소는 `archived`다 — 분리 뒤 저장 대기는 `awaiting_save`로 바뀐다. 대응표 · 전이는 README 7.8 ② · ③.
          * @enum {string}
          */
-        UserFacingStatus: "draft" | "analyzing" | "section_review" | "translating" | "reviewing" | "done" | "failed" | "archived";
+        UserFacingStatus: "draft" | "analyzing" | "section_review" | "translating" | "reviewing" | "rendering" | "awaiting_save" | "done" | "failed" | "cancelled";
         /**
-         * @description 9월은 original 고정
+         * @description 9월은 original 고정. [A+ · 합의(FE 11-26 · AI 11-26) · 계약 확정·서버 구현 대기] 규격 변경(아마존 A+) 작업은 `site` + `channelSpecId`(규격 목록의 `code: amazon_us_aplus` 행)로 고른다. `site`라고 모두 A+가 아니다 — A+ 처리는 그 채널의 `code`가 `amazon_us_aplus`일 때만이다(README 7.9).
          * @enum {string}
          */
         SpecType: "original" | "site" | "custom";
@@ -1458,8 +1815,11 @@ export interface components {
         SourceImageType: "detail" | "thumbnail";
         /** @enum {string} */
         SectionBucket: "include" | "exclude";
-        /** @enum {string} */
-        ExclusionReason: "auto_regulatory" | "auto_channel" | "auto_local" | "auto_local_failed" | "user_manual" | "restored_by_user";
+        /**
+         * @description [3차 · auto_channel_failed 계약 확정(FE 12-03) · 서버 미배포] 자동 제외 사유는 섹션마다 하나(대표 사유)이고 우선순위는 auto_regulatory > auto_channel(판매 사이트 채널 정책 위반) > auto_channel_failed(판매 사이트 규칙 검사를 끝내지 못해 자동 제외 — 정책 위반 아님, 그 섹션에 channel_policy 판정 행 없음) > auto_local_failed > auto_local. 대표 사유에 가려진 채널 검사 실패는 Section.channelCheck 로 따로 보인다. auto_channel_failed 로 제외된 섹션을 되살리면 restored_by_user.
+         * @enum {string}
+         */
+        ExclusionReason: "auto_regulatory" | "auto_channel" | "auto_channel_failed" | "auto_local" | "auto_local_failed" | "user_manual" | "restored_by_user";
         /** @enum {string} */
         ExcludedStage: "N3" | "N5";
         /** @enum {string} */
@@ -1499,14 +1859,45 @@ export interface components {
         /** @enum {string} */
         RenderStatus: "pending" | "running" | "done" | "failed";
         /**
-         * @description 확인 필요 신호 코드 (원천 10 · 화면 8). admin 2종(low_ocr_confidence·inpaint_residual_flag)은 서버가 셀러 응답 signals[]에서 제외. [PRD v3.5.10] 조건부 규제 판정도 공통 코드 `prohibited_expression`으로 표시한다(FE·PM 확정). 금지·조건부를 나누는 판정 구분 필드(이름·값)는 아직 정하지 않은 남은 계약 항목이다(`docs/README.md` 7.3) — 2차 공개안에는 그 필드가 없다.
+         * @description 확인 필요 신호 코드 (원천 10 · 화면 8). admin 2종(low_ocr_confidence·inpaint_residual_flag)은 서버가 셀러 응답 signals[]에서 제외. [PRD v3.5.10] 조건부 규제 판정도 공통 코드 `prohibited_expression`으로 표시한다(FE·PM 확정). 금지·조건부 구분은 규칙 신호의 `ReviewSignal.regulationVerdict`(사전 원판정값 — FE 11-27 동의 · AI-30 확인 12-01 · 구현 완료·서버 배포 대기)로 낸다.
          * @enum {string}
          */
         SignalCode: "prohibited_expression" | "mandatory_term_unapplied" | "translation_failed" | "empty_block" | "logo_match_failed" | "width_overflow" | "low_ocr_confidence" | "inpaint_residual_flag";
         /** @description 서버가 여러 소스를 조합해 만드는 파생 DTO(테이블 아님). Block/Section 객체에 signals[]로 중첩. */
         ReviewSignal: {
             code: components["schemas"]["SignalCode"];
+            /** @description `translation_failed`는 실패 시도의 오류 코드. 규칙 검사 `prohibited_expression`은 [합의(FE 12-01) · AI-10 확인(12-01) · PM 승인(12-02 — 이번 출시에 제공) · 구현 완료·서버 배포 대기(`feature/preview-last-overflow-signals`)] **검사 요청 때 고정한 사전 묶음**의 그 항목 사유를 원문 그대로 싣는다 — 검사 결과를 채택할 때 저장해 두므로 나중에 사전이 바뀌어도 그대로다. 묶음에 사유가 없으면 null이고, 허용 조건을 따로 추출하거나 만들어 채우지 않는다. 사유를 저장하기 전에 채택된 이전 저장분과, 한 신호(이전 저장분 `itemKey: null` 묶음)에 서로 다른 사유가 섞인 경우도 null이다. **이 필드는 규칙 축 전용이다**([합의 FE 12-03]) — LLM 판단 이유는 `judgmentReason`으로 따로 내며 서로 덮어쓰지 않는다. 규칙 축이 없는(LLM 축만 있는) 신호는 null. */
             reason?: string | null;
+            /**
+             * @description [PRD v3.5.10 · 합의(FE 11-27 · 가칭 이름 그대로) · AI-30 · AI-31 확인(12-01) · 구현 완료·서버 배포 대기(`feature/preview-last-overflow-signals`)] 금지 · 조건부 구분. 규칙 `prohibited_expression` 신호에서 사전 원판정값(검사 결과를 채택할 때 저장한 `dictionary_verdict_status`)을 그대로 낸다 — `regulated` = 금지, `conditional` = 조건부. **칩은 이 사전값 기준이다**(FE가 (blockId, code, regulationVerdict)로 묶는다 — 같은 블록에 금지 · 조건부가 함께 있으면 두 칩). LLM 판정으로 바꾸지 않는다. 이전 저장분 `itemKey: null` 신호에 금지 · 조건부가 섞여 하나로 정할 수 없으면 null이다 — FE는 구분값이 없으면 공통 경고로 처리한다(FE 11-27 호환). 그 밖의 코드는 null. **LLM 축**([합의 FE 12-03] · AI-30 · AI-31 · 사용자 결정 12-02): LLM 결과도 판정 당시 고정 사전값(LLM 결과를 채택할 때 그 요청의 공급 스냅샷에서 저장한 `dictionary_verdict_status`)을 그대로 쓴다 — 현재 사전 행으로 바꾸지 않고, LLM `judgment` · `undeterminedReason`으로 바꾸지 않는다(금지 항목의 `condition_unverifiable`도 `regulated`). 두 축이 함께 있으면 규칙 축 값이다(같은 고정 묶음이라 같은 값). LLM 축만 있으면 그 축의 저장값이다.
+             * @enum {string|null}
+             */
+            regulationVerdict?: "regulated" | "conditional" | null;
+            /** @description [PRD v3.5.10 · 합의(FE 12-01) · 구현 완료·서버 배포 대기(`feature/preview-last-overflow-signals`)] 검사 항목 대응 키. `prohibited_expression`(규칙 규제) 신호에서 그 블록 안 사전 항목의 원본 ID(사전 `external_id` — 사전 전체 재적재에도 유지)다. 신호 단위는 블록 × 검사 항목이다 — 한 블록에 같은 코드의 신호가 항목마다 하나씩 있을 수 있다. 같은 블록 · 같은 항목이면 같은 값이고, 재검사해도 같은 항목이면 같은 값이다. FE는 불투명 문자열로 본다. 그 밖의 코드는 null — `mandatory_term_unapplied`는 지금처럼 블록 × 코드 1개다. **목록 키(합의 FE 12-01 후속)**: 한 블록의 `signals` 목록은 (blockId, code, itemKey)로 구분한다 — 서버는 이 조합이 한 응답 안에서 겹치지 않게 낸다. 이 키는 **한 응답 안에서만** 쓰는 식별자다. 재검사 전후에 같은 경고인지 판단하는 키나 확정 확인 키가 아니다(확정 필수 확인은 그대로 `translation_failed`). 위치 순번도 식별자가 아니다. **이전 저장분(합의 FE 12-01 후속 · 호환 형식)**: 항목 키를 저장하기 전에 채택된 규제 flag는 항목을 알 수 없어, 그 블록의 그런 flag를 `itemKey: null`인 `prohibited_expression` 신호 하나에 담는다 — 신호 하나에 서로 다른 사전 항목의 표현 · 위치가 섞일 수 있고 항목별 구분은 없다. 서버는 현재 사전으로 과거 항목 키를 추정하지 않고, 이 신호를 숨기거나 자동으로 재검사하지 않는다. 재검사로 채택되면 항목 키가 생긴다. **LLM 축과의 결합**([합의 FE 12-01 · 12-03] · 사용자 결정 12-02): 같은 블록 · 같은 `itemKey`의 규칙 결과와 LLM 결과는 **한 신호**다 — 규칙 축(`reason` · 규칙 위치)과 LLM 축(`judgment` · `undeterminedReason` · `judgmentReason` · `unverifiedConditions` · LLM 위치)을 함께 싣는다. 각 축은 **그 축 검사가 최신일 때만** 싣는다 (규칙 축 = `check.state` settled, LLM 축 = `llmCheck.state` settled — 축마다 따로 판정). 한 축만 최신이면 그 축만 있는 신호다. 같은 `itemKey`라는 이유만으로 합치지 않는다 — 두 축이 모두 최신이고 같은 고정 사전 묶음의 결과일 때만 한 신호로 합친다. 합칠 수 없으면(서버 안에서 고정 묶음이 다름 — 정상 흐름에서는 생기지 않는다) 규칙 축만 낸다. **이미 유효한 규칙 축은 LLM 진행 · 실패 · 미등록과 관계없이 그대로 낸다**(LLM 상태 때문에 규칙 신호를 숨기거나 늦추지 않는다). LLM 결과는 항목 키가 늘 있다(이전 저장분 `itemKey: null` 형식에 섞이지 않는다). */
+            itemKey?: string | null;
+            /** @description [PRD v3.5.10 · 합의(FE 11-30 위치 기준 · 12-01 · 12-01 후속) · 구현 완료·서버 배포 대기(`feature/preview-last-overflow-signals`)] 이 항목에서 걸린 문제 표현과 그 위치. **문제 표현(`problemText`)은 위치를 줄 수 없어도 보존한다** — 위치를 줄 수 없으면 `start` · `end`가 **둘 다 null**인 항목으로 낸다(강조만 생략). 한쪽만 null인 항목은 없다. `problemText`는 **검사 당시 번역문의 문자열**이다. 좌표가 있으면 응답의 현재 `trans1` 기준 **UTF-16 코드 단위 반개구간 `[start, end)`** 이고 `trans1.slice(start, end) === problemText`다 (검사 내부 좌표 — Unicode 코드 포인트 — 는 서버가 바꿔 준다). 좌표는 서버가 현재 `trans1`의 SHA-256과 채택된 검사 결과의 대상 번역문 SHA-256을 서버 안에서 대조해 같고, 좌표가 유효하며, 그 구간의 문자열이 `problemText`와 같을 때만 싣는다. 어느 하나라도 실패하면 좌표는 null이고 표현은 유지한다. 좌표 null인 표현은 현재 `trans1`과 다를 수 있다 — 서버도 FE도 현재 번역문에서 다시 찾아 위치를 만들지 않으며, 그 표현은 강조하지 않는다. **좌표는 강조 가능 여부만 나타낸다.** 신호가 최신인지는 블록 `check.state` · `check.inputKey`로만 판단하며(신호는 settled일 때만 나온다), 좌표 유무로 최신성이나 대상 문자열 일치를 판단하지 않는다. 검사 대상 번역문 SHA 값은 이번 계약에서 공개하지 않는다(합의 FE 12-01 후속). 같은 구간 · 같은 좌표 없는 표현은 하나이고, 좌표 있는 항목에 이미 있는 표현은 좌표 없이 다시 내지 않는다. 문제 표현이 저장되지 않은 매칭은 항목을 만들지 않는다(빈 배열일 수 있다). 서버 저장값(flag의 문제 표현 · 구간)은 지우지 않는다. `prohibited_expression` 외 코드는 null. **LLM 축 위치**([합의 FE 12-01 · 12-03]): 지금 실려 있는 축(위 `itemKey` 「LLM 축과의 결합」)의 문제 표현을 한 목록으로 모은다 — 화면에 출처(규칙 · LLM)를 따로 표시하지 않고, 출처별 위치와 대응은 서버 저장값에 그대로 보존한다. 좌표 규칙은 축마다 같다(그 축 결과의 대상 번역문 SHA-256 대조 · 구간 문자열 확인 — 실패하면 좌표 null · 표현 유지). 같은 구간 · 같은 표현의 중복 규칙도 위와 같다(두 축이 같은 구간을 찾으면 하나). 위치 없는 LLM 판정(근거 · 문맥 부족 등)은 위치 항목을 만들지 않는다 — LLM 축만 있으면 빈 배열일 수 있다. */
+            locations?: {
+                /** @description 검사 당시 번역문에서 걸린 문자열(좌표가 없어도 보존) */
+                problemText: string;
+                /** @description UTF-16 코드 단위 시작(포함). `end`와 함께 값이거나 함께 null(null = 강조 안 함) */
+                start: number | null;
+                /** @description UTF-16 코드 단위 끝(제외). `start`와 함께 값이거나 함께 null */
+                end: number | null;
+            }[] | null;
+            /**
+             * @description [합의(FE 12-03) · 구현 완료·서버 배포 대기(기본 꺼짐)] LLM 축 — 그 항목의 LLM 판정(AI 값 그대로). `risk` = 위험 표현으로 판단, `undetermined` = 판정 불가(사유는 `undeterminedReason`). no_risk 는 신호를 만들지 않는다. LLM 축이 없으면(LLM 검사가 최신 settled 가 아님 · 그 항목 LLM 결과 없음 · `prohibited_expression` 외 코드) null. 위반 확정이 아니라 확인 필요 표시다 — 규칙 축과 같은 등급의 「규제 검증 결과」 한 신호로 보인다(출처 표시 없음).
+             * @enum {string|null}
+             */
+            judgment?: "risk" | "undetermined" | null;
+            /**
+             * @description [합의(FE 12-03) · 구현 완료·서버 배포 대기(기본 꺼짐)] LLM 축 — `judgment: undetermined`의 사유(AI 값 그대로), 그 밖에는 null. `condition_unverifiable` = 허용 조건을 문맥에서 확인할 수 없음 — 확인할 조건은 `unverifiedConditions`로 따로 보인다. 칩은 `regulationVerdict`(사전값) 기준이다(AI-31). `insufficient_evidence` · `insufficient_context` = 근거 · 문맥 부족 — 화면은 「⚠ 검사하지 못했습니다」로 보인다(PM 12-02). 확정을 막지 않고, 진행 중(`llmCheck` in_progress)과 다르다.
+             * @enum {string|null}
+             */
+            undeterminedReason?: "condition_unverifiable" | "insufficient_evidence" | "insufficient_context" | null;
+            /** @description [합의(FE 12-03) · AI-12-1 · 구현 완료·서버 배포 대기(기본 꺼짐)] LLM 축 — LLM 판단 이유 문장(AI 판정의 `reason`을 채택 때 그대로 복사한 값 — 자르거나 다시 만들지 않는다). 규칙 사전 사유(`reason`)와 별개이며 서로 덮어쓰지 않는다. 조문 · 출처는 넣지 않는다(`basisArticle`은 null). LLM 축이 없거나 AI가 이유를 주지 않았으면 null. */
+            judgmentReason?: string | null;
+            /** @description [합의(FE 12-03) · AI-12-1 · 구현 완료·서버 배포 대기(기본 꺼짐)] LLM 축 — 확인할 조건 목록(AI 판정의 `unverified_conditions` 그대로, 순서 유지). 판단 이유와 따로 표시한다. LLM 축이 있으면 배열(없으면 빈 배열), LLM 축이 없으면 null. */
+            unverifiedConditions?: string[] | null;
             /** @description 조문 식별자만 (전문 미수록, OI-58) */
             basisArticle?: string | null;
             /**
@@ -1522,7 +1913,7 @@ export interface components {
             /** @description translation_failed 신호에 동봉 */
             retryable?: boolean | null;
         };
-        /** @description 자동 조정 결과. DB JSONB(`font_scale`·`line_break_applied`)를 응답 시 `fontScale`·`lineBreakApplied`로 매핑한다(직렬화 계층 · 저장값 불변 · 10차 #A). */
+        /** @description 자동 조정 결과. 저장값(`font_scale`·`line_break_applied`)을 응답 시 `fontScale`·`lineBreakApplied`로 매핑한다(직렬화 계층 · 저장값 불변 · 10차 #A). 자동 조정을 만드는 코드는 아직 없어 값이 없으면 null이다. 셀러 조정은 `layoutAdjust`이고 여기에 섞이지 않는다. */
         AutoAdjust: {
             fontScale?: number;
             lineBreakApplied?: boolean;
@@ -1559,8 +1950,11 @@ export interface components {
         Seller: {
             /** Format: int64 */
             id?: number;
-            /** Format: email */
-            email?: string;
+            /**
+             * Format: email
+             * @description [PRD v3.5.10 F-ACC-05 · FE 회신 11-09(타입 `string | null` 수용) · BE 병합·dev 배포 완료(release/1.1.0)] null 일 수 있다. 계정은 이메일이 아니라 제공자 + 제공자 회원번호로 구분하며, 같은 이메일이어도 제공자가 다르면 다른 계정이다 — 이메일은 계정 확인·서비스 안내용이고 로그인 식별에 쓰지 않는다. 소셜 계정은 제공자에게서 확인된 이메일을 받지 못하면 null 이다(서버가 값을 만들지 않는다). 어떤 제공자 응답을 확인된 이메일로 볼지와 재로그인 때의 갱신 규칙은 서버 내부 규칙이다(응답 타입은 `string | null` 그대로). 이메일 간이 로그인(authLogin — 개발용, 정식 로그인 아님)이 돌려주는 계정은 늘 이메일이 있다. 소셜 로그인은 authSocialStart·authSocial(계약 확정(PM 11-09·11-10 · FE 11-10) · BE 병합·dev 배포 완료(release/1.1.0) · production FE 세션 연결은 로컬 가짜 제공자 검증 완료(P1) · 실제 제공자·배포 HTTPS 미검증).
+             */
+            email?: string | null;
             /** @enum {string} */
             accountType?: "individual" | "business";
             /** Format: date-time */
@@ -1591,6 +1985,11 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            /**
+             * Format: date-time
+             * @description [PM 11-30 · 12-02 · FE 12-02 서버 정렬 확인] 이 브랜드 작업(취소 · 보관함 카드 삭제(LIB-02) 작업 제외) 중 가장 늦은 마지막으로 바뀐 때(`RecentJob.lastChangedAt` 과 같은 유효 시각 — 기록 없는 옛 작업은 생성 시각). 남은 작업이 없으면 (작업이 없거나 취소 · 삭제 작업만 있으면) null = 「작업 없는 브랜드」. 저장값이 아니라 조회 때 계산하므로 카드를 지우면 남은 작업으로 다시 계산되고, 삭제 자체는 이 시각을 올리지 않는다. `updatedAt`(브랜드 정보 수정 시각)과 다른 값이다. BRD-01 목록 순서의 기준.
+             */
+            lastJobChangedAt?: string | null;
         };
         BrandCreate: {
             nameKo: string;
@@ -1651,12 +2050,44 @@ export interface components {
         ChannelSpec: {
             /** Format: int64 */
             id?: number;
+            /** @description 채널 코드. [A+ · 합의(FE 11-26 · AI 11-26) · 계약 확정·서버 구현 대기] 아마존 A+ 채널은 `amazon_us_aplus`(A+ 규격 파일 `spec.json`의 `site` 값과 같다). FE는 숫자 `id`가 아니라 이 `code`로 A+ 채널을 알아본다(`id`는 환경마다 다르다). 이 행은 마이그레이션 `0021`이 **비활성**으로 넣는다(구현 완료·서버 배포 대기 — 비활성이라 이 목록 · 채널 검증에서 아직 쓸 수 없다. 활성화는 서버 A+ 처리 경로 준비 뒤 — README 7.9). */
             code?: string;
             name?: string;
             specType?: components["schemas"]["SpecType"];
             description?: string | null;
+            /** @description 활성 여부. 규격 목록(`masterChannelSpecs`)은 활성 행만 돌려주므로 이 목록의 각 행에는 항상 `true` 로 싣는다. */
             isActive?: boolean;
             release?: string | null;
+        };
+        /** @description [3차 · 계약 확정(FE 12-03) · 서버 구현(로컬) · 미배포] 판매 사이트(채널) 규칙 검사 요약. 현재 공개된 분석 결과를 만든 실행에 고정된 값 기준이다 — Job.salesSite(저장 값)를 N1 에서 바꾼 뒤 다시 분석하지 않았으면 두 값이 다를 수 있다. 사전 조회 실패만으로 섹션을 제외하지 않고, 검사 실패를 정책 위반으로 보이지 않는다. */
+        SalesSiteCheck: {
+            /**
+             * @description not_selected = 채널 검사가 연결된 실행에서 판매 사이트를 고르지 않음(검사 대상 아님 — 이 표시는 미선택 실행의 묶음 · 지문을 바꾸지 않는 곳에 둔다) · unavailable = 고른 사이트의 채널 규칙 사전 조회 실패로 검사하지 못함(작업 단위 안내 「사이트 규칙 검사를 하지 못했습니다」 — 섹션 제외 없음, 섹션 channelCheck = not_checked) · checked = 사전 조회 성공 · 섹션별 검사를 수행함(섹션마다 completed 또는 failed — 일부 섹션 실패 가능). 진행 중 상태 값은 두지 않는다(기존 작업 진행 상태 — JOB-05).
+             * @enum {string}
+             */
+            status: "not_selected" | "unavailable" | "checked";
+            /** @description 그 분석 실행에 고정된 판매 사이트 code. not_selected 이면 null */
+            salesSite: string | null;
+            /** @description checked 일 때 channelCheck = failed 인 섹션 수, 그 밖에는 0 */
+            failedSectionCount: number;
+        };
+        /** @description [3차 · FE 동의 12-01 · 계약 확정 · 서버 구현(로컬) · 미배포] 판매 사이트(채널 규칙 검사 대상 사이트 — PRD F-CH-12 · F-LOC-03 · PL-18). 규격(ChannelSpec)과 다른 축이다 — 규격은 결과물 모양, 판매 사이트는 규칙 검사에 쓴다. 숫자 id 없이 문자열 code 로 식별한다. */
+        SalesSite: {
+            /** @description 식별값. 아마존 = `amazon`(표현 사전 판매 사이트 키와 같은 값). 작업의 salesSite 값 */
+            code: string;
+            /** @description 표시 이름(PM 확정 전 — 예 `Amazon`) */
+            name: string;
+        };
+        /** @description [PM 11-30 결정 · 서버 구현(로컬) · 미배포 — masterOtcMonographs 응답 항목. FE 는 쓰지 않음(12-03 FE 동의 — 화면은 기존 4개) · 서버 내부 기준과 같은 출처] OTC 종류(국가별 선택지 — 규제사전 OTC 종류 마스터). 숫자 id 없이 문자열 code 로 식별한다. 미국 4종(M020 · M032 · M006 · M016). */
+        OtcMonograph: {
+            /** @description 식별값(예 `M020`). 작업의 otcMonograph 값 · 규제사전 행의 종류 열쇠와 같은 값 */
+            code: string;
+            /** @description 한국어 표시 이름 */
+            name: string;
+            /** @description 영문 짧은 이름 */
+            nameEn: string;
+            /** @description 표시 순서(목록은 이 순서로 온다) */
+            displayOrder: number;
         };
         /** @description 규격 종속 업로드 안내 (파생 · 미저장) */
         UploadGuide: {
@@ -1684,11 +2115,18 @@ export interface components {
             regulatoryClass?: components["schemas"]["RegulatoryClass"];
             targetLanguage?: string;
             specType?: components["schemas"]["SpecType"];
-            /** Format: int64 */
-            channelSpecId?: number | null;
             /**
              * Format: int64
-             * @description 카테고리 마스터(MST-04)의 id. [PRD v3.5.10 · 계약 확정·서버 구현 대기] 더 펼칠 것이 없는 항목(leaf — 소분류, 또는 소분류가 없는 중분류)만 허용한다(F-SRC-04 J41②). 검증 실패 응답 형식·적용 시점은 확정 전이다.
+             * @description 규격(채널) 마스터(MST-05)의 id. [A+ · 합의(FE 11-26 · AI 11-26) · 계약 확정·서버 구현 대기] 값이 요청에 실려 올 때 확인한다 — 채널이 있고, 지금 활성이고, 그 채널의 `specType`이 요청(또는 저장된) `specType`과 같아야 한다. 아니면 400 `VALIDATION_ERROR` — `details.fields`에 `loc: [body, channelSpecId]` 항목, 새 `error.code` · `details.reason` 없음. FE는 `loc`으로 칸을 찾고 `msg` 문자열로 분기하지 않는다(`msg` 값은 정하지 않았다 — README 7.9). A+ 작업은 `specType: site` + A+ 채널(`code: amazon_us_aplus`)의 id를 보낸다. 이 검사는 구현 완료·서버 배포 대기 — 배포 전 서버는 검사하지 않는다(외래 키만).
+             */
+            channelSpecId?: number | null;
+            /** @description [3차 · FE 동의 12-01 · 계약 확정 · 서버 구현(로컬) · 미배포] 판매 사이트 code(masterSalesSites). channelSpecId 와 따로 저장한다(PM 결정 — 원본 규격에서도 선택 가능). 생략 · null = 미선택(채널 규칙 검사를 하지 않는 작업). 목록에 없는 code(없음 · 비활성)는 400 `VALIDATION_ERROR` — `details.fields` 에 `loc: [body, salesSite]` 한 항목, `details.reason` 없음, `msg` 는 계약 값이 아니다. 작업은 만들어지지 않는다(categoryId 거절과 같은 경로). 미선택 확인 모달 · 「다음부터 보지 않기」는 서버에 저장하지 않는다(FE). */
+            salesSite?: string | null;
+            /** @description [PM 11-30 결정 · FE 동의 12-03 · 계약 확정 · 서버 구현(로컬) · 미배포] OTC 종류 code(선택지 = 국가별 OTC 종류 마스터 — 미국 4종, FE 화면은 기존 4개). 생략 · null = 미선택. 요청의 `regulatoryClass`가 `otc` · `combination`이고 요청의 `targetCountry` 선택지에 있는 code 만 받는다. 아니면 400 `VALIDATION_ERROR` — `details.fields` 에 `loc: [body, otcMonograph]` 한 항목, `details.reason` 없음, `msg` 는 계약 값이 아니다. 작업은 만들어지지 않는다(categoryId 거절과 같은 경로). 필수 확인은 저장이 아니라 최초 분석 시작(analyzeStart 「OTC 종류 조건」)에서 한다. */
+            otcMonograph?: string | null;
+            /**
+             * Format: int64
+             * @description 카테고리 마스터(MST-04)의 id. [PRD v3.5.10 · 계약 확정 · 구현 완료·서버 배포 대기] 더 펼칠 것이 없는 항목(leaf — 소분류, 또는 소분류가 없는 중분류)만 허용한다(F-SRC-04 J41②). 선택 가능 여부는 masterCategories의 `Category.isLeaf`와 같다. **검증 시점(2026-11-12 결정):** 값이 요청에 실려 올 때 작업 생성·수정에서 확인한다. 생략(draft 미선택)은 그대로 허용한다. 없는 id와 상위 분류(isLeaf false)는 400 `VALIDATION_ERROR` — `details.fields`에 `loc: [body, categoryId]` 한 항목(`msg`가 `unknown category` / `category is not a leaf`), `details.reason` 없음. 작업은 만들어지지 않는다(Idempotency-Key는 브랜드 404처럼 해제 — 같은 키로 고친 본문을 다시 보낼 수 있다). leaf인데 내부 카테고리 매핑이 없으면 거절하지 않고 `internalCategory` null(용어집 common만 — F-SRC-04b). 생략은 draft에서만의 허용이다 — 최초 분석(analyzeStart)은 저장된 categoryId가 있고 지금 leaf여야 시작한다(그 설명 참고).
              */
             categoryId?: number;
             keywords?: string[];
@@ -1705,16 +2143,23 @@ export interface components {
             productName?: string | null;
             productCode?: string | null;
             targetCountry?: string | null;
-            /** @description [PRD v3.5.10 · 합의(PM 11-04) · 계약 확정·서버 구현 대기 — OTC 종류 필드는 새 규제사전 작업에서 추가] OTC 종류와의 관계 — OTC·복합 → 화장품·잘 모름으로 바꾸면 OTC 종류를 지운다. OTC ↔ 복합 사이 변경은 OTC 종류를 유지한다. 국가를 바꾸면 규제 분류와 OTC 종류를 다시 고른다. 임시 M020: OTC·복합이면서 OTC 종류가 없는 작업에 실제로 저장한다(기존 작업 포함, 화장품·잘 모름 제외). 3차 필수 선택을 도입하면 새 임시 적용은 끝내고 이미 저장한 M020은 유지한다(적용 대상·종료 조건은 PM 승인). **[PRD v3.5.10 · 합의(PM 11-04 · AI 동의 11-04·11-05) · 계약 확정·서버 구현 대기] 2차 M020 적용 규칙**: ① M020은 작업의 실제 값으로 저장한다(화면 표시용 임시값이 아니다). ② 기존 실행의 고정 사전 묶음은 덮어쓰지 않고 그대로 보존한다. ③ 바뀐 적용 기준·정책 버전·근거와 그 이력을 기록한다. ④ 소비하는 입력(실제로 소비하는 사전 행)이 바뀌면 관련 결과의 유효성을 다시 평가하고, **실행 가능한 작업에만** 필요한 처리(검사 등)를 등록한다 — 취소·확정된 작업은 자동으로 재개하지 않는다. ⑤ 규제 판정·번역까지 영향을 받는지 확인한다. ⑥ 기존 작업의 실제 백필은 대상 조사와 실행 승인 뒤에 진행한다. */
+            /** @description [PRD v3.5.10 · 합의(PM 11-04) — OTC 종류 필드 `otcMonograph`] OTC 종류와의 관계 — OTC·복합 → 화장품·잘 모름으로 바꾸면 OTC 종류를 지운다. OTC ↔ 복합 사이 변경은 OTC 종류를 유지한다. 국가를 바꾸면 규제 분류와 OTC 종류를 다시 고른다. **[PM 11-30 결정 · FE 동의 12-03(필드 이름·형 · 오류 형식 · 초기화 규칙 · 기존 작업 제외) · 서버 구현(로컬) · 미배포 — 규제 행 전달 형식은 AI 정적 검토 확인(12-02)]** 신규 OTC·복합 작업은 OTC 종류를 반드시 고른다. 규제 검사는 고른 종류 기준이다 — 공통 행 전부 + 고른 종류와 다른 화장품 행 + 고른 종류의 OTC 행. OTC 종류가 없는 기존 OTC·복합 작업은 지금 동작(분류 기준 — 공통 + OTC 행) 그대로다. 임시 M020 적용·기준 변경 이력·영향 작업 재평가·기존 작업 백필은 하지 않는다 — PM 11-04 임시 M020 · 2차 M020 적용 규칙 ①~⑥을 대체한다. 이미 시작한 실행의 고정 사전 묶음은 바꾸지 않는다. */
             regulatoryClass?: components["schemas"]["RegulatoryClass"] | null;
             targetLanguage?: string | null;
-            /** @description null 불가(400 VALIDATION_ERROR) — 생략하면 기존 값 유지. 1.0.0 은 original 만 사용(2026-10-14 결정) */
+            /** @description null 불가(400 VALIDATION_ERROR) — 생략하면 기존 값 유지. 1.0.0 은 original 만 사용(2026-10-14 결정). [A+ · 합의(FE 11-26 · AI 11-26) · 계약 확정·서버 구현 대기] 규격 변경(A+)은 `site` + A+ 채널 `channelSpecId`(`SpecType` 설명). */
             specType?: components["schemas"]["SpecType"];
-            /** Format: int64 */
-            channelSpecId?: number | null;
             /**
              * Format: int64
-             * @description 카테고리 마스터 id. [PRD v3.5.10 · 계약 확정·서버 구현 대기] leaf 항목만 허용(JobCreate.categoryId와 같음). 검증 실패 응답 형식·적용 시점은 확정 전.
+             * @description [A+ · 합의(FE 11-26 · AI 11-26) · 계약 확정·서버 구현 대기] 보냈을 때 확인한다 — 검증 · 오류는 JobCreate.channelSpecId와 같다. 확인 기준 `specType`은 같은 요청에 보낸 값, 없으면 저장된 값이다.
+             */
+            channelSpecId?: number | null;
+            /** @description [3차 · FE 동의 12-01 · 계약 확정 · 서버 구현(로컬) · 미배포] 판매 사이트 code. 생략 = 유지, null = 선택 해제(미선택과 같은 값 — 「사이트 없음」 값은 따로 없다), 값 = 확인 뒤 설정. 검증 · 오류는 JobCreate.salesSite 와 같다. 거절(400)이면 같은 요청의 다른 필드도 반영하지 않는다. 확인 순서는 기존과 같다 — 404 · 본문 400 · draft/N1 아님 409 뒤에 판매 사이트 400. specType · channelSpecId 와 맞추지 않는다(불일치 허용). */
+            salesSite?: string | null;
+            /** @description [PM 11-30 결정 · FE 동의 12-03 · 계약 확정 · 서버 구현(로컬) · 미배포] OTC 종류 code. 생략 = 유지, null = 비움, 값 = 확인 뒤 설정. 확인 기준은 이 요청을 적용한 뒤의 `regulatoryClass` · `targetCountry`(같은 요청에 보낸 값, 없으면 저장된 값) — 검증 · 오류는 JobCreate.otcMonograph 와 같다. 거절(400)이면 같은 요청의 다른 필드도 반영하지 않는다. 확인 순서는 판매 사이트 400 다음. 국가와 `otcMonograph`를 한 요청에 함께 보내면 바뀐 국가의 선택지로 그 값을 확인한다 — 없는 값이면 400 이고 국가도 바뀌지 않는다(사용자 12-03 확정). **생략했을 때 서버가 지우는 경우:** 적용 뒤 분류가 `otc` · `combination` 밖(화장품 · 잘 모름 · null — `regulatoryClass` 설명, PM 11-04)이거나 `targetCountry`가 다른 값으로 바뀌면(선택지가 국가별 — FE 12-03 동의) 저장된 종류를 지운다. OTC ↔ 복합 사이 변경은 유지한다. 응답 `Job.otcMonograph`에 반영된다. */
+            otcMonograph?: string | null;
+            /**
+             * Format: int64
+             * @description 카테고리 마스터 id. [PRD v3.5.10 · 계약 확정 · 구현 완료·서버 배포 대기] leaf 항목만 허용 — 검증·오류는 JobCreate.categoryId와 같다. 보냈을 때만 확인한다: null은 비움(draft 미선택), 생략하면 저장된 값을 다시 확인하지 않는다(이 검증 이전에 저장된 상위 분류도 그대로 둔다 — 자동 보정 없음). 거절(400)이면 같은 요청의 다른 필드도 반영하지 않는다. 확인 순서는 기존과 같다 — 작업 없음·남의 작업 404, 본문 형식·null 불가 400, draft/N1 아님 409 뒤에 카테고리 400.
              */
             categoryId?: number | null;
             /** @description 보내면 전체 교체. null 불가 */
@@ -1743,6 +2188,12 @@ export interface components {
             specType?: components["schemas"]["SpecType"];
             /** Format: int64 */
             channelSpecId?: number | null;
+            /** @description [3차 · 계약 확정(FE 12-01) · 미배포] 판매 사이트 code · 미선택 null. 항상 내보낸다(AbortResponse.job 포함 — N2 중단 뒤 그대로 돌아온다) */
+            salesSite?: string | null;
+            /** @description [PM 11-30 결정 · FE 동의 12-03 · 계약 확정 · 서버 구현(로컬) · 미배포] OTC 종류 code · 미선택 null. 항상 내보낸다(AbortResponse.job 포함) */
+            otcMonograph?: string | null;
+            /** @description [3차 · 계약 확정(FE 12-03) · 서버 구현(로컬) · 미배포] 현재 공개된 분석 결과에 속한 판매 사이트(채널) 규칙 검사 요약(작업 단위). 결과 기준: 최초 분석이 끝나기 전에는 공개된 결과가 없어 null · 재분석 중에는 직전 완료 결과의 상태를 유지 · 새 분석이 완료돼 공개 결과가 교체되면 새 실행 기준으로 바뀐다(Section.channelCheck 와 같은 결과 기준). 새 분석의 진행 여부는 JOB-05 로 판단한다. null = 공개된 결과가 없거나, 그 결과를 만든 실행의 기록에 채널 검사 연결 표시가 없음(공급 스위치가 꺼진 채 시작한 실행 · 이 계약 이전 실행 — 현재 환경변수 값이 아니라 그 실행의 기록 기준). 판매 사이트를 골랐다는 이유만으로 checked 로 채우지 않는다(FE 12-03 요청). 이 필드를 모르는 이전 서버 응답에는 속성이 없다(속성 없음 = 서버 미지원). 출처: 필드 구조 · 표시 · 결과 기준 · null 표현 · 속성 생략 처리 = FE 동의(12-03 — README 7.x). */
+            salesSiteCheck?: components["schemas"]["SalesSiteCheck"] | null;
             /** Format: int64 */
             categoryId?: number | null;
             internalCategory?: string | null;
@@ -1753,6 +2204,40 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            /** @description [A+ · 합의(FE 12-02 — 구조 · 분석 시작 때 고정) · 서버 구현(12-03 — 이 키는 모든 작업 응답에 있다)] 이 작업에 고정된 A+ 규격 · 디자인 · 렌더러 판. A+ 작업의 최초 분석 시작 때 서버가 고정하고 이후 바꾸지 않는다(진행 중 작업의 판 불변). 분석 시작 전 · 원본 규격 작업은 null. 다섯 값이 모두 고정됐을 때만 싣고 부분 값은 내지 않는다 — 디자인 · 렌더러 판을 서버가 알 경로가 정해지기 전(`docs/README.md` 7.9 ③ V)에는 A+ 작업도 null 이다. 호환되는 디자인 판이 없으면 다른 판으로 대체하지 않는다(그때의 분석 시작 응답은 미정 — `docs/README.md` 7.9 ③). */
+            aplus?: components["schemas"]["AplusPinnedVersions"] | null;
+        };
+        /** @description [A+ · 합의(FE 12-02)] 작업에 고정된 판. `specSha256` · `designSha256`은 각 원본 파일 바이트의 SHA-256(정렬 · 공백 변경 없음). 판 이름 형식(예 `aplus-spec@2026-11-24.3`)은 각 판 소유자(규격 = AI · 디자인 · 렌더러 = FE)가 붙인 값 그대로이고 서버는 해석하지 않는다. 이 다섯 값만으로 재현되지 않는다 — 이전 판의 규격 · 디자인 파일과 렌더러를 실제로 다시 쓰는 보관 · 선택 경로는 서버 구현 범위(`docs/README.md` 7.9 ④). */
+        AplusPinnedVersions: {
+            specVersion: string;
+            specSha256: string;
+            designVersion: string;
+            designSha256: string;
+            rendererVersion: string;
+        };
+        /** @description [PRD F-ACC-09 · PM 11-30 · 12-02 · FE 12-02 응답 형태 확인] H0 최근 작업 한 줄(JOB-01 jobList). 표시 = 상품명 · 브랜드명 · 국가 · 언어 · 상태 · 날짜. 12월에는 보기만(줄 이동 · 「이어서 할 작업」은 이후). */
+        RecentJob: {
+            /** Format: int64 */
+            jobId: number;
+            /**
+             * Format: int64
+             * @description 작업이 속한 브랜드(`job.brand_id`) — `LibraryCard.brandId` 와 같은 값
+             */
+            brandId: number;
+            /** @description 브랜드 한글명(현재 브랜드 이름 — 작업 생성 시점 값 아님) */
+            brandNameKo: string;
+            /** @description 브랜드 영문명(현재 브랜드 이름). 어느 쪽을 보일지는 FE 화면 규칙 */
+            brandNameEn: string;
+            /** @description N1 입력 전 draft 는 null */
+            productName?: string | null;
+            targetCountry?: string | null;
+            targetLanguage?: string | null;
+            userFacingStatus: components["schemas"]["UserFacingStatus"];
+            /**
+             * Format: date-time
+             * @description 마지막으로 바뀐 때 = 그 작업의 마지막 **단계 이동 · 블록 수정**(PRD F-ACC-09). 작업 생성 시각이 첫 값(PM H-2). 블록 수정 = 번역문 또는 배치가 실제로 바뀐 블록 저장(CFM-02)만. 같은 단계 안 상태 변경(오류 · 렌더 성공 → 저장 대기 · 재시도) · N1 수정 · 원본 이미지 · 섹션 제외/되살림 · 내보내기 · 다운로드 · 저장(완료) · 같은 값 저장은 세지 않는다. **유효 시각(PM 12-02)**: 이 값을 기록하기 시작하기 전(도입 전)의 작업은 기록이 없으므로 **작업 생성 시각**을 마지막으로 바뀐 때로 쓴다 — 서버가 조회 때 `COALESCE(job.last_changed_at, job.created_at)` 로 계산하며 저장값을 일괄 갱신하지 않는다. 그래서 항상 값이 있다 (이전 안내 「도입 전 작업 = null」은 12-02 로 바뀌었다). 목록 순서 · 줄 날짜 · `Brand.lastJobChangedAt` 집계가 모두 이 유효 시각을 쓴다. 24시간 자동 취소의 「마지막 움직임」(README 7.8 ④ `last_activity_at`)과 다른 값이며 응답에 `lastActivityAt` 은 내지 않는다.
+             */
+            lastChangedAt: string;
         };
         /** @description JOB-05 폴링 응답. progress·stages·uiStatus·analysisProgress는 DB에 저장하지 않고 응답 때 계산하는 파생 값이다(analysisProgress 의 분석 구간 값 중 일부는 BE 가 임시 진행 저장소에 TTL 로 보관한 AI 보고에서 읽는다). cancelled 항목 제외. */
         JobTaskStatus: {
@@ -1778,6 +2263,8 @@ export interface components {
             items?: components["schemas"]["JobAsyncTaskItem"][];
             /** @description 【구현 예정 — 운영 미제공】 선택. N2 세부 진행. currentStep=N2 가 아니면 속성을 생략한다(null 을 보내지 않음). 없으면 FE 는 기존 progress·stages·items 로 표시한다. 기존 필드의 값·의미는 바꾸지 않는다. */
             analysisProgress?: components["schemas"]["AnalysisProgress"];
+            /** @description [FE 11-27·11-28 합의 · 로컬 구현(feature/job-auto-cancel) · 미배포] 작업이 `failed · N4`이고 진행 중인 하류 실행이 있을 때만 싣는다. 그 밖(`failed · N4`가 아닌 상태, `failed · N4`이지만 진행 중인 하류 실행이 없는 경우 — 이때 JOB-08 은 409 INVALID_STATE)에서는 **속성을 생략한다(null 을 보내지 않음)** — analysisProgress 와 같은 규칙. **속성이 없다는 것은 재시도 가능 · 불가를 정한 값이 아니다** — FE 는 이때 `items[].retryable`을 조합해 작업 전체 가능 여부를 추정하지 않는다. 기존 필드의 값·의미는 바꾸지 않는다. */
+            jobRetry?: components["schemas"]["JobRetry"];
         };
         JobAsyncTaskItem: {
             /** Format: int64 */
@@ -1791,6 +2278,7 @@ export interface components {
             retryCount?: number;
             maxRetry?: number;
             retryable?: boolean;
+            /** @description task 실패 코드(자유 문자열 값 공간 — HTTP `error.code` enum 아님). 최종 렌더(taskType `render` · unitType `job`)의 `IMAGE_BOUNDARY_EXCEEDED` = 이미지 경계 이탈(글자가 섹션 촬영 영역 또는 원본별 최종 합성 이미지 밖으로 잘림) — 경계 실패 처리가 켜져 있을 때 이 항목은 언제나 `retryable: false`(같은 입력으로는 성공할 수 없다). 자동 재시도 없음 · [다시 시도](JOB-06 · FIN-01)는 409 `RETRY_NOT_ALLOWED` · 부분 산출물 없음 · [중단](JOB-07 N6 확장)으로 수정 내용을 유지한 N5 복귀. FE 는 이 코드로 경계 오류 화면([중단]만)을 고른다. 1.2.0 서버는 경계 이탈 실패 처리를 끈다(12-08 — FIN-01) — 새 시도는 이 코드로 실패하지 않고, 꺼지기 전에 저장된 실패에만 남는다. 꺼진 동안 그 저장된 실패의 `retryable` 은 경계 이탈이 아닌 기존 조건(남은 횟수 · 실행 상태 · 고정 입력 렌더러 등)으로 정한다 — `true` 일 수 있다(FIN-01). 실패한 섹션 · 블록 등 상세는 이 응답에 없다(후속 — PM 12-02). [PM 12-01 · 12-02 · FE 12-02 · 로컬 구현 · 미배포] A+ 작업의 최종 렌더(README 7.9 ①「A+ 최종 렌더 · 내보내기」) 실패 코드 = `INPUT_CHANGED`(판 고정 · 모듈 입력이 고정 입력과 다름) · `APLUS_RENDER_VERSION_MISMATCH`(서버 FE 빌드 판 ≠ 작업 고정 판) · `APLUS_RENDER_<FE reason>`(FE 내부 렌더 모듈 실패 사유 그대로) · `RENDER_UNEXPECTED`(렌더 불가 · 촬영 크기 불일치 · 그 밖). 여러 모듈이 실패하면 첫 실패 모듈의 코드. 부분 산출물을 채택 · 공개하지 않는다. 다시 시도 가능 여부는 위 `retryable` 과 FIN-01 409 `RETRY_NOT_ALLOWED` 의 기존 규칙을 따른다(새 코드 · 필드 없음). [로컬 구현 · 미배포] */
             errorCode?: string | null;
             revision?: number | null;
         };
@@ -1848,10 +2336,16 @@ export interface components {
                 cancelled: number;
             } | null;
         };
+        /** @description [PRD v3.6.4 · 합의(FE 11-26) · 구현 완료·서버 배포 대기] JOB-07 응답 = `returnTo` + 복귀한 뒤의 `job`(JOB-03과 같은 Job 전체) + 기존 `jobId`. 배포 전 서버는 `{returnTo, jobId}`만 낸다(`job` 없음) — 그동안 FE는 `returnTo`만 쓰고 작업을 다시 조회한다. [PRD v3.6.4 · PM 11-27 · 합의(FE 11-29) · 구현 완료·서버 배포 대기] `returnTo: N5` = N6 최종 렌더 실패에서 [중단](jobAbort). */
         AbortResponse: {
             /** @enum {string} */
-            returnTo?: "N1" | "N3";
-            job?: components["schemas"]["Job"];
+            returnTo: "N1" | "N3" | "N5";
+            job: components["schemas"]["Job"];
+            /**
+             * Format: int64
+             * @description 작업 ID — 기존 응답 필드(하위 호환으로 유지, `job.id`와 같은 값)
+             */
+            jobId: number;
         };
         /** @description ERD source_image */
         SourceImage: {
@@ -1916,6 +2410,11 @@ export interface components {
             category?: string | null;
             bucket?: components["schemas"]["SectionBucket"];
             exclusionReason?: components["schemas"]["ExclusionReason"] | null;
+            /**
+             * @description [3차 · 계약 확정(FE 12-03) · 서버 구현(로컬) · 미배포] 이 섹션의 판매 사이트(채널) 규칙 검사 결과. 대표 제외 사유(exclusionReason)와 독립이며 섹션 수정(SEC-03 되살리기 · 제외)으로 바뀌지 않는다. completed = 검사 끝(위반이면 verdicts 에 channel_policy 행, 없으면 행 없음) · failed = 검사 실패(채널 판정 호출 · 응답 실패 — 정책 위반 아님 · channel_policy 행 없음 · 대표 사유가 규제여도 이 값으로 따로 보인다) · not_checked = 미검사(고른 사이트의 채널 규칙 사전 조회 실패 — 그것만으로 제외하지 않음) · 현재 공개된 분석 결과의 섹션 기준이다(재분석 중에는 직전 완료 결과의 섹션 · 값 유지, 새 분석 완료로 결과가 교체되면 함께 바뀜 — Job.salesSiteCheck 와 같은 결과 기준). null = 이 섹션 판정에 채널 검사가 적용되지 않음(판매 사이트 미선택 · 그 결과를 만든 실행이 검사 미연결 — 공급 스위치가 꺼진 채 시작한 실행 등, 현재 환경변수가 아니라 그 실행의 기록 기준 · 판정 전). 판매 사이트를 골랐다는 이유만으로 completed 를 채우지 않는다. 판정 행이 없다는 사실만으로 성공 · 미실행 · 실패를 추정하지 않는다. 이 필드를 모르는 이전 서버 응답에는 속성이 없다 (속성 없음 = 서버 미지원 — 화면에 채널 검사 상태를 보이지 않는 것을 권고). 출처: 값 · 표시 · 대표 사유와 독립 · 결과 기준 · null 표현 · 속성 생략 처리 = FE 동의(12-03 — README 7.x).
+             * @enum {string|null}
+             */
+            channelCheck?: "completed" | "failed" | "not_checked" | null;
             excludedStage?: components["schemas"]["ExcludedStage"] | null;
             inpaintStatus?: components["schemas"]["InpaintStatus"] | null;
             warningBadge?: components["schemas"]["WarningBadge"] | null;
@@ -1960,13 +2459,13 @@ export interface components {
             displayTop?: number | null;
             blockOrder?: number;
             role?: components["schemas"]["BlockRole"];
-            /** @description 라벨·로고 판정의 파생값 — DB가 `is_product_label OR is_brand_logo`의 3값 논리로 계산한다(마이그레이션 0007 · 현행). `true` = 제품 라벨 또는 브랜드 로고로 판정돼 번역 대상이 아니다. `false` = 라벨도 로고도 아니라고 판정돼 번역 대상이다. `null` = 아직 판정 전이라 제외 여부를 모른다(N4 라벨·로고 판정 전 등). `false`로 취급하지 않는다. */
+            /** @description 라벨·로고 판정의 파생값 — DB가 `is_product_label OR is_brand_logo`의 3값 논리로 계산한다(마이그레이션 0007 · 현행). `true` = 제품 라벨 또는 브랜드 로고로 판정돼 번역 대상이 아니다. `false` = 라벨도 로고도 아니라고 판정돼 번역 대상이다. `null` = 아직 판정 전이라 제외 여부를 모른다(N4 라벨·로고 판정 전 등). `false`로 취급하지 않는다. [계약 확정(FE 11-06)] 세 값을 구분해 보존한다. `null`만으로 새로운 편집 차단 정책을 만들지 않는다. */
             isExcluded?: boolean | null;
             sourceKo?: string | null;
             trans1?: string | null;
             /** @description 9월 null */
             trans2?: string | null;
-            /** @description 「사용자수정」 표시(F-CFM-02a). `edited`는 번역문이 바뀐 저장에서만 된다. [PRD v3.5.10 · 합의(PM) · 계약 확정·서버 구현 대기] 배치(박스·글자 배율)만 바꾼 저장은 이 값을 바꾸지 않는다(blockPatch 「블록 배치」). */
+            /** @description 「사용자수정」 표시(F-CFM-02a). `edited`는 번역문이 바뀐 저장에서만 된다. [PRD v3.5.10 · 합의(PM) · 구현 완료·서버 배포 대기] 배치(박스·글자 배율)만 바꾼 저장은 이 값을 바꾸지 않는다(blockPatch 「블록 배치」). */
             blockStatus?: components["schemas"]["BlockStatus"];
             bbox?: components["schemas"]["BlockBbox"] | null;
             charCount?: number | null;
@@ -1981,28 +2480,77 @@ export interface components {
             revision?: number;
             /** @description [PRD v3.5.10 · 계약 확정(FE 11-05) · 구현 완료·서버 배포 대기] 이 응답 시점의 소속 섹션 렌더 입력 지문 — /preview `sections[].inputFingerprint`와 같은 계산이며 같은 섹션의 블록은 같은 값을 갖는다(지문 A). null = 제외 섹션, 입력 오류(/preview `inputError`), 입력 준비 중 — null은 비교하지 않는다(비교 불가). /blocks와 /preview는 별도 요청이라 같은 순간을 뜻하지 않는다 — 이 값과 /preview `inputFingerprint`(지문 B)가 같을 때만 표와 뷰어 입력이 일치한다고 본다. 미리보기 최신성은 /preview 안의 `render.isCurrent`로 본다(reviewPreview 「렌더 입력과 시도·결과」). */
             sectionInputFingerprint?: string | null;
-            /** @description [PRD v3.5.10 · 합의(FE 11-03 · 정규화 FE·AI 11-04) · 계약 확정·서버 구현 대기] 저장된 셀러 배치 조정(F-CFM-15). null = 셀러 조정 없음(정규화 — blockPatch 「블록 배치」). 원본 `bbox`는 바뀌지 않는다. 적용 박스·배율은 /preview `renderInput`에서 읽는다. 서버 구현 전(현행) 응답에는 이 키가 없다. */
+            /** @description [PRD v3.5.10 · 합의(FE 11-03 · 정규화 FE·AI 11-04) · 구현 완료·서버 배포 대기] 저장된 셀러 배치 조정(F-CFM-15). null = 셀러 조정 없음(정규화 — blockPatch 「블록 배치」). 원본 `bbox`는 바뀌지 않는다. 적용 박스·배율은 /preview `renderInput`에서 읽는다. */
             layoutAdjust?: components["schemas"]["LayoutAdjust"] | null;
-            /** @description [PRD v3.5.10 · 합의(FE 11-03 · AI 11-04) · 계약 확정·서버 구현 대기] 현재 입력에 대한 번역문 규칙 검사 상태(confirmReview 「규칙 검사 연결」). 검사 대상이 아니면(라벨·로고·빈 원문·빈 번역문·제외 섹션) null. 서버 구현 전(현행) 응답에는 이 키가 없다. */
+            /** @description [PRD v3.5.10 · 합의(FE 11-03 · AI 11-04) · 구현 완료·서버 배포 대기(기본 꺼짐)] 현재 입력에 대한 번역문 규칙 검사 상태(confirmReview 「규칙 검사 연결」). 검사 대상이 아니면(라벨·로고·빈 원문·빈 번역문·제외 섹션) null. 서버 구현 전(현행) 응답에는 이 키가 없다. */
             check?: components["schemas"]["BlockCheck"] | null;
+            /** @description [합의(FE 12-03) · 구현 완료·서버 배포 대기(기본 꺼짐)] 현재 입력에 대한 번역문 LLM 규제 판정 상태 — 규칙 `check`와 **같은 모양 · 같은 다섯 값, 서로 독립**이다. `inputKey`는 LLM 판정의 의미 입력 키(섹션 문맥 포함 — 같은 섹션의 다른 문장이 바뀌어도 달라진다)이며 규칙 `check.inputKey`와 비교하지 않는다. null = 이 작업의 하류 실행에 LLM 검사가 켜져 있지 않음(운영 활성화 전 — 지금 모든 응답) 또는 검사 대상 밖(규칙 `check`와 같은 대상 정의). **서버는 이 값으로 확정을 막지 않는다** — in_progress · missing · outdated 여도 확정 409 를 내지 않는다(PM 12-02 · 사용자 지시 12-03). 진행 중 [저장하러 가기] 비활성은 FE 화면 정책이다. failed(「⚠ 검사하지 못했습니다」)도 확정을 막지 않는다. failed 는 서버가 그 입력의 LLM 검사 대상으로 정한 블록에만 생긴다 — 실행된 시도는 그 시도에 고정한 대상 블록 중 현재 입력이 같은 블록, 시도 없이 정해지는 실패(아래)는 그 섹션의 현재 검사 대상 블록이다. 실패 · 근거 부족(`undeterminedReason`) · 문맥 부족은 진행 중과 구분되며 확정을 영구히 막지 않는다. 등록 실패는 in_progress 로 남기지 않는다(사용자 지시 12-03): 현재 입력의 LLM 키 · 요청을 만들 수 없으면 시도 없이 failed(`inputKey` null — 키 계산 불가) 또는 failed(현재 키 — 요청 지문 계산 불가), 요청 객체 저장 실패는 실행하지 않은 시도(`taskType: verify` · `errorCode: CHECK_REQUEST_STORE_FAILED` · 재시도 대상 아님)를 남기고 failed 다. 자동 재실행 · 사용자 재시도는 없다 — 같은 입력의 최종 실패는 그대로이고, 번역문 수정 · 섹션 복원처럼 의미 입력이 바뀔 때만 새로 검사한다(`docs/README.md` 7.1 「LLM 검사 실패 · 재시도」). 최신 규칙 신호는 이 상태와 관계없이 `check` 기준으로 그대로 나간다(`ReviewSignal.itemKey` 「LLM 축과의 결합」). */
+            llmCheck?: components["schemas"]["BlockCheck"] | null;
+            /** @description [F-CFM-04 · 사용자 결정 12-08(1.2.0 포함) · PM P2~P6 · FE C2~C5 동의 12-08 · 구현(미병합)] 최초 번역근거 — 이 블록의 **현재 번역문을 만든 번역 시도**에 서버가 공급한 정보(규제 대체 표현 지시 · 용어집). 번역 뒤 검사가 찾은 문제(`signals[]`)와 별개이며 서로 섞지 않는다. null = 아직 번역 전(현재 하류 실행에 이 블록을 채택한 번역 · 실패 기록이 없고 번역문도 없음 — 진행 중 · N3 재진행 직후 포함) 또는 번역 대상이 아닌 블록(라벨 · 로고 · 빈 원문). 번역문은 있는데 그 출처 기록을 찾지 못하면 null 이 아니라 `none` 이다(PM P6). 값의 뜻은 `TranslationBasis.state`. 셀러 편집 · 저장 · 재검사로 바뀌지 않는다. 같은 블록에 새 번역 결과가 **채택**될 때만 그 시도의 근거로 바뀐다 (재번역 요청만으로는 바뀌지 않음 · 부분 재번역에서 보존된 블록은 원래 시도의 근거 유지). N3 에서 다시 진행하면 새 실행 기준이다(이전 실행 근거를 붙이지 않음). CFM-01 목록과 CFM-02 응답이 같은 계산을 쓴다. 서버 반영 전 응답에는 이 키가 없다(FE 는 「—」 — C5). 근거 자료 확인 실패(기록 없음 · 지원하지 않는 옛 형식 · 지문 불일치 · 저장 자료 모양을 해석하지 못함)는 그 블록 · 그 원천의 확인 불가로만 다룬다 — 확인된 항목은 남기고 남는 항목이 없으면 `none`. 다른 블록 값에는 영향이 없다(같은 고정 사전 묶음을 쓰는 블록들은 그 묶음의 지시만 함께 확인 불가). DB 오류 등 근거를 읽지 못한 오류는 `none` 으로 바꾸지 않는다: CFM-01 은 오류 응답, CFM-02 는 저장 전체가 반영되지 않은 오류 응답(번역문 · 수정 기록 · 재렌더 등록 · 멱등 기록이 응답과 한 트랜잭션). CFM-02 의 형식 · 상태 · revision · 배치 검증 오류는 근거 계산과 무관하게 정해진다. A+ 원문 카드는 출처 블록(`AplusTextSlot.sourceBlockIds`)의 이 값(`/blocks` `TextBlock.translationBasis`)을 블록별로 표시한다(칸 단위 합산 없음 — PM 12-08). */
+            translationBasis?: components["schemas"]["TranslationBasis"] | null;
         };
-        /** @description trans1(문자열)·revision(정수) 필수, 정의되지 않은 키는 받지 않는다. revision은 JSON 수 중 정수 값(0과 0.0은 같은 정수 0)이며, false·"0"·0.5처럼 정수 값이 아니면 422 VALIDATION_ERROR. trans1에 숫자를 보내도 422(blockPatch 「저장 공통」 오류 분류). 선택 `layoutAdjust`는 [PRD v3.5.10 · 합의(FE 11-03) · 계약 확정·서버 구현 대기] 블록 배치다(blockPatch 「블록 배치」) — 서버 구현 전(현행)에는 정의되지 않은 키라 422다. **현재 공개안: `trans1`은 필수다** — 배치(`layoutAdjust`)만 바꾸는 요청도 현재 `trans1`을 함께 보낸다(같은 값은 no-op 규칙대로 번역문 변경 없음). 빠지면 422 VALIDATION_ERROR다(blockPatch 예시 `missingTrans1`). 배치 요청의 `trans1` 생략 허용은 후속 협의 항목이다(`docs/README.md` 7.3) — 허용으로 바뀌면 그때 명세를 고친다. */
+        /** @description [F-CFM-04 · 사용자 결정 12-08 · PM P2~P6 · FE C2~C5 동의 12-08 · 구현(미병합)] 최초 번역근거. 원천은 1.2.0 에서 두 가지다(PM P2): 규제 대체 표현 지시 · 용어집(강제 · 참고 용어). 규제 대체 표현 지시와 용어(`termKo` · `termTarget` · `enforcement`)는 **번역 당시 모델에 제공한 정보**이고, 번역문에 실제로 반영됐다는 확인이 아니다(PM P3 — 「적용」으로 표시하지 않는다). AI 가 만든 근거 문장이 아니다. 현지 부적합 판정 사유 · AI 작성 근거 문장은 넣지 않는다. 규제 검사 사유(`signals[]` · `judgmentReason`)와 섞지 않는다. */
+        TranslationBasis: {
+            /**
+             * @description `available` = 번역 결과가 있고 확인된 근거 항목이 **1개 이상**(`items` 가 비지 않음). `none` = 번역 결과가 있지만 근거 항목 0개(대조 · 중복 제거 뒤 0개 포함), 또는 번역문은 있으나 그 근거 기록이 없거나 이 작업 · 블록의 것으로 확인되지 않음(PM P6 — 둘 다 「근거 없음」 · 소급 저장 · 재생성 없음). `not_applicable` = 번역 실패 · 인식 실패(번역 모델이 판독 불가로 실패한 블록)로 번역문이 생성되지 않음(「번역문이 생성되지 않아 번역 근거가 없습니다」 — 실패 블록에 셀러가 직접 입력해도 같다). 항목이 비었다는 이유로 `not_applicable` 을 `none` 으로 바꾸지 않는다(null 인 블록도 마찬가지). 옛 작업(서버 반영 전 번역)에서 원천 일부만 확인되면 **확인된 항목만** 낸다(PM K1 12-08) — 확인하지 못한 항목은 만들지 않고, 별도 부분 표시 상태 · 필드 · 배지는 없다. 확인된 항목이 1개 이상이면 `available`, 0개면 `none` 이다.
+             * @enum {string}
+             */
+            state: "available" | "none" | "not_applicable";
+            /** @description `available` 이면 1개 이상(minItems 1), `none` · `not_applicable` 이면 빈 배열(`[]`). 순서: 규제 대체 표현 지시(`dictionary_alternative`) → 용어집 강제 → 용어집 참고. 각 묶음 안은 블록 원문에서 처음 나온 위치 순(같으면 `itemKey` · 용어 ID 순). 중복 제거는 표시 필드가 **모두 같은 항목만** 하나로 합친다 (내용이 하나라도 다르면 — 예: 같은 사전 ID 의 `sourceText` 가 다름 — 둘 다 남긴다). 모르는 `kind` 는 건너뛴다(원천이 늘면 새 `kind` 를 더한다 — C5). */
+            items: (components["schemas"]["TranslationBasisDictionaryAlternative"] | components["schemas"]["TranslationBasisGlossaryTerm"])[];
+        };
+        /** @description 규제 대체 표현 지시 1건 — N3 채택 판정 중 대체 표현이 있는 금지형(regulated) 규제 판정의 매칭(번역 시도 명세 `supply.instructions`) */
+        TranslationBasisDictionaryAlternative: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "dictionary_alternative";
+            /** @description 규제 사전 항목 ID(`ReviewSignal.itemKey` 와 같은 체계, 예 `RG-008`) */
+            itemKey: string;
+            /** @description 블록 원문에서 걸린 표현(지시 당시 매칭 문자열) */
+            sourceText: string;
+            /** @description 지시한 대체 표현(사전 구분 규칙 #71 로 나눈 순서 그대로) */
+            alternatives: string[];
+            /** @description 사전 사유 — 그 번역 시도가 쓴 고정 사전 묶음의 값(현재 사전 아님). 규제 검사 신호의 `reason` · `judgmentReason` 과 별개 */
+            reason: string | null;
+            /** @description 고정 사전 묶음의 대표 근거(is_primary) 조문 식별자. 없으면 null */
+            basisArticle: string | null;
+            /** @description 고정 사전 묶음의 대표 근거(is_primary)에 적힌 원문 출처 주소 그대로 — 서버가 발급한 단기 서명 URL 이 아니다(`ReviewSignal.evidenceUrl` 과 뜻이 다르다). 외부 주소의 유효성은 서버가 보장하지 않는다. URI 형식 검증을 하지 않은 사전 값이므로 FE 는 http(s) 주소일 때만 링크로 연다. 없으면 null. */
+            evidenceUrl: string | null;
+        };
+        /** @description 용어집 용어 1건 — 그 번역 시도가 이 블록에 공급한 용어(블록 원문 매칭 · 강제 용어 포함 억제 반영) */
+        TranslationBasisGlossaryTerm: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "glossary_term";
+            termKo: string;
+            termTarget: string;
+            /**
+             * @description `enforced` 강제 · `reference` 참고
+             * @enum {string}
+             */
+            enforcement: "enforced" | "reference";
+        };
+        /** @description trans1(문자열)·revision(정수) 필수, 정의되지 않은 키는 받지 않는다. revision은 JSON 수 중 정수 값(0과 0.0은 같은 정수 0)이며, false·"0"·0.5처럼 정수 값이 아니면 422 VALIDATION_ERROR. trans1에 숫자를 보내도 422(blockPatch 「저장 공통」 오류 분류). 선택 `layoutAdjust`는 [PRD v3.5.10 · 합의(FE 11-03) · 구현 완료·서버 배포 대기] 블록 배치다(blockPatch 「블록 배치」). **현재 공개안: `trans1`은 필수다** — 배치(`layoutAdjust`)만 바꾸는 요청도 현재 `trans1`을 함께 보낸다(같은 값은 no-op 규칙대로 번역문 변경 없음). 빠지면 422 VALIDATION_ERROR다(blockPatch 예시 `missingTrans1`). 배치 요청의 `trans1` 생략 허용은 후속 협의 항목이다(`docs/README.md` 7.3) — 허용으로 바뀌면 그때 명세를 고친다. */
         BlockPatch: {
             /** @description 수정 번역문 — 필수(배치만 바꾸는 요청도 현재 값을 보낸다. 생략 허용은 후속 협의) */
             trans1: string;
             /** @description 현재 블록 revision. 불일치 시 409 REVISION_CONFLICT */
             revision: number;
-            /** @description [PRD v3.5.10 · 합의(FE 11-03) · 계약 확정·서버 구현 대기] 셀러 배치 조정. 생략 = 그대로, null = 셀러 조정 전부 해제(적용값 = 원본 bbox·배율 1.0) */
+            /** @description [PRD v3.5.10 · 합의(FE 11-03) · 구현 완료·서버 배포 대기] 셀러 배치 조정. 생략 = 그대로, null = 셀러 조정 전부 해제(적용값 = 원본 bbox·배율 1.0) */
             layoutAdjust?: components["schemas"]["LayoutAdjustPatch"] | null;
         };
-        /** @description [PRD v3.5.10 · 합의(FE 11-03) · 계약 확정·서버 구현 대기] 셀러 조정만 담는다(그 밖의 키는 422). 안쪽 키 생략 = 그 값 유지, 안쪽 키 null = 그 값만 해제, 빈 객체는 422. 서버는 받은 절대값을 저장할 뿐 [+][−]·손잡이·옮기기를 해석하거나 다시 계산하지 않는다(blockPatch 「블록 배치」). */
+        /** @description [PRD v3.5.10 · 합의(FE 11-03) · 구현 완료·서버 배포 대기] 셀러 조정만 담는다(그 밖의 키는 422). 안쪽 키 생략 = 그 값 유지, 안쪽 키 null = 그 값만 해제, 빈 객체는 422. 서버는 받은 절대값을 저장할 뿐 [+][−]·손잡이·옮기기를 해석하거나 다시 계산하지 않는다(blockPatch 「블록 배치」). */
         LayoutAdjustPatch: {
             /** @description 셀러 배치 영역(절대값). null = 박스 조정 해제(원본 bbox). 네 값을 모두 보낸다 */
             box?: components["schemas"]["LayoutBox"] | null;
-            /** @description 기준 글자 크기 대비 **절대 배율**(직전 배율에 곱하지 않는다). null = 배율 해제(적용값 1.0). 상한 없음(PRD J109③). 1.0을 보내면 null과 같은 상태로 저장한다(2차 정규화 — FE 수용·AI 동의 11-04). */
+            /** @description 기준 글자 크기 대비 **절대 배율**(직전 배율에 곱하지 않는다). null = 배율 해제(적용값 1.0). 상한 없음(PRD J109③). 섹션보다 큰 글자도 그리고 넘침으로 판정한다. 렌더러가 예외로 그리지 못하면 저장은 200이고 그 렌더 시도가 failed다(미리보기 `PREVIEW_UNEXPECTED`, 최종 렌더 `RENDER_UNEXPECTED`). 그리기는 끝났는데 글자 픽셀이 섹션 안에 없어도 넘침으로 채택한다(PM 11-09 — 2차는 기존 규칙 유지, 셀러는 N5 미리보기·넘침 표시로 확인. 픽셀 손실 판정은 3차 Q-07). 단 N6 최종 렌더는 다르다(PM 12-01 · 12-02): 경계 실패 처리가 켜져 있을 때 글자가 섹션 촬영 영역 밖으로 잘리면 최종 렌더 실패 `IMAGE_BOUNDARY_EXCEEDED`(재시도 불가 — FIN-01). 미리보기(N5)는 막지 않는다. 1.2.0 서버는 이 실패 처리를 끈다(12-08 임시) — 잘린 결과도 N6 산출물로 채택된다(FIN-01). 글자가 배치 박스만 넘고 섹션 안에 있으면(일반 넘침) N6 도 실패가 아니다. 1.0을 보내면 null과 같은 상태로 저장한다(2차 정규화 — FE 수용·AI 동의 11-04). */
             fontScale?: number | null;
         };
-        /** @description [PRD v3.5.10 · 합의(FE 11-03) · 계약 확정·서버 구현 대기] 섹션 로컬 원본 px(섹션 왼쪽 위 = 0,0). 소수 그대로 저장·반환한다(서버가 자르거나 반올림하지 않는다). 범위 0 ≤ x, 0 ≤ y, w > 0, h > 0, x + w ≤ 섹션 폭, y + h ≤ 섹션 높이 — 허용 오차 없이 십진수로 비교하고, 벗어나면 400(보정하지 않음). */
+        /** @description [PRD v3.5.10 · 합의(FE 11-03) · 구현 완료·서버 배포 대기] 섹션 로컬 원본 px(섹션 왼쪽 위 = 0,0). 소수 그대로 저장·반환한다(서버가 자르거나 반올림하지 않는다). 범위 0 ≤ x, 0 ≤ y, w > 0, h > 0, x + w ≤ 섹션 폭, y + h ≤ 섹션 높이 — 허용 오차 없이 십진수로 비교하고, 벗어나면 400(보정하지 않음). */
         LayoutBox: {
             /** @description 범위(0 이상 등)는 위 설명대로 서버 업무 검증에서 400 — 스키마 형식 오류(422)로 다루지 않는다 */
             x: number;
@@ -2010,19 +2558,19 @@ export interface components {
             w: number;
             h: number;
         };
-        /** @description [PRD v3.5.10 · 합의(FE 11-03 · 정규화 FE·AI 11-04) · 계약 확정·서버 구현 대기] 저장된 셀러 조정(정규화 후). 둘 다 없으면 이 객체 대신 null. */
+        /** @description [PRD v3.5.10 · 합의(FE 11-03 · 정규화 FE·AI 11-04) · 구현 완료·서버 배포 대기] 저장된 셀러 조정(정규화 후). 둘 다 없으면 이 객체 대신 null. */
         LayoutAdjust: {
             /** @description null = 박스 조정 없음(원본 bbox와 같은 값을 보낸 경우도 null로 저장 — 정규화) */
             box: components["schemas"]["LayoutBox"] | null;
             /** @description null = 셀러 배율 없음(적용값 1.0). 1.0을 보낸 경우도 null로 저장(정규화) */
             fontScale: number | null;
         };
-        /** @description [PRD v3.5.10 · 합의(상태 5값·FE 처리 FE 11-03 · inputKey 외부 계약 AI 11-04) · 계약 확정·서버 구현 대기] 서버가 계산한 현재 입력의 규칙 검사 상태. "현재 입력"은 블록 revision이 아니라 검사의 의미 입력으로 판단한다 — 배치·배율만 바뀌면 상태가 바뀌지 않는다. FE 처리는 confirmReview 「규칙 검사 연결」. */
+        /** @description [PRD v3.5.10 · 합의(상태 5값·FE 처리 FE 11-03 · inputKey 외부 계약 AI 11-04) · 구현 완료·서버 배포 대기(기본 꺼짐)] 서버가 계산한 현재 입력의 규칙 검사 상태. "현재 입력"은 블록 revision이 아니라 검사의 의미 입력으로 판단한다 — 배치·배율만 바뀌면 상태가 바뀌지 않는다. FE 처리는 confirmReview 「규칙 검사 연결」. [합의(FE 12-03)] 같은 모양을 LLM 규제 판정 상태 `TextBlock.llmCheck`에도 쓴다 — 아래 설명의 「규칙 검사」를 「LLM 판정」으로 읽되, 확정 거절 · 규칙 전용 실패 종류(용어 공급 · 강제 용어 충돌)는 규칙 `check`에만 해당한다. LLM 쪽 차이는 `TextBlock.llmCheck` 설명이 정한다. */
         BlockCheck: {
-            /** @description 지금 보이는 결과(`signals`·실패)가 어느 검사 입력의 것인지 나타내는 키. 값은 불투명 문자열이다 — FE는 해석하지 않고 같은지만 비교한다. **외부 계약은 확정이다**(불투명 문자열·같은지만 비교·아래 null 조건·배치·배율·저장 revision 제외). 서버 안에서 키를 계산·직렬화하는 방식은 FE 계약에 영향을 주지 않는다. 규칙 검사의 키는 블록 ID·원문·번역문·그 블록에 적용되는 고정 사전·용어집 선별 결과·규칙 버전 등 의미 입력으로 정하며, 배치·배율·저장 revision은 넣지 않는다(AI 11-04). 보일 결과가 없으면(missing, 결과 없는 in_progress) null. outdated면 이전 입력의 키라 현재 입력의 키와 다르다. */
+            /** @description 지금 보이는 결과(`signals`·실패)가 어느 검사 입력의 것인지 나타내는 키. 값은 불투명 문자열이다 — FE는 해석하지 않고 같은지만 비교한다. **외부 계약은 확정이다**(불투명 문자열·같은지만 비교·아래 null 조건·배치·배율·저장 revision 제외). 서버 안에서 키를 계산·직렬화하는 방식은 FE 계약에 영향을 주지 않는다. 규칙 검사의 키는 블록 ID·원문·번역문·그 블록에 적용되는 고정 사전·용어집 선별 결과·규칙 버전 등 의미 입력으로 정하며, 배치·배율·저장 revision은 넣지 않는다(AI 11-04). 보일 결과가 없으면(missing, 결과 없는 in_progress) null. 현재 입력의 키를 계산할 수 없는 failed도 null이다 — 서버가 매번 현재 입력으로 다시 판정한다. outdated면 이전 입력의 키라 현재 입력의 키와 다르다. [PRD v3.5.10 · 구현 완료·서버 배포 대기(기본 꺼짐) · API 권고 — FE 확인 대기] 규칙 검사 신호(`signals`의 `mandatory_term_unapplied`·`prohibited_expression`)는 `state`가 settled일 때만 싣는다. in_progress·outdated의 `inputKey`가 이전 결과의 키여도 그 결과의 검사 신호는 싣지 않는다(「검사 중」·「검사 준비 중」 표시만). failed·missing·검사 대상 밖(null)도 검사 신호가 없다. `translation_failed`·`width_overflow`는 이 상태와 무관하다. [합의(FE 12-01)] 검사 신호가 최신인지는 블록 revision이 아니라 이 `state` · `inputKey`로 판단한다. */
             inputKey?: string | null;
             /**
-             * @description settled = 현재 입력 검사가 정상 종료(결과는 `signals`) / in_progress = 현재 입력 검사가 대기·실행 중 / failed = 현재 입력 검사가 최종 실패(재시도 소진) — 「⚠ 검사하지 못했습니다」, 2차에는 확인 없이 확정을 통과한다 / missing = 현재 입력 검사 기록이 없음(등록 전·취소됨) / outdated = 이전 입력의 결과만 있고 현재 입력 검사가 없음.
+             * @description settled = 현재 입력 검사가 정상 종료(결과는 `signals`) / in_progress = 현재 입력 검사가 대기·실행 중 / failed = 현재 입력 검사가 최종 실패(재시도 소진) — 「⚠ 검사하지 못했습니다」. 서버는 추가 확인을 요구하지 않고 확정을 받는다(FE 화면 확인 정책은 confirmReview 「검사가 최종 실패한 블록」 — PM 12-02). 셀러가 고칠 수 없는 검사 오류도 여기에 든다(PM 11-10): 검사 요청을 구성할 수 없는 현재 입력(섹션 공통 용어 공급 실패 — 시도 없이도 failed), 그 블록만 검사할 수 없는 입력(강제 용어끼리 충돌 · 금지/허용 같은 구간 충돌), AI 보고의 공급 · 입력 · 데이터 오류(`input_invalid` · `bundle_invalid`), 실행 때 사전 묶음 변환 실패, 검사 보고 · 요청 무결성 오류. 실패 보고의 결과는 채택하지 않는다. 범위 — 실행된 시도의 오류는 서버가 그 시도에 고정한 대상 블록 중 현재 입력이 같은 블록(보고의 블록 ID 로 정하지 않는다), 섹션 공통 용어 공급 실패(후보 형식 · ID 불일치 등)는 섹션 단위, 블록 하나의 충돌(강제 용어끼리 충돌 · 금지/허용 같은 구간 충돌)은 그 블록만 failed 다 — 같은 섹션의 다른 블록은 실제로 검사하고, 그 블록 오류가 다른 블록의 상태 · `inputKey`를 바꾸지 않는다. 충돌 블록의 입력(번역문 · 사전 데이터)이 바뀌면 다시 검사 대상이 된다. `inputKey`가 null인 failed는 다른 null과 같은 입력을 뜻하지 않는다 — FE는 `inputKey` 비교로 결과가 같다고 판단하지 않고 받은 상태를 그대로 표시한다. 대응하는 검사 작업(/tasks)이 없으므로 폴링하지 않는다(failed는 원래 폴링 대상이 아니다). 검사 요청 객체를 등록 때 저장하지 못한 입력도 failed다 — 실행하지 않은 검사 작업(`taskType: verify`, `errorCode: CHECK_REQUEST_STORE_FAILED`, 재시도 대상 아님)이 남는다 / missing = 현재 입력 검사 기록이 없음(등록 전·취소됨) / outdated = 이전 입력의 결과만 있고 현재 입력 검사가 없음.
              * @enum {string}
              */
             state: "settled" | "in_progress" | "failed" | "missing" | "outdated";
@@ -2034,6 +2582,204 @@ export interface components {
              * @description [PRD v3.5.10 · 계약 확정(FE 합의)] 항상 포함한다. 숫자 = **이 요청으로 만든** 새 재렌더 task ID — /tasks로 추적하고 done이면 블록·/preview를 재조회한다. null = 이 요청으로 새 task를 만들지 않았다는 뜻일 뿐이다. 변경 없음(no-op)·렌더 완료·저장 실패의 판정 근거로 쓰지 않으며, null이어도 이미 추적 중인 pending/running task는 계속 추적한다. no-op 여부를 알리는 별도 필드는 두지 않는다.
              */
             rerenderTaskId: number | null;
+        };
+        /** @description [A+ · 합의(FE 12-01 D1 · D3 · D4 — 사용자 전달 · FE 원문 미수령) · 구현 완료·서버 배포 대기] 작업의 현재 A+ 결과 판(aplusGet). 결과 판이 없으면(구성 채택 전 · 구성 실패 · 원본 규격 작업) 200 + `resultId: null` · `modules: []` · `omittedPositions: []`(D4). 모듈 표시명은 싣지 않는다 — FE가 작업에 고정된 `spec.json`의 `slots[position].name_ko`로 찾는다(확정 12-01). 원문 · 1차 번역은 기존 `/blocks`에서 슬롯의 `sourceBlockIds`로 이어 본다(`/blocks` 응답은 바뀌지 않는다). */
+        AplusResult: {
+            /**
+             * Format: int64
+             * @description 서버 발급 결과 판 id. 결과 판이 없으면 null
+             */
+            resultId: number | null;
+            /** @description 채울 블록이 없어 모듈을 만들지 않은 구성 자리(PRD F-CH-10) — `position` 오름차순 */
+            omittedPositions: components["schemas"]["AplusOmittedPosition"][];
+            /** @description `displayOrder` 오름차순 — 배열 순서와 `displayOrder`가 같다(D1) */
+            modules: components["schemas"]["AplusModule"][];
+        };
+        AplusOmittedPosition: {
+            /** @description 모듈을 만들지 않은 구성 자리 */
+            position: number;
+            /**
+             * @description [A+ · A9 확정(FE 35ca8f8 구현 · 11-30 합의)] 생략 사유. `no_material` = 채울 블록이 없어 모듈을 만들지 않은 자리(지금 정해진 유일한 사유 — `docs/README.md` 7.9 ①)
+             * @enum {string}
+             */
+            reason: "no_material";
+        };
+        AplusModule: {
+            /**
+             * Format: int64
+             * @description 서버 발급. 같은 결과 판 안에서 유지(반전이 바뀌어도 · 제외 · 복원해도)
+             */
+            moduleId: number;
+            /**
+             * @description [A+ · FE 12-03 구조 동의 · 구현 완료·서버 배포 대기] 셀러 모듈 제외 여부(aplusModulePatch). `state` · 렌더 상태와 분리된 값이다. 제외 모듈도 이 목록에 남고 문구 · 편집값 · 이미지 · 배치값을 그대로 보존한다. 만들지 않은 자리(`omittedPositions`)와 다르다.
+             * @enum {string}
+             */
+            bucket: "include" | "exclude";
+            /** @description [A+ · 12-03] 모듈 제외 · 복원 전용 revision(0부터 · 실제 bucket 변경에만 +1). 텍스트 슬롯 revision과 독립이다 */
+            revision: number;
+            /** @description 구성 자리(표시 · 매핑용, 식별자 아님). Module 번호와 분리한다 */
+            position: number;
+            /** @description Module 번호(D1) = 만든 모듈만 `position` 오름차순으로 1부터. 셀러가 제외한 모듈(`bucket: exclude`)도 응답에 남고 번호는 그대로다 (aplusModulePatch). 생략된 자리는 `omittedPositions`에 따로 있다. */
+            displayOrder: number;
+            /**
+             * @description [A+ · A9 확정(FE 35ca8f8 구현 · PM 11-27 4-1)] 모듈 상태. `error` = 칸 규칙 위반 모듈(자동으로 빼지 않고 N5 에 보인다), 그 밖 `ok`. 셀러 제외는 `state`가 아니라 `bucket`이다
+             * @enum {string}
+             */
+            state: "ok" | "error";
+            /** @description AI 규격 템플릿 식별자 그대로(`1A`~`7B`) */
+            template: string;
+            /** @description AI 규격 배치 이름 그대로 */
+            layout: string;
+            /** @description AI 규격 변형(예 4B `before_after`) 그대로. 없으면 null */
+            mode: string | null;
+            /** @description 좌우 반전 — 배치만 반전하고 이미지는 반전하지 않는다 */
+            mirror: boolean;
+            /** @description `order` 오름차순 — 배열 순서와 `order`가 같다(D2) */
+            texts: components["schemas"]["AplusTextSlot"][];
+            /** @description [A+ · ③ A11 합의(12-04 BE 최종 제안 · FE 동의 12-05)] 이미지 칸 — 그 모듈의 저장된 이미지 칸을 모두 낸다(제외 모듈 `bucket: exclude` 포함 · 서버는 그 밖에 거르지 않음). FE 디자인이 그리지 않는 칸은 FE 가 무시한다. 레이아웃이 허용하지 않는 칸은 AI 구성 단계에서 거절돼 저장되지 않는다. 생략된 자리(`omittedPositions`)에는 모듈도 칸도 없다. */
+            images: {
+                /**
+                 * Format: int64
+                 * @description 서버 발급 id
+                 */
+                imageSlotId: number;
+                /** @description 규격 칸 경로(예 `image` · `items[0].image`) */
+                fieldPath: string;
+                /** @description 실제로 쓰는 이미지 파일 하나의 서명 다운로드 주소(다른 이미지 URL 과 같은 만료 — 5분). 누끼 성공(`cutout: done`) 칸은 누끼 파일, 그 밖(`none` · `failed`)은 서버가 자른 크롭 파일. 측정 · 최종 렌더가 쓰는 파일과 같다. */
+                url: string;
+                /** @description `url` 파일의 실제 픽셀 너비 */
+                width: number;
+                /** @description `url` 파일의 실제 픽셀 높이 */
+                height: number;
+                /**
+                 * @description 칸마다 AI 가 고른 맞춤 그대로 — 서버 기본값 · 셀러 변경 경로가 없어 실제 적용값이다(`appliedFit` 없음)
+                 * @enum {string}
+                 */
+                aiFit: "contain" | "cover";
+                /**
+                 * @description `none` = 누끼를 요청하지 않은 칸(크롭) · `done` = 누끼 성공(누끼 파일) · `failed` = 요청했지만 실패(크롭 — 칸별 대체). 누끼 파일의 실제 크기가 누끼 결과 크기와 다르면 저장할 때 `failed` 로 둔다(크기 보장). 실패 원인은 공개하지 않는다.
+                 * @enum {string}
+                 */
+                cutout: "none" | "done" | "failed";
+            }[];
+            /** @description [A+ · 5A 최소 연결안(12-04 BE 제안 · FE 12-05 c1e1382 구현 · 사용자 지시 12-05)] 반복 항목 목록. 항목이 있는 템플릿은 모든 항목을 `itemIndex` 오름차순으로 싣는다 — 글 칸 · 이미지 칸이 없는 항목(5A 색만 있는 항목)도 여기서 존재를 알 수 있고, 사진만 있는 항목도 빠지지 않는다. 항목이 없는 템플릿은 `[]`. 읽기 전용(셀러 색 편집 없음). 서버 내부 렌더 · 측정 요청도 같은 목록을 쓴다. */
+            items: {
+                /** @description AI 출력 items 배열의 0부터 세는 순서 — 텍스트 · 이미지 칸의 `itemIndex` 와 같은 값 */
+                itemIndex: number;
+                /** @description AI 가 낸 항목 색 그대로(5A 스와치). null = 색 없음 — 서버는 색을 만들거나 고치지 않는다 */
+                color: string | null;
+            }[];
+            /** @description [A+ · ③ A11 합의(12-04 BE 최종 제안 · FE 동의 12-05)] 모듈 측정 상태. `attempt` 와 `result` · `isCurrent` 는 서로 대신하지 않는다 — 진행 · 실패는 `attempt`, 현재 입력에 맞는 채택 결과가 있는지는 `result` · `isCurrent` 로 본다. 새 시도가 진행 중 · 실패 · 채택 불가라는 것만으로 기존 채택 결과가 무효가 되지 않는다. 서버는 조회 때 계산할 뿐 알려 주지 않는다 — `attempt.status` 가 pending · running 인 동안 aplusGet 을 다시 부르고(FE 2초 간격) 끝나면 멈추는 것은 FE 동작이다. 겹침 판정 필드는 없다(원본 판정 이름이 정해진 뒤). */
+            render: {
+                /** @description 모듈의 현재 렌더 입력 지문(섹션 `inputFingerprint` 와 같은 SHA-256 소문자 64자). 이미지 URL · `bucket` 은 넣지 않는다 — 제외 · 복원은 지문을 바꾸지 않는다. null = 비교할 수 없음(작업 판 고정 · 렌더 환경이 없을 때 등). */
+                inputFingerprint: string | null;
+                /** @description 가장 최근 측정 시도. null = 시도 없음(취소된 시도 · N4 자동 조판 시도는 내지 않는다) */
+                attempt: {
+                    status: components["schemas"]["RenderStatus"];
+                    /** @description 그 시도의 입력 지문 */
+                    inputFingerprint: string;
+                } | null;
+                /** @description 서버가 채택한 측정 결과 중 마지막 것. null = 채택 결과 없음 */
+                result: {
+                    /** @description 이 결과를 만든 입력의 지문 */
+                    inputFingerprint: string;
+                    /** @description textSlotId(문자열) → 글자 넘침. 모양 · 규칙은 `PreviewRenderResult.overflow` 와 같다 — `isCurrent` 가 true 일 때만 값을 싣고 false 면 null. 판정할 수 없는 칸(판정 상자가 없는 쌓는 글 칸 · 빈 칸 등)은 false 로 채우지 않고 키를 싣지 않는다. 내부 진단값이다 — N5 에서 셀러에게 표시하지 않고, 이미지 경계 이탈(N6 `IMAGE_BOUNDARY_EXCEEDED`)이 아니며, 단독으로 확정을 막지 않는다. */
+                    overflow: {
+                        [key: string]: boolean;
+                    } | null;
+                } | null;
+                /** @description `inputFingerprint` ≠ null ∧ `result` ≠ null ∧ `result.inputFingerprint` == `inputFingerprint` 일 때만 true(서버 계산) */
+                isCurrent: boolean;
+            };
+        };
+        /** @description [A+ · 합의(FE 12-01 D2 · D3 · `autoAdjust` FE 12-04)] 텍스트 슬롯 — 편집 · 저장 · 배치 조정의 단위. 유형명 필드는 넣지 않는다(확정) */
+        AplusTextSlot: {
+            /**
+             * Format: int64
+             * @description 서버 발급. 저장(aplusTextSlotPatch)은 이 id로만 지목한다
+             */
+            textSlotId: number;
+            /** @description AI 규격 칸 이름(`label` · `headline` · `subheadline` · `body` · 반복 항목의 `title` · `body` …) */
+            field: string;
+            /** @description 반복 항목 순번 — `fieldPath`의 `items[i]`의 i(0부터). 반복 항목이 아니면 null */
+            itemIndex: number | null;
+            /** @description 표시 · 매핑용 경로(예 `headline` · `items[2].title`) — 식별자가 아니다 */
+            fieldPath: string;
+            /** @description 모듈 안 표시 순서(1부터 — D2). 기본 순서 `label` → `headline` → `subheadline` → `body` → 반복 항목(순번 차례로 `title` · `body`). 템플릿별 예외 목록은 미합의(③) — 정해지기 전까지 기본 순서다. */
+            order: number;
+            /** @description 현재 슬롯 문구. 비운 채 저장할 수 있다(확정은 막힌다 — PM 11-27 A-1) */
+            text: string;
+            /**
+             * @description [A+ · A9 확정(FE 35ca8f8 구현 · AI-38)] 최초 문구 출처. `compressed` = 채택된 압축 결과로 바뀐 칸만, 나머지(압축 대상 아님 · 유지 · 압축 실패 포함) `composed`
+             * @enum {string}
+             */
+            textOrigin: "composed" | "compressed";
+            /** @description 슬롯에 들어간 원문 블록 id(순서 유지). 블록 출처가 없는 칸(예 `label`)은 빈 배열 */
+            sourceBlockIds: number[];
+            /** @description 슬롯 낙관적 잠금 버전(블록 revision과 별개) */
+            revision: number;
+            /** @description [FE 12-02] A+ 「사용자수정」 표시 — FE는 이 값으로 표시하고 `sourceBlockIds`로 원문 블록을 잇는다(원본 블록 `blockStatus`는 쓰지 않는다). 지금 동작: 문구가 실제로 바뀐 저장에서 true가 되고, 배치만 바꾼 저장은 바꾸지 않는다. 실제 문구 수정 이력이라 한 번 true면 원래 문구로 되돌리거나 배치를 해제해도 true다([FE 12-03] `docs/README.md` 7.9 ③ A12). */
+            edited: boolean;
+            /** @description 저장된 셀러 배치 조정. null = 셀러 조정 없음(적용값 = 항목별 `autoAdjust`, 없으면 템플릿 기본 글 영역 — FE 렌더러가 계산) */
+            layoutAdjust: components["schemas"]["AplusLayoutAdjust"] | null;
+            /** @description [A+ · 합의(FE 12-04) · 구현(미병합)] 자동 조판 결과(AI `system` 저장값). 셀러 값(`layoutAdjust`)과 섞지 않는다. null = 자동 조판값 없음 (조판 전 · 조판 호출 실패로 기본 배치 · 조정 불필요). 적용값 = `box` · `fontScale` 각각 `layoutAdjust` → `autoAdjust` → 템플릿 기본 순서 (셀러 배율은 자동 배율을 대신한다 — 곱하지 않음). 결과 판 채택 뒤 N4 자동 조판(모듈마다 한 번)이 끝나야 채워지고, 판 고정 디자인 · 렌더러가 없는 작업이면 조판을 부르지 않아 늘 null이다. */
+            autoAdjust: components["schemas"]["AplusAutoAdjust"] | null;
+            /** @description 블록과 같은 `BlockCheck`(상태 5값 · `inputKey` 불투명). 출처 블록의 검사만으로 `settled`로 두지 않는다(FE 동의 12-01). [A+ · 기준 AI 회신(12-05) · 구현(미병합)] 칸 자체의 규칙 검사 상태(검사 단위 = 칸 · 출처 없는 칸도 규제 검사 대상 · 출처 1개 칸은 재검사와 같은 핵심 규칙). 판정은 원본 블록과 같은 함수다 — 문구 저장 직후 `in_progress`, 최신 입력의 결과가 채택되면 `settled`, 이전 입력의 결과만 있으면 `outdated`, 검사가 최종 실패하면 `failed`(용어를 받지 못함 등 — 통과로 바꾸지 않음), 아무 결과도 없으면 `missing`. `inputKey`는 문구 · 출처 · 고정 공급의 열쇠다(배치 · 배율 · `revision`은 들지 않는다 — 배치만 바꾸면 상태가 그대로). 규칙 검사가 비활성인 실행이면 null(원본 블록과 같은 스위치). 재검사 대상: 결과 판 생성 때 모든 칸, 문구 저장 뒤에는 그 모듈에서 현재 입력의 결과(settled · 최종 failed)가 없는 칸만 — 다른 칸의 결과는 그대로 쓰고, 같은 문구 저장 · 배치만 저장 · 모듈 제외 · 복원은 다시 검사하지 않는다. 문구를 이전 값으로 되돌리면 그때의 결과가 다시 `settled`다. 확정과의 관계(③ S · Q-S-1 — FE c1e1382 회신 · 구현 완료·서버 배포 대기): 포함 모듈 칸이 `in_progress` · `missing` · `outdated`면 원본과 같은 409 INVALID_STATE `details.reason: check_not_settled`로 거절한다. `details.blocks` · `registeredBlockIds`는 원본 블록 id 자리라 칸 id를 넣지 않는다 — 칸만 걸리면 둘 다 빈 배열이고, FE는 A+ 결과를 다시 조회해 칸 `check.state`로 본다. `missing` · `outdated` 칸의 모듈은 그 확정 요청이 검사를 등록한다 (문구 저장 뒤 재검사와 같은 대상). 검사 최종 실패(`failed`)만으로는 막지 않는다(원본과 같음). 제외 모듈 칸 · 모듈 측정 상태는 보지 않는다. */
+            check: components["schemas"]["BlockCheck"] | null;
+            /** @description 원본 블록 신호와 같은 모양 · 같은 이름(`ReviewSignal` — 원본 신호 계약이 바뀌면 함께 바뀐다, FE 동의 12-01). 슬롯의 유효 검사 신호만 싣고, 출처 블록의 참고 신호는 섞지 않는다. `check.state`가 `settled`일 때만 싣는다(그 밖에는 빈 배열 — 원본 블록과 같은 함수). 위치(`locations`)는 그 칸 문구 기준 UTF-16이고, 강제 용어는 슬롯 영어 문구 전체에서 찾는다(AI 회신 12-05). 신호마다 출처 블록 키를 더하지 않는다. */
+            signals: components["schemas"]["ReviewSignal"][];
+        };
+        /** @description [A+ · 좌표계 합의(FE 12-01)] 모듈 캔버스 970×300 px(왼쪽 위 = 0,0). 소수 그대로 저장 · 반환한다. 범위 0 ≤ x, 0 ≤ y, w > 0, h > 0, x + w ≤ 970, y + h ≤ 300 — 허용 오차 없이 십진수로 비교하고, 벗어나면 400(보정하지 않음 — FE 동의 12-02). 검사 대상은 요청을 저장값과 합성한 **최종 셀러 상자**다(aplusTextSlotPatch 7단계). */
+        AplusLayoutBox: {
+            x: number;
+            y: number;
+            w: number;
+            h: number;
+        };
+        /** @description 저장된 셀러 조정. 둘 다 없으면 이 객체 대신 null */
+        AplusLayoutAdjust: {
+            box: components["schemas"]["AplusLayoutBox"] | null;
+            /** @description null = 셀러 배율 없음. 1.0 = 셀러가 명시한 원래 크기(C-1 A+ 한정 — 자동 배율보다 우선) */
+            fontScale: number | null;
+        };
+        /** @description [A+ · 합의(FE 12-04) · 구현(미병합)] 자동 조판 결과. 블록 `AutoAdjust`와 같은 키(`fontScale` · `lineBreakApplied`)에 A+만 `box`를 더한다. 저장값(`layout_bbox` · `font_scale` · `line_break_applied`)을 응답 키로 바꿔 싣는다(저장값 불변). */
+        AplusAutoAdjust: {
+            /** @description 자동 조판 글 상자(모듈 캔버스). null = 자동 상자 없음 */
+            box: components["schemas"]["AplusLayoutBox"] | null;
+            /** @description 자동 배율(기준 글자 크기 대비 절대 배율). null = 자동 배율 없음 */
+            fontScale: number | null;
+            /** @description 자동 줄바꿈 적용. true면 그릴 문구 = 저장 문구의 명시적 개행(`\r\n` · `\r` · `\n` · U+2028 · U+2029) 하나와 그 바로 앞뒤 일반 공백(U+0020) · 탭을 공백 하나로 바꾼 문구(그 밖의 문자 · NBSP · 앞뒤 공백 그대로 — AI `collapse_breaks`). 저장 문구(`text`)는 바꾸지 않는다. 셀러가 문구를 고치면 false가 된다(AI-16 — 자동 조판을 다시 부르지 않음 · 상자 · 배율은 유지). */
+            lineBreakApplied: boolean;
+        };
+        /** @description [A+ · 합의(FE 12-01 D6)] 셀러 조정만. 생략 · null 의미와 요청 형식(422)은 블록 배치(blockPatch 「블록 배치」 · `LayoutAdjustPatch`)와 같다 — 안쪽 키 생략 = 유지, 안쪽 null = 그 값만 해제, 빈 객체 · 정의되지 않은 키 · `fontScale` ≤ 0 은 422. 좌표만 모듈 캔버스(`AplusLayoutBox`)다. 정규화 없음 — [C-1 A+ 한정 · 합의(FE 12-04) · 구현(미병합)] `fontScale: 1.0`은 null로 바꾸지 않고 셀러 값으로 저장한다(원래 크기 고정 — 자동 배율보다 우선). 서버는 템플릿 기본 글 영역을 모르므로 **기본 영역과 같은 `box`도 null로 바꾸지 않는다**(D6). 원본 블록(`LayoutAdjustPatch`)의 현행 2차 정규화(1.0 → null)는 그대로다. */
+        AplusLayoutAdjustPatch: {
+            box?: components["schemas"]["AplusLayoutBox"] | null;
+            /** @description 기준 글자 크기 대비 절대 배율. 상한 없음 */
+            fontScale?: number | null;
+        };
+        /** @description [A+ · 합의(FE 12-01 D5)] 바꾼 필드만 싣는다(`text` · `layoutAdjust`). `revision`은 필수(정수 값 — blockPatch 와 같은 판단). 정의되지 않은 키(대상 지목용 `fieldPath` · `field` 등 포함)는 422. `text` null · 숫자는 422. `text` · `layoutAdjust`를 둘 다 생략하면(`revision`만) 422(바꿀 필드 없음 — FE 동의 12-02). */
+        AplusTextSlotPatch: {
+            /** @description 새 슬롯 문구(빈 문자열 허용) */
+            text?: string;
+            /** @description 현재 슬롯 revision. 다르면 409 REVISION_CONFLICT */
+            revision: number;
+            /** @description 생략 = 그대로, null = 셀러 조정 전부 해제 */
+            layoutAdjust?: components["schemas"]["AplusLayoutAdjustPatch"] | null;
+        };
+        AplusTextSlotPatchResponse: {
+            textSlot: components["schemas"]["AplusTextSlot"];
+            /**
+             * Format: int64
+             * @description 뜻은 `BlockPatchResponse.rerenderTaskId`와 같다(이 요청으로 만든 재판정 task id, 아니면 null). 모듈 재판정 렌더 시도(③ O4)가 연결되지 않아 지금 서버는 늘 null이다.
+             */
+            rerenderTaskId: number | null;
+        };
+        /** @description [A+ · FE 12-03 구조 동의 · 세부 BE 확정 12-03] 모듈 제외 · 복원. 둘 다 필수이고 정의되지 않은 키는 422. `revision`은 정수 값(블록 · 슬롯과 같은 판단 — 0 · 0.0 같음, false · "0" · 0.5 · null 은 422). */
+        AplusModulePatch: {
+            /** @enum {string} */
+            action: "exclude" | "restore";
+            /** @description 지금 모듈 `revision`(aplusGet `modules[].revision`) */
+            revision: number;
         };
         /**
          * @description 다폭 대응 검수 프리뷰 (계산값·미저장). scale=previewWidth/maxOriginalWidth · align=left. 요청 파라미터는 jobId뿐(폭 파라미터 없음). 리사이즈 시 재요청하지 않고 FE가 `transform: scale(표시폭/previewWidth)`로 축소한다(10차 #B — 리사이즈는 재조회 계기가 아니다). 재조회 계기 = 구성 변경(SEC-03·CFM-02) · 추적 중인 task(저장 응답 `rerenderTaskId`·`render.attempt.taskId`) 완료 · reviewPreview 렌더 판정 d·e의 한 번 재조회 · g의 제한 재조회(5초 간격 최대 12회) · 화면 재진입·사용자 새로고침. 렌더 입력·지문·시도/결과 필드 규칙은 reviewPreview 설명 「렌더 입력과 시도·결과」.
@@ -2086,11 +2832,11 @@ export interface components {
                 revision: number;
             }[];
         };
-        /** @description [PRD v3.5.10 · 계약 확정(FE 11-05) · 구현 완료·서버 배포 대기] 지금 서버가 미리보기를 그리는 렌더러. FE는 두 값을 파싱하지 않고 같은지만 본다. **현행 서버는 Pillow 조판**(`pillow-typeset/…`)이며 공통 렌더 번들(HTML/CSS)을 쓰지 않는다 — `bundleId = null`. Pillow 조판은 자간(`style.letterSpacingEm`)을 적용하지 않고 행간은 비율 1.2를 쓴다. 그래서 `renderInput`을 FE 공통 렌더 코드로 그린 로컬 미리보기는 서버 이미지와 다를 수 있다 — 넘침·최신 판정은 서버 값(`render.result.overflow`·`render.isCurrent`)만 쓴다. **FE·서버 렌더 일치는 아직 아니다**: 서버 HTML/Playwright 공통 렌더 연결(번들 반입·측정 규칙 버전)은 2차 의존 작업으로 남아 있고, 연결되면 `rendererId`가 바뀌고 `bundleId`가 생긴다. */
+        /** @description [PRD v3.5.10 · 계약 확정(FE 11-05) · 구현 완료·서버 배포 대기] 지금 서버가 미리보기를 그리는 렌더러. FE는 두 값을 파싱하지 않고 같은지만 본다. **[fix/n6-html-renderer · 서버 배포 대기] 서버는 FE 내부 렌더 경로(N5와 같은 HTML/CSS 조판 · 측정 엔진)를 서버 Chromium으로 열어 그린다**(`html-typeset/…`). 서버가 그리는 블록 입력은 이 응답의 `renderInput` 블록과 같은 함수로 만든 같은 값이다(style 8키 · 박스 · 글) — 자간 · 행간 · 줄바꿈이 N5와 같다. 서버 넘침 판정은 FE 측정 엔진 결과(배치된 글리프 ink 경계가 배치 영역을 가로·세로로 넘는지, 경계와 같으면 정상 — 계약 6.2 D-01 · D-02)이고, 넘침·최신 판정은 서버 값(`render.result.overflow`·`render.isCurrent`)만 쓴다. 렌더러가 바뀌면 전환 전 고정 입력의 결과는 최신이 아니다. 이전 값: `pillow-typeset/3+pillow-12.3.0`(Pillow 근사 · 자간 미적용 · 공백 단위 줄바꿈, `bundleId = null`). */
         PreviewRenderer: {
-            /** @description 서버 렌더·측정 실행 환경 식별자. 현행 값은 `pillow-typeset/2+pillow-<Pillow 버전>` 문자열 그대로다. FE는 파싱하지 않고 같은지 비교(`render.result.rendererId`)와 진단에만 쓴다(FE 11-05). */
+            /** @description 서버 렌더·측정 실행 환경 식별자 `html-typeset/<규칙판>+chromium-<Chromium 전체 버전>`(예 `html-typeset/2+chromium-159.0.8154.6`, 계약 6.7 · FE·AI 합의 11-21). 규칙판은 서버 고정본 글꼴·글꼴 힌팅·내부 경로 입출력 형식·넘침·줄 수 변환·글자 크기 대조 규칙·출력 배율 중 하나가 바뀌면 올린다. FE는 파싱하지 않고 같은지 비교(`render.result.rendererId`)와 진단에만 쓴다(FE 11-05). */
             rendererId: string;
-            /** @description 공통 렌더 번들 식별자 — 서버가 공통 번들을 쓰지 않는 렌더러(현행 Pillow)면 null */
+            /** @description 서버가 그릴 때 여는 FE 빌드 식별자 `fe-<FE 전체 SHA 40자>`(계약 6.7 · FE·AI 합의 11-21). 렌더 고정 입력에 들어가므로 바뀌면 `inputFingerprint`가 바뀌고 이전 결과는 `isCurrent = false`다. 서버에 FE revision 설정이 없거나 전체 SHA 40자가 아니면 null(그때 서버 렌더는 실패한다). FE는 파싱하지 않고 같은지만 본다 */
             bundleId: string | null;
         };
         /** @description [PRD v3.5.10 · 계약 확정(FE 11-05) · 구현 완료·서버 배포 대기] 공통 렌더 입력(섹션 단위, 서버 저장값 기준). FE는 그대로 공통 렌더 코드에 넘기고, 저장 전 편집값(번역문·박스·배율)만 로컬에서 바꿔 넣는다. 폰트 목록(파일 해시)은 번들 합의 뒤 추가한다. */
@@ -2142,7 +2888,7 @@ export interface components {
                 fontWeight: number;
                 /** @description 기준 글자 크기(배율 적용 전, 섹션 원본 px) — 측정값 또는 역할 기본값 */
                 fontSizePx: number;
-                /** @description 적용 배율. 셀러 배율 저장 전이라 현재는 항상 1.0 */
+                /** @description 적용 배율 — 셀러 배율(`layoutAdjust.fontScale`), 없으면 1.0 */
                 fontScale: number;
                 /** @description 글자색 — 대문자 '#RRGGBB'(FE 11-05 확정). 서버는 ⑦ 측정값·역할 기본값을 이 형식으로 검증하고, 소문자 등 형식 밖 측정값은 고치지 않고 `inputError` STYLE_RESULT_INVALID로 낸다 */
                 fontColor: string;
@@ -2171,7 +2917,7 @@ export interface components {
             /** @description 서버 계산 `result != null && result.inputFingerprint == inputFingerprint`(같은 응답 안). 조회 시점 서버 입력 기준이며 FE의 미저장 편집과 같다는 뜻이 아니다. */
             isCurrent: boolean;
         };
-        /** @description [PRD v3.5.10 · 계약 확정(FE 11-05) · 구현 완료·서버 배포 대기] 섹션의 현재 미리보기 시도 */
+        /** @description [PRD v3.5.10 · 계약 확정(FE 11-05) · 구현 완료·서버 배포 대기] 섹션의 현재 미리보기 시도. `inputFingerprint` · `pendingBlockIds`는 미리보기 갱신 실패 보완(FE 11-21 「두 필드로 충분」 · 구현 완료·서버 배포 대기)이다. `inputFingerprint`는 시도를 만들 때 저장한 고정 입력 지문을 그대로 내고(아래 입력 오류 기록 시도는 null), `pendingBlockIds`는 조회 때마다 서버에 저장된 시도 입력으로 다시 계산한다 — 새로고침 · 같은 섹션 여러 블록 저장 · 시도 대체 · 재시도 뒤에도 같은 기준으로 나온다. */
         PreviewRenderAttempt: {
             /**
              * Format: int64
@@ -2183,6 +2929,10 @@ export interface components {
             errorCode: string | null;
             /** @description failed이고 true면 POST /jobs/{jobId}/tasks/{taskId}/retry 로 다시 시도할 수 있다(/tasks의 retryable과 같은 판정) */
             retryable: boolean;
+            /** @description 이 시도의 고정 입력 지문(섹션 `inputFingerprint`와 같은 계산). 섹션 `inputFingerprint`와 같으면 지금 서버 입력에 대한 시도다 (실패면 「지금 입력의 미리보기를 만들지 못함」). 다르면 그 뒤 입력이 또 바뀌었다. 지문 기록이 없는 이전 방식 시도는 null. 렌더 입력을 만들 수 없어 실패로 기록한 시도(`errorCode: RENDER_INPUT_INVALID` — 실행하지 않은 입력 오류 기록, README 7.2 ②)도 null이다 — 이 시도에는 렌더 입력이 없어 섹션 `inputFingerprint`와 비교할 값이 없다. 기록 시점에는 섹션도 보통 `inputError` 값 · `inputFingerprint` null이다 (그 뒤 N5 번역 재시도 중이면 섹션은 「입력 준비 중」, 스타일 기본값 미승인이면 `inputError`가 STYLE_DEFAULTS_UNAPPROVED일 수 있다 — 섹션 값은 섹션 규칙대로). null은 「이 시도 자체가 입력 오류 기록」이라는 뜻일 뿐이며, 다른 시도(이전 정상 시도 · 입력을 고친 뒤의 새 시도)의 값이나 `render.result` · `isCurrent`에는 영향이 없다. */
+            inputFingerprint: string | null;
+            /** @description 이 시도의 입력 중 지금 보이는 결과(`render.result`)에 반영되지 않은 블록 — **결과에 반영되지 못한 변경 블록이며 실패 원인 블록이 아니다.** 블록 입력(revision · 글 · 박스 · 스타일 · 배율)이 결과와 다른 블록, 이 시도 입력에만 있는 블록, 결과에는 있었지만 이 시도 입력에서 빠진 블록(번역 지움 · 제외 등)을 블록 ID 오름차순으로 낸다. `render.result`가 null이면 이 시도 입력의 렌더 대상 블록 전체. 이 시도가 보이는 결과 자체면 빈 배열. 블록 입력은 같고 렌더러 · FE 빌드 · 배경만 바뀐 시도는 빈 배열 — 블록에 표시할 근거가 없으므로 섹션 단위로만 안내한다. 시도나 결과의 블록 입력 기록을 읽을 수 없으면(이전 방식 데이터) null — 서버가 추측하지 않는다. 입력 오류 기록 시도(`RENDER_INPUT_INVALID`, 위 `inputFingerprint` 참고)도 블록 입력 기록이 없어 null이다 — 섹션 `inputError`가 RENDER_INPUT_INVALID이면 대상 블록은 그 `blockIds`로 본다. 예: 블록 101 · 102를 차례로 저장한 뒤 미리보기가 실패하면 `status: failed` · `pendingBlockIds: [101, 102]`이고, 이전 결과 이미지는 그대로 보인다. */
+            pendingBlockIds: number[] | null;
         };
         /** @description [PRD v3.5.10 · 계약 확정(FE 11-05) · 구현 완료·서버 배포 대기] 지금 표시하는 이미지를 만든 채택 결과 */
         PreviewRenderResult: {
@@ -2211,14 +2961,16 @@ export interface components {
          *       번역 재시도가 그 블록을 채우거나 셀러가 번역문을 저장하면(빈 문자열 저장 포함) 사라진다 — 처리 실패이며, 셀러가 일부러 비운 빈 번역문과 다르다.
          *       재시도가 다시 실패하면 같은 블록에 같은 코드가 새 실패로 다시 나온다 — 코드만으로는 과거 확인이 어느 실패에 대한 것인지 구분할 수 없다.
          *
-         *     - **확인 기준 `taskId` — 합의(FE 11-04) · 계약 확정·서버 구현 대기**: 확인 항목에 화면이 본 `ReviewSignal.taskId`(실패 번역 시도)를 함께 보낸다. 선택 필드다.
+         *     - **확인 기준 `taskId` — 합의(FE 11-04) · 구현 완료·서버 배포 대기**: 확인 항목에 화면이 본 `ReviewSignal.taskId`(실패 번역 시도)를 함께 보낸다. 선택 필드다.
          *       값이 있으면 서버는 그 경고가 지금도 유효한지(현재 미해결 집합에 있는지)와 `taskId`가 지금 그 블록을 실패시킨 현재 번역 시도인지를 함께 검증하고,
          *       시도가 다르면 409 INVALID_STATE `details.reason: acknowledgement_outdated`(`details.warnings` = 서버 집합). 값이 없으면 지금처럼 `{blockId, code}`로 판정한다.
          *       필수로 바꾸는 시점은 미결이다(FE 적용 확인 뒤 배포 일정으로 정한다).
          *
          *     - 블록 하나에 같은 코드의 경고가 여럿이어도 블록·코드 단위로 한 번 확인한다 — 현행.
          *     - 확인한 목록은 감사 로그에 블록 ID·코드·확인 기준(`taskId`)·revision으로 남긴다(PM C3) — 계약 확정·서버 구현 대기.
-         *     - 집합이 다르면 409 INVALID_STATE(`details.warnings` = 서버 집합) — 현행. 여기에 `details.reason: acknowledgement_mismatch`를 붙이는 것은 계약 확정·서버 구현 대기.
+         *       기록 대상은 이 요청의 필수 확인(`translation_failed`)뿐이다. 12월 규칙 · LLM 경고와 검사 실패의 확인은 FE 화면에서만 하며 서버에 기록하지 않는다(PM 12-02 — confirmReview 「검사가 최종 실패한 블록」).
+         *
+         *     - 집합이 다르면 409 INVALID_STATE(`details.warnings` = 서버 집합) — 현행. 여기에 `details.reason: acknowledgement_mismatch`를 붙이는 것은 구현 완료·서버 배포 대기.
          */
         ConfirmRequest: {
             acknowledgedWarnings?: {
@@ -2227,7 +2979,7 @@ export interface components {
                 code?: components["schemas"]["SignalCode"];
                 /**
                  * Format: int64
-                 * @description [PRD v3.5.10 · 합의(FE 11-04) · 계약 확정·서버 구현 대기] translation_failed 확인의 기준 — 화면이 본 실패 번역 시도(`ReviewSignal.taskId`). 선택 필드(필수화 시점 미결). 지금 그 블록을 실패시킨 현재 번역 시도와 다르면 409 acknowledgement_outdated
+                 * @description [PRD v3.5.10 · 합의(FE 11-04) · 구현 완료·서버 배포 대기] translation_failed 확인의 기준 — 화면이 본 실패 번역 시도(`ReviewSignal.taskId`). 선택 필드(필수화 시점 미결). 지금 그 블록을 실패시킨 현재 번역 시도와 다르면 409 acknowledgement_outdated
                  */
                 taskId?: number;
             }[];
@@ -2315,7 +3067,13 @@ export interface components {
         LibraryCard: {
             /** Format: int64 */
             jobId?: number;
+            /**
+             * Format: int64
+             * @description [FE 동의 11-26 · 1.2.0 PM 순서 ① 브랜드별 보관함] 작업이 속한 브랜드(`job.brand_id` — 항상 값). 브랜드 구분은 이름이 아니라 이 값으로 한다(이름은 바뀔 수 있음).
+             */
+            brandId?: number;
             productName?: string | null;
+            /** @description 브랜드 영문명(`brand.name_en`) — 기존 의미 유지 */
             brandName?: string | null;
             targetCountry?: string | null;
             targetLanguage?: string | null;
@@ -2327,6 +3085,18 @@ export interface components {
             thumbnailUrl?: string | null;
             /** Format: date-time */
             savedAt?: string | null;
+        };
+        /** @description [계약 확정(PM 11-09·11-10 · FE 11-10) · BE 병합·dev 배포 완료(release/1.1.0) · production FE 세션 연결은 로컬 가짜 제공자 검증 완료(P1) · 실제 제공자·배포 HTTPS 미검증] 제공자 인가 주소. FE는 이 주소로 이동만 한다(값을 고치지 않는다). */
+        SocialStartResponse: {
+            /** Format: uri */
+            authorizeUrl: string;
+        };
+        /** @description [계약 확정(PM 11-09·11-10 · FE 11-10) · BE 병합·dev 배포 완료(release/1.1.0) · production FE 세션 연결은 로컬 가짜 제공자 검증 완료(P1) · 실제 제공자·배포 HTTPS 미검증] 콜백에서 받은 값 그대로. */
+        SocialLoginRequest: {
+            /** @enum {string} */
+            provider: "kakao" | "google";
+            code: string;
+            state: string;
         };
         /** @description 🔵12월/📌조건부 — 상세 계약 미확정. TODO: 확정 시 스키마 채움. */
         StubResponse: {
@@ -2387,6 +3157,10 @@ export interface components {
         BrandId: number;
         SectionId: number;
         BlockId: number;
+        /** @description [A+ · 합의(FE 12-01 D5)] A+ 텍스트 슬롯 id(서버 발급 — aplusGet `texts[].textSlotId`). 저장 대상은 이 id로만 지목한다 */
+        TextSlotId: number;
+        /** @description [A+ · FE 12-03] A+ 모듈 id(서버 발급 — aplusGet `modules[].moduleId`). `position`은 식별자가 아니다 */
+        ModuleId: number;
         /** @description [PRD v3.5.10 · 계약 확정(FE) · 구현 완료·서버 배포 대기(블록·섹션 PATCH)] 블록·섹션 PATCH 저장 재전송의 멱등 키 — 규칙은 blockPatch 설명 「저장 공통」. 사용자 조작마다 새 키, 같은 조작의 통신 재시도는 같은 키·같은 요청 본문. 형식 = 공백 없는 ASCII 1~128자(UUID v4 권장), 어기면 422(요청 형식 오류). 키 없는 요청은 지금처럼 멱등 보장 없이 처리한다(선택 — 필수화 시점은 FE 적용 확인 뒤 정한다). */
         EditIdempotencyKey: string;
     };
@@ -2420,6 +3194,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            /** @description `NOT_FOUND`(`details: null`) — 이 환경에서 간이 로그인을 끔(`PIXLATE_AUTH_LOCAL_LOGIN=disabled`). 판매자·세션·쿠키를 만들지 않는다. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     authRefresh: {
@@ -2444,6 +3227,16 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 세션 저장소 장애 — SERVICE_UNAVAILABLE, retryable true, details null. 쿠키·세션 그대로 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     authLogout: {
@@ -2455,14 +3248,40 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 로그아웃됨 */
+            /** @description 로그아웃됨 — 살아 있는 세션 폐기 또는 끝낼 세션 없음(정상 재로그아웃). Set-Cookie로 pxl_refresh 삭제 */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            401: components["responses"]["Unauthorized"];
+            /** @description `UNAUTHORIZED` + `invalid_token`(검증할 수 없는 Bearer — 아무것도 바꾸지 않음) · `refresh_invalid`(쿠키만 왔고 검증할 수 없음 — 그 값으로는 세션을 폐기하지 않고 refresh 쿠키 삭제, 함께 온 결속을 서버에서 확인하면 그 결속의 진행 중 로그인·현재 세션만 정리, 정상 로그아웃과 구분) · `origin_not_allowed`(서버 로그아웃 미완료) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `VALIDATION_ERROR` — `X-Requested-With` 없음. 서버 로그아웃 미완료 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 세션 저장소 장애 — SERVICE_UNAVAILABLE, retryable true, details null. 세션을 폐기하지 못했다 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     authMe: {
@@ -2484,6 +3303,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     consentCreate: {
@@ -2512,25 +3332,137 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
-    authSocial: {
+    authSocialStart: {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
+            header: {
+                /** @description CSRF 방지 헤더 */
+                "X-Requested-With": string;
+            };
+            path: {
+                provider: "kakao" | "google";
+            };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description 🔵12월 미확정 */
+            /** @description 시도 생성 — Set-Cookie로 로그인 시도 쿠키 발급 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StubResponse"];
+                    "application/json": components["schemas"]["SocialStartResponse"];
                 };
             };
-            400: components["responses"]["BadRequest"];
+            /** @description `UNAUTHORIZED` + `details.reason: origin_not_allowed` — Origin이 허용 목록 밖. 시도·쿠키를 만들지 않는다. FE는 안내만 하고 자동 재시도하지 않는다(FE 11-10 합의). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `NOT_FOUND`(`details: null`) — 모르는 provider, 또는 이 환경에서 그 제공자를 켜지 않음(의도적 비활성 — 사용자 11-10). 설정 오류는 404가 아니라 503. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `VALIDATION_ERROR` — `X-Requested-With` 없음. 시도를 만들지 않는다. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `SERVICE_UNAVAILABLE`, `retryable: true`, `details: null` — 세션·시도 저장소 장애, 또는 켰지만 제공자 필수 설정이 잘못됨(원인은 서버 내부 기록만, 응답에 설정값 없음 — 사용자 11-10). 시도를 만들지 않는다. FE는 안내만, 자동 반복 없음. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    authSocial: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description CSRF 방지 헤더 */
+                "X-Requested-With": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SocialLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description 로그인 성공 — Set-Cookie로 refresh(`pxl_refresh`) 발급, 로그인 시도 쿠키 삭제. 신규·기존 같은 모양 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            /** @description `UNAUTHORIZED` + `details.reason`: `state_invalid` — 시도 없음·만료·이미 사용·쿠키 없음·state 불일치·로그아웃 전 시작 시도 → 처음부터 다시 로그인. `provider_auth_failed` — 제공자가 코드를 거절했거나 회원 확인 실패 → 인증 실패 안내. `origin_not_allowed` — Origin이 허용 목록 밖. 안내만, 자동 재시도 없음(FE 11-10 합의). `account_not_allowed` — 로그인 허용 목록 밖 계정(계약 확정 PM·FE 11-18). 계정·세션을 만들지 않고 시도를 닫는다 → 「허용되지 않은 계정입니다」 안내. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `NOT_FOUND`(`details: null`) — 모르는 provider, 또는 이 환경에서 그 제공자를 켜지 않음(의도적 비활성 — 사용자 11-10). 설정 오류는 503. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `DUPLICATE` + `details.reason: login_in_progress` — 같은 로그인 시도를 다른 요청이 처리 중(서버 내부 점유 상한까지). FE는 먼저 보낸 요청의 결과를 기다린다(FE 11-10 합의). 기다리는 시간은 FE 자신의 요청 timeout·대기 종료 처리로 정한다 — 서버 점유 상한을 FE 대기 시간으로 쓰지 않는다. 먼저 보낸 요청이 실패·유실·시간 초과로 끝나면 같은 코드를 다시 보내지 않고 G1에서 start부터 새로 시작한다. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `VALIDATION_ERROR` — `X-Requested-With` 없음, 또는 요청 본문 형식 오류(`details.fields`). 시도를 점유하지 않는다. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `SERVICE_UNAVAILABLE`, `retryable: true`(공통 코드의 기본값 — 이 경로에서는 같은 요청 재전송이 아니라 start부터 새 로그인을 뜻한다). `details.reason: provider_unavailable` — 제공자 일시 장애. 새 로그인부터 다시 시작(FE 11-10 합의). `details: null` — 세션·시도 저장소 장애, 또는 제공자 필수 설정 오류(원인은 서버 내부 기록만 — 사용자 11-10). 안내만, 자동 반복 없음. 다시 할 때는 start부터(같은 코드 재전송 아님). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     brandList: {
@@ -2797,7 +3729,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 카테고리 트리(노드 배열) */
+            /** @description 카테고리 노드 평면 배열(트리는 parentId로 연결) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2853,6 +3785,50 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    masterSalesSites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 판매 사이트 목록 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesSite"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    masterOtcMonographs: {
+        parameters: {
+            query: {
+                country: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OTC 종류 목록 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OtcMonograph"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
     masterVersions: {
         parameters: {
             query?: never;
@@ -2883,16 +3859,18 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 🔵12월 미확정 */
+            /** @description 최근 작업(최대 4건) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StubResponse"];
+                    "application/json": {
+                        items: components["schemas"]["RecentJob"][];
+                    };
                 };
             };
-            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     jobCreate: {
@@ -2987,12 +3965,28 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 취소됨 */
-            204: {
+            /** @description 취소됨(반복 취소 포함) */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    /**
+                     * @example {
+                     *       "jobId": 501,
+                     *       "status": "cancelled"
+                     *     }
+                     */
+                    "application/json": {
+                        /** Format: int64 */
+                        jobId: number;
+                        /**
+                         * @description 배포 전 서버는 archived
+                         * @enum {string}
+                         */
+                        status: "cancelled";
+                    };
+                };
             };
             404: components["responses"]["NotFound"];
         };
@@ -3114,17 +4108,25 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 재개 수락 (→ JOB-05 폴링) */
+            /** @description 재시도 수락 — 이후 JOB-05 재조회 */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AcceptedTask"];
+                    "application/json": components["schemas"]["JobResumeAccepted"];
                 };
             };
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description INVALID_STATE — `failed · N4`가 아님(이미 처리 중인 중복 요청 · 취소 등). / RETRY_NOT_ALLOWED — 실제로 다시 할 수 없는 차단이 있음, `details.blocking: JobRetryBlockingItem[]`. 아무것도 바꾸지 않았다. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     sourceImageList: {
@@ -3492,7 +4494,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 저장 성공. 같은 값 저장이면 변경 없음 — revision 유지·rerenderTaskId null. 값이 바뀐 저장은 현행대로 revision 증가·edited(배치만 바뀐 저장은 edited가 아님 — 계약 확정·서버 구현 대기)이며, rerenderTaskId는 이 요청으로 재렌더 task를 만든 경우에만 숫자다 */
+            /** @description 저장 성공. 같은 값 저장이면 변경 없음 — revision 유지·rerenderTaskId null. 값이 바뀐 저장은 현행대로 revision 증가·edited(배치만 바뀐 저장은 edited가 아님 — 구현 완료·서버 배포 대기)이며, rerenderTaskId는 이 요청으로 재렌더 task를 만든 경우에만 숫자다 */
             200: {
                 headers: {
                     /** @description [PRD v3.5.10 · 계약 확정(FE)] 같은 Idempotency-Key·같은 요청의 재전송에 최초 응답을 돌려줄 때만 `true`. 본문은 최초 응답 그대로다. 교차 출처에서도 읽히도록 CORS 노출 헤더에 넣었다 */
@@ -3503,7 +4505,7 @@ export interface operations {
                     "application/json": components["schemas"]["BlockPatchResponse"];
                 };
             };
-            /** @description [PRD v3.5.10 · 합의(FE 11-03) · 계약 확정·서버 구현 대기] 업무 검증 실패(저장된 섹션 크기와 비교 — 박스 범위) — 아무것도 적용하지 않는다. 요청 형식 오류는 422 */
+            /** @description [PRD v3.5.10 · 합의(FE 11-03) · 구현 완료·서버 배포 대기] 업무 검증 실패(저장된 섹션 크기와 비교 — 박스 범위) — 아무것도 적용하지 않는다. 요청 형식 오류는 422 */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3513,7 +4515,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description 상태 충돌 — REVISION_CONFLICT(details.current) · INVALID_STATE(job_not_editable · not_render_target — 계약 확정·서버 구현 대기) · DUPLICATE(같은 멱등 키로 다른 요청) */
+            /** @description 상태 충돌 — REVISION_CONFLICT(details.current) · INVALID_STATE(job_not_editable · not_render_target — 구현 완료·서버 배포 대기) · DUPLICATE(같은 멱등 키로 다른 요청) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3532,6 +4534,163 @@ export interface operations {
                 };
             };
             /** @description 작업 행 잠금 대기 한도 초과 — 아무것도 적용하지 않았다. 같은 키·같은 본문으로 다시 보내도 안전하다 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    aplusGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 작업 ID (미소유 시 404 NOT_FOUND) */
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 현재 결과 판 — 없으면 resultId null · 빈 배열 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AplusResult"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    aplusTextSlotPatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description [PRD v3.5.10 · 계약 확정(FE) · 구현 완료·서버 배포 대기(블록·섹션 PATCH)] 블록·섹션 PATCH 저장 재전송의 멱등 키 — 규칙은 blockPatch 설명 「저장 공통」. 사용자 조작마다 새 키, 같은 조작의 통신 재시도는 같은 키·같은 요청 본문. 형식 = 공백 없는 ASCII 1~128자(UUID v4 권장), 어기면 422(요청 형식 오류). 키 없는 요청은 지금처럼 멱등 보장 없이 처리한다(선택 — 필수화 시점은 FE 적용 확인 뒤 정한다). */
+                "Idempotency-Key"?: components["parameters"]["EditIdempotencyKey"];
+            };
+            path: {
+                /** @description 작업 ID (미소유 시 404 NOT_FOUND) */
+                jobId: components["parameters"]["JobId"];
+                /** @description [A+ · 합의(FE 12-01 D5)] A+ 텍스트 슬롯 id(서버 발급 — aplusGet `texts[].textSlotId`). 저장 대상은 이 id로만 지목한다 */
+                textSlotId: components["parameters"]["TextSlotId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AplusTextSlotPatch"];
+            };
+        };
+        responses: {
+            /** @description 저장 성공(같은 값이면 변경 없음 — revision 유지 · rerenderTaskId null) */
+            200: {
+                headers: {
+                    /** @description blockPatch 와 같다 — 같은 키 · 같은 요청 재전송에 최초 응답을 돌려줄 때만 `true` */
+                    "Idempotent-Replayed"?: "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AplusTextSlotPatchResponse"];
+                };
+            };
+            /** @description 업무 검증 실패(합성한 최종 셀러 상자가 캔버스 밖 — FE 동의 12-02) — 아무것도 적용하지 않는다 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description 상태 충돌 — REVISION_CONFLICT(details.current = AplusTextSlot) · INVALID_STATE(job_not_editable) · DUPLICATE(idempotency_key_reused) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 요청 형식 오류 — 아무것도 적용 · 기록하지 않는다 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 작업 행 잠금 대기 한도 초과 — 아무것도 적용하지 않았다. 같은 키 · 같은 본문으로 다시 보내도 안전하다 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    aplusModulePatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description [PRD v3.5.10 · 계약 확정(FE) · 구현 완료·서버 배포 대기(블록·섹션 PATCH)] 블록·섹션 PATCH 저장 재전송의 멱등 키 — 규칙은 blockPatch 설명 「저장 공통」. 사용자 조작마다 새 키, 같은 조작의 통신 재시도는 같은 키·같은 요청 본문. 형식 = 공백 없는 ASCII 1~128자(UUID v4 권장), 어기면 422(요청 형식 오류). 키 없는 요청은 지금처럼 멱등 보장 없이 처리한다(선택 — 필수화 시점은 FE 적용 확인 뒤 정한다). */
+                "Idempotency-Key"?: components["parameters"]["EditIdempotencyKey"];
+            };
+            path: {
+                /** @description 작업 ID (미소유 시 404 NOT_FOUND) */
+                jobId: components["parameters"]["JobId"];
+                /** @description [A+ · FE 12-03] A+ 모듈 id(서버 발급 — aplusGet `modules[].moduleId`). `position`은 식별자가 아니다 */
+                moduleId: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AplusModulePatch"];
+            };
+        };
+        responses: {
+            /** @description 갱신된 모듈 전체. 이미 같은 상태면 변경 없음 — revision 그대로 */
+            200: {
+                headers: {
+                    /** @description blockPatch 와 같다 — 같은 키 · 같은 요청 재전송에 최초 응답을 돌려줄 때만 `true` */
+                    "Idempotent-Replayed"?: "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AplusModule"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description 상태 충돌 — REVISION_CONFLICT(details.current = AplusModule) · INVALID_STATE(job_not_editable) · DUPLICATE(idempotency_key_reused) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 요청 형식 오류 — 아무것도 적용 · 기록하지 않는다 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 작업 행 잠금 대기 한도 초과 — 아무것도 적용하지 않았다. 같은 키 · 같은 본문으로 다시 보내도 안전하다 */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3592,8 +4751,17 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description 상태 충돌 — 전 섹션 제외(ALL_SECTIONS_EXCLUDED · 현행) · 경고 확인 불일치(INVALID_STATE `details.warnings` · 현행, reason `acknowledgement_mismatch`·`acknowledgement_outdated`는 계약 확정·서버 구현 대기) · 검사 미종료(INVALID_STATE `details.reason: check_not_settled` · 계약 확정·서버 구현 대기) */
+            /** @description 상태 충돌 — 전 섹션 제외(ALL_SECTIONS_EXCLUDED · 현행) · 경고 확인 불일치(INVALID_STATE `details.warnings` · 현행, reason `acknowledgement_mismatch`·`acknowledgement_outdated`는 구현 완료·서버 배포 대기) · 검사 미종료(INVALID_STATE `details.reason: check_not_settled` · 구현 완료·서버 배포 대기(기본 꺼짐)) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 요청 형식 오류 — 확정·기록하지 않는다. 확인 항목 `taskId`가 정수가 아니거나(불리언·문자열·소수 등) int64 범위 밖이거나 명시적 null이면 422다(생략은 허용). 그 밖의 요청 형식 오류도 같은 `Error` 형식(`details.fields`)이다. 구현 완료·서버 배포 대기. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3703,6 +4871,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     exportDownload: {
@@ -3728,6 +4897,32 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    exportDownloadComplete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 작업 ID (미소유 시 404 NOT_FOUND) */
+                jobId: components["parameters"]["JobId"];
+                artifactId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description presigned 다운로드 정보(완료 기록 커밋 뒤) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadResponse"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     exportDownloadByType: {
@@ -3820,7 +5015,10 @@ export interface operations {
     };
     libraryList: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 브랜드 ID(정수 · 한 번). 형식 오류(정수 아님 · 빈 값)는 422 `VALIDATION_ERROR` · `details.fields[].loc: [query, brandId]`. 0 · 음수는 소유 브랜드가 없어 404. */
+                brandId?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3837,6 +5035,16 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description `VALIDATION_ERROR` — `brandId` 형식 오류(`details.fields`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     libraryDelete: {
@@ -3851,14 +5059,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 🔵12월 미확정 */
+            /** @description 삭제됨(또는 이미 삭제된 본인 카드) — 본문 없음 */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            /** @description `VALIDATION_ERROR` — 경로 `jobId` 형식 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     jobVersionCreate: {
