@@ -76,7 +76,8 @@ import { ZoomControls } from './n5/n5-toolbar';
  * 최종 렌더 오류 모달 — Figma 1271:8338(일반) · 1700:10405(이미지 경계 이탈). 384 폭 · 안쪽 32 · 간격 24 · ERROR!(58 SemiBold #E5484D).
  * - general: [중단] [다시 시도]. [다시 시도]는 현재 최종 렌더 task 의 retryable === true 일 때만 보인다(JOB-05 — HTTP error.retryable 과
  *   섞지 않는다). 실제 요청(POST /render) 성공 뒤 진행 상태로 바뀌는 것은 /tasks polling 이 맡는다
- * - boundary: [중단] 하나 — 재시도·저장·다운로드 없음. task errorCode IMAGE_BOUNDARY_EXCEEDED(BE 확정 · 서버 배포 대기)일 때만 고른다 —
+ * - boundary: [중단]. [다시 시도]는 서버가 retryable=true 를 줄 때만(BE 경계 실패 처리 비활성화 뒤 — lib/n6/render-error.ts) · 저장·다운로드 없음.
+ *   task errorCode IMAGE_BOUNDARY_EXCEEDED(BE 확정 · 서버 배포 대기)일 때만 고른다 —
  *   서버가 이 코드를 보내기 전에는 이 분기로 들어오지 않는다(lib/n6/render-error.ts)
  * [중단](N6 → N5 복귀)은 POST /abort 의 N6 확장(BE 11/28 제안 · 미배포)이다 — lib/n6/release-scope.ts.
  * - 켜진 경우(Mock): page.tsx 의 useJobAbort('N6') 가 요청·JOB-05 재조회를 맡고, 화면 전환은 재조회한 currentStep(N5)이 정한다.
@@ -188,8 +189,8 @@ function RenderErrorDialog({
                 중단
               </button>
             )}
-            {/* 서버가 재시도 가능하다고 한 task 에만 둔다(retryable=false 면 버튼 없이 안내만 — 기존 계약) */}
-            {variant === 'general' && retryable && (
+            {/* 서버가 재시도 가능하다고 한 task 에만 둔다(일반 실패 · 경계 이탈 공통). retryable=false 면 일반 실패는 안내만, 경계 이탈은 [중단]만 */}
+            {retryable && (
               <button
                 type="button"
                 data-testid="n6-render-retry"

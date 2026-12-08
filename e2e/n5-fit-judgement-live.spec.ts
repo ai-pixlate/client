@@ -14,6 +14,11 @@ test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium 기준');
 // 겹침 판정은 v1.2.0 운영에서 꺼져 있다(lib/n5/overlap-release.ts) — 이 spec 은 겹침 경고 · 확인창 겹침 항목도 보므로 Mock 스위치를 켠다
 test.beforeEach(({ page }) => enableN5OverlapJudgement(page));
 
+// 이미지 경계 이탈 판정은 릴리스 범위에서 꺼져 있다(lib/n5/release-scope.ts · 12-08 오탐). 이 파일은 켠 상태의 동작을 검증한다
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => window.sessionStorage.setItem('pixlate:test:n5-image-boundary', 'enabled'));
+});
+
 const SECTION = 501;
 
 async function setMockParams(page: Page, params: Record<string, string | null>) {

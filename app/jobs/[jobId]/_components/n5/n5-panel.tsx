@@ -231,7 +231,7 @@ function SourceField({ text, isDisabled = false }: { text: string; isDisabled?: 
  * 서버 근거 값이 없을 때만 번역 실패 · 인식 실패 신호로 안내 문구를 정한다(translation-basis-content.tsx).
  * 번역근거는 처음 그렇게 번역한 이유(읽기 전용)다 — 사용자가 번역문을 고쳐도 바꾸지 않는다(PM 11-30 N5 9차 14번).
  * 사용자 수정 여부는 번호 행 오른쪽 「사용자 수정」으로 따로 보인다(Figma 1898:36696).
- * evidence 는 BlockViewModel.translationEvidence(lib/n5/translation-basis.ts — 실제 API 연결은 배포 후보 브랜치에서 켠다).
+ * evidence 는 BlockViewModel.translationEvidence(lib/n5/translation-basis.ts — 실제 API 연결 켜짐 · PM 12-08).
  * 규제 검사 근거(signals[])는 번호 아래 규제 행(SignalRows)이 보이므로 여기에 넣지 않는다.
  */
 function EvidenceSection({

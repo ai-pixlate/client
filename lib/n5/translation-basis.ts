@@ -14,13 +14,13 @@ import { isApiMockingEnabled } from '../api/session.ts';
  * 번역 때 모델에 준 지시 기록이다 — 실제 번역에 적용됐다고 단정하지 않는다.
  * A+ 는 칸(AplusTextSlot) 단위 근거가 없다 — 원문 카드가 출처 블록(sourceBlockIds)별 /blocks 값을 그대로 보인다(칸 단위 합산 없음 · PM 12-08).
  *
- * 생성 타입은 discriminator 에 mapping 이 없어 items[].kind 를 스키마 이름("TranslationBasisDictionaryAlternative" …)으로 만든다 —
- * 실제 응답 값(dictionary_alternative · glossary_term)과 달라 items 는 생성 타입 kind 를 믿지 않고 런타임으로 판별한다(파서 방어 유지).
- * 실제 API 연결은 배포 후보 브랜치에서 켠다(TRANSLATION_BASIS_SERVER_RELEASED=false 유지).
- * Mock 은 sessionStorage 스위치가 'on' 일 때만 /blocks 의 translationBasis 를 읽는다. Mock 데이터에는 이 필드를 싣지 않는다 —
+ * 생성 타입(server release/1.2.0 2ca5405 명세)은 discriminator mapping 으로 items[].kind 를 dictionary_alternative · glossary_term 으로 만든다.
+ * 그래도 서버 값을 믿지 않고 items 는 런타임으로 판별한다(파서 방어 유지 — 알 수 없는 kind · 형식 밖 값).
+ * 실제 API 연결은 켜져 있다(PM 12-08 — 1.2.0 포함 확정). 서버 반영 전 응답(키 없음 · undefined)은 「—」로 하위 호환한다.
+ * Mock 은 sessionStorage 스위치로 바꿀 수 있다('on' 켬 · 'off' 끔 — 꺼진 상태 검증용). 없으면 상수를 따른다. Mock 데이터에는 이 필드를 싣지 않는다 —
  * 검증(e2e/n5-translation-basis.spec.ts)이 응답에 계약 모양을 넣어 본다.
  */
-export const TRANSLATION_BASIS_SERVER_RELEASED = false;
+export const TRANSLATION_BASIS_SERVER_RELEASED = true;
 export const TRANSLATION_BASIS_MOCK_FLAG_KEY = 'pixlate:test:translation-basis';
 
 export interface TranslationBasisDictionaryItem {
@@ -90,13 +90,16 @@ export function parseTranslationBasis(raw: unknown): TranslationBasisView {
 }
 
 export function isTranslationBasisEnabled(): boolean {
-  if (TRANSLATION_BASIS_SERVER_RELEASED) return true;
-  if (!isApiMockingEnabled() || typeof window === 'undefined') return false;
-  try {
-    return window.sessionStorage.getItem(TRANSLATION_BASIS_MOCK_FLAG_KEY) === 'on';
-  } catch {
-    return false;
+  if (isApiMockingEnabled() && typeof window !== 'undefined') {
+    try {
+      const forced = window.sessionStorage.getItem(TRANSLATION_BASIS_MOCK_FLAG_KEY);
+      if (forced === 'on') return true;
+      if (forced === 'off') return false;
+    } catch {
+      // sessionStorage 를 못 읽으면 상수를 따른다
+    }
   }
+  return TRANSLATION_BASIS_SERVER_RELEASED;
 }
 
 /** /blocks TextBlock(생성 타입) → 최초 번역근거. 연결이 꺼져 있거나 서버 반영 전이라 키가 없으면 null(「—」) */

@@ -2,7 +2,7 @@
  * 최초 번역근거 파서(lib/n5/translation-basis.ts) · 규제 LLM 축 칩 데이터(lib/n5/adapter.ts toSignalBadges) 자동 검증.
  * 실행: node --experimental-strip-types scripts/verify-translation-basis.mjs
  */
-import { parseTranslationBasis } from '../lib/n5/translation-basis.ts';
+import { isTranslationBasisEnabled, parseTranslationBasis, readTranslationBasis } from '../lib/n5/translation-basis.ts';
 import { getSignalRows, isLlmUncheckable, toSignalBadges } from '../lib/n5/adapter.ts';
 
 let pass = 0;
@@ -91,6 +91,12 @@ const ruleOnly = toSignalBadges(
 check('A+ 칸(ruleOnly) — LLM 축 비움 · LLM 만 있는 신호는 뺀다', ruleOnly.length === 1 && ruleOnly[0].judgmentReason === null && ruleOnly[0].unverifiedConditions.length === 0 && ruleOnly[0].judgment === null);
 const legacy = toSignalBadges([{ code: 'prohibited_expression', reason: '기존 사유' }]);
 check('LLM 필드 없는 기존 응답 — null · 빈 배열', legacy[0].judgment === null && legacy[0].judgmentReason === null && legacy[0].unverifiedConditions.length === 0);
+
+console.log('\n[4] 실제 API 모드 연결(PM 12-08 — 1.2.0 포함) · 서버 반영 전 하위 호환');
+delete process.env.NEXT_PUBLIC_API_MOCKING;
+check('Mock 꺼짐(실제 API) → 연결 켜짐', isTranslationBasisEnabled() === true);
+check('키 없음(undefined · 서버 반영 전) → null(「—」)', readTranslationBasis({}) === null);
+check('서버 값 → 그대로 읽음', readTranslationBasis({ translationBasis: { state: 'none' } })?.state === 'none');
 
 console.log(`\n결과: ${pass} PASS / ${fail} FAIL`);
 if (fail > 0) process.exit(1);

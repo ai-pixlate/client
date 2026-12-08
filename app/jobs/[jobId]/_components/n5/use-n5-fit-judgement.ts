@@ -24,6 +24,7 @@ import {
 import { isLayoutRenderTarget } from '@/lib/n5/layout-adjust';
 import { isN5OverlapJudgementEnabled } from '@/lib/n5/overlap-release';
 import { adoptionPendingKey } from '@/lib/n5/preview-state';
+import { isN5ImageBoundaryEnabled } from '@/lib/n5/release-scope';
 import { buildFinalSectionOffsets } from '@/lib/n5/typeset-final-output';
 
 import type { N5EditSessionApi } from './use-n5-edit-session';
@@ -88,6 +89,8 @@ export function useN5FitJudgement({
     measureRef.current = measureSavedFitOf;
   });
   const measureGen = isTypesetMeasurerReady ? 1 : 0;
+  // 이미지 경계 이탈 판정 릴리스 범위(lib/n5/release-scope.ts) — 꺼지면 판정 결과에서 image-boundary 만 뺀다(칸 안내 · 확정 차단 · 판정 중 유지 모두 없음)
+  const [imageBoundaryEnabled] = useState(isN5ImageBoundaryEnabled);
   const storeRef = useRef(store);
   useEffect(() => {
     storeRef.current = store;
@@ -130,7 +133,10 @@ export function useN5FitJudgement({
           { overlap: isN5OverlapJudgementEnabled() },
         );
         events.push({ type: 'start', attempt: signal.attempt, blockIds: ids });
-        for (const [blockId, judgement] of judgements) {
+        for (const [blockId, measured] of judgements) {
+          const judgement = imageBoundaryEnabled
+            ? measured
+            : { ...measured, issues: measured.issues.filter((k) => k !== 'image-boundary'), unknown: measured.unknown?.filter((k) => k !== 'image-boundary') };
           // 마지막 완료 판정이 경계 이탈인 블록이 아직 새 저장 입력에 연결되지 않았으면(A ≠ B) 「판정 불가」로 끝내지 않고 판정 중으로 둔다 —
           // 배치를 고쳐 저장한 뒤 이전 입력의 판정이나 잴 수 없는 값으로 확정이 열리지 않게(12-07 Job 107). 연결되면 입력 key 가 바뀌어 다시 판정한다.
           // 경계 이탈 기록이 없던 블록의 판정 불가 처리는 그대로다
@@ -145,7 +151,7 @@ export function useN5FitJudgement({
     if (events.length === 0 && base === storeRef.current) return;
     const states = events.reduce<N5FitStates>((s, e) => reduceN5FitStates(s, e), base.states);
     setStore({ owner, states, processed });
-  }, [owner, sections, blocks, measureGen, settledAdoptionKeys]);
+  }, [owner, sections, blocks, measureGen, settledAdoptionKeys, imageBoundaryEnabled]);
 
   return useMemo(() => {
     const states = store.owner === owner ? store.states : new Map();

@@ -13,6 +13,11 @@ import { reachN5 } from './helpers/reach-n5';
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium 기준');
 test.use({ viewport: { width: 1920, height: 1080 } });
 
+// 이미지 경계 이탈 판정은 릴리스 범위에서 꺼져 있다(lib/n5/release-scope.ts · 12-08 오탐). 이 파일은 켠 상태의 동작을 검증한다
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => window.sessionStorage.setItem('pixlate:test:n5-image-boundary', 'enabled'));
+});
+
 const SCENARIO = 'n5-boundary-deadlock';
 type Body = { trans1: string; revision: number; layoutAdjust?: { box?: { x: number; y: number; w: number; h: number } | null; fontScale?: number | null } | null };
 

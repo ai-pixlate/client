@@ -680,12 +680,14 @@ const N6_RENDER_DONE_POLLS = 3;
  *   errorCode RENDER_INPUT_INVALID · retryable=false(confirm 200 본문의 status 도 failed)
  * - 'boundary-exceeded': BE 제안(정본 미반영)대로 최종 렌더가 이미지 경계 이탈로 실패한다 — errorCode IMAGE_BOUNDARY_EXCEEDED · retryable=false.
  *   같은 입력으로 POST /render 를 다시 보내면 409 RETRY_NOT_ALLOWED(자동 재시도 없음)
+ * - 'boundary-exceeded-retryable': 서버 경계 실패 처리를 끈 뒤(12-08 BE · PR #65) 이전에 경계 이탈로 실패한 작업 — 같은 errorCode · retryable=true.
+ *   POST /render 를 받는다(다음 단계로 진행)
  * - 'ok': 기본 진행(폴링 3번째에 done)
  * 소진 뒤에는 기본 진행이다.
  */
 const MOCK_N6_RENDER_SCRIPT_FLAG = '__pixlateMockN6RenderScript';
 
-type MockN6RenderStep = 'input-invalid' | 'boundary-exceeded' | 'ok';
+type MockN6RenderStep = 'input-invalid' | 'boundary-exceeded' | 'boundary-exceeded-retryable' | 'ok';
 
 function takeN6RenderScriptStep(): MockN6RenderStep | null {
   const script = (globalThis as Record<string, unknown>)[MOCK_N6_RENDER_SCRIPT_FLAG];
@@ -696,6 +698,7 @@ function takeN6RenderScriptStep(): MockN6RenderStep | null {
 const MOCK_N6_RENDER_FAILURES: Partial<Record<MockN6RenderStep, { errorCode: string; retryable: boolean }>> = {
   'input-invalid': { errorCode: 'RENDER_INPUT_INVALID', retryable: false },
   'boundary-exceeded': { errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: false },
+  'boundary-exceeded-retryable': { errorCode: 'IMAGE_BOUNDARY_EXCEEDED', retryable: true },
 };
 
 function registerOrReuseN6RenderTask(): number {
@@ -2475,7 +2478,7 @@ export const handlers = [
 
     // 경계 이탈로 실패한 같은 입력의 재시도는 받지 않는다(BE 제안 — 409 RETRY_NOT_ALLOWED · 자동 재시도 없음)
     const latest = n6LatestRenderTaskId != null ? n6RenderTaskState.get(n6LatestRenderTaskId) : undefined;
-    if (latest?.failure?.errorCode === 'IMAGE_BOUNDARY_EXCEEDED') {
+    if (latest?.failure?.errorCode === 'IMAGE_BOUNDARY_EXCEEDED' && !latest.failure.retryable) {
       return HttpResponse.json(
         { error: { code: 'RETRY_NOT_ALLOWED', message: '같은 입력으로 다시 렌더링할 수 없습니다', retryable: false, traceId: 'mock-boundary' } },
         { status: 409 },

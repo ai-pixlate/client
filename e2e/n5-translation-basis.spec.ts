@@ -8,8 +8,9 @@ import { type BlockPatch, patchN5Blocks, setBlockPatches } from './helpers/patch
 import { reachN5 } from './helpers/reach-n5';
 
 // ─────────────────────────────────────────────────────────────────
-// N5 최초 번역근거(translationBasis — BE 수정본 OpenAPI 1ec4b94+translationBasis · 미병합). Chromium · Mock + 응답 패치.
-// 실제 API 연결은 꺼져 있다(TRANSLATION_BASIS_SERVER_RELEASED=false) — Mock 스위치로만 읽는다. Mock 데이터에는 필드가 없고 응답 패치로 넣는다.
+// N5 최초 번역근거(translationBasis — server release/1.2.0 2ca5405 명세). Chromium · Mock + 응답 패치.
+// 실제 API 연결은 켜져 있다(TRANSLATION_BASIS_SERVER_RELEASED=true · PM 12-08) — 스위치 없이 상수 경로로 읽는다(실서버와 같음).
+// 꺼진 상태는 Mock 스위치 'off' 로만 본다. Mock 데이터에는 필드가 없고 응답 패치로 넣는다.
 // ─────────────────────────────────────────────────────────────────
 
 const NOT_APPLICABLE_COPY = '번역문이 생성되지 않아 번역 근거가 없습니다.';
@@ -40,11 +41,11 @@ const PATCHES: Record<number, BlockPatch> = {
   9107: { fields: { translationBasis: { state: 'not_applicable', items: [] } } },
 };
 
-const switchOn = (page: Page) => page.addInitScript((key) => window.sessionStorage.setItem(key, 'on'), TRANSLATION_BASIS_MOCK_FLAG_KEY);
+// 연결은 상수로 켜져 있다 — 강제 켬 스위치에 기대지 않는다(실제 API 모드와 같은 경로). 꺼짐 확인만 'off' 스위치를 쓴다
+const switchOff = (page: Page) => page.addInitScript((key) => window.sessionStorage.setItem(key, 'off'), TRANSLATION_BASIS_MOCK_FLAG_KEY);
 const evidence = (page: Page, id: number) => page.getByTestId(`n5-block-row-item-${id}`).getByTestId('n5-block-evidence');
 
 test('원본 — 항목별 표시 · 알 수 없는 kind 건너뜀 · none · null · undefined · not_applicable · 수정 · 저장 뒤에도 유지', async ({ page }) => {
-  await switchOn(page);
   await patchN5Blocks(page, PATCHES);
   await reachN5(page);
 
@@ -82,7 +83,8 @@ test('원본 — 항목별 표시 · 알 수 없는 kind 건너뜀 · none · nu
   await expect(basis).toHaveText(before);
 });
 
-test('원본 — 연결 스위치가 없으면(실서버와 같음) 응답에 필드가 있어도 읽지 않고 「—」', async ({ page }) => {
+test('원본 — 연결을 끄면(Mock 스위치 off) 응답에 필드가 있어도 읽지 않고 「—」', async ({ page }) => {
+  await switchOff(page);
   await patchN5Blocks(page, PATCHES);
   await reachN5(page);
   await expect(evidence(page, 9101)).toHaveText('—');
@@ -90,7 +92,6 @@ test('원본 — 연결 스위치가 없으면(실서버와 같음) 응답에 �
 });
 
 test('원본 — 서버 값이 없을 때만 검사 신호로 안내를 정한다 · 실패 뒤 직접 입력해도 not_applicable 안내 유지', async ({ page }) => {
-  await switchOn(page);
   await patchN5Blocks(page, {
     9107: { fields: { translationBasis: null } }, // 번역 실패 신호 + 서버 값 null
     // 9108 — 인식 실패(empty_block) + 필드 없음(undefined)
@@ -149,7 +150,6 @@ async function expectDictAndGlossary(basis: ReturnType<typeof evidence>) {
 }
 
 test('원본 — BE 시험 응답: 상태 4종 · 검사 신호와 섞지 않음 · 옛 작업 일부 확인', async ({ page }) => {
-  await switchOn(page);
   await patchN5Blocks(page, {
     9101: { fields: { translationBasis: BE_AVAILABLE_DICT_GLOSSARY } }, // available_dictionary_and_glossary
     9102: { fields: { translationBasis: BE_AVAILABLE_REFERENCE }, addSignals: [WIDTH_OVERFLOW] }, // available_glossary_reference
@@ -180,7 +180,6 @@ test('원본 — BE 시험 응답: 상태 4종 · 검사 신호와 섞지 않음
 });
 
 test('원본 — BE 시험 응답: 재번역이 채택되면 새 근거 · 보존된 블록은 원래 근거 그대로', async ({ page }) => {
-  await switchOn(page);
   const before: Record<number, BlockPatch> = {
     9106: { fields: { translationBasis: BE_NOT_APPLICABLE, trans1: null }, addSignals: [TRANSLATION_FAILED] }, // retried_block.before
     9102: { fields: { translationBasis: BE_AVAILABLE_REFERENCE } }, // preserved_block
@@ -230,7 +229,6 @@ async function openAplusLiveN5(page: Page) {
 
 test('A+ — 원문 카드는 출처 TextBlock 의 최초 번역근거를 원본과 같은 표시로 보인다', async ({ page }) => {
   test.setTimeout(120_000);
-  await switchOn(page);
   await patchN5Blocks(page, { 9101: { fields: { translationBasis: AVAILABLE } } });
   await openAplusLiveN5(page);
   const key = 'aplus:m7101/t7201';
@@ -245,7 +243,6 @@ test('A+ — 원문 카드는 출처 TextBlock 의 최초 번역근거를 원본
 
 test('A+ — 원문 카드: BE 시험 응답 근거 · not_applicable + 신호 없음은 번역 실패 안내', async ({ page }) => {
   test.setTimeout(120_000);
-  await switchOn(page);
   await patchN5Blocks(page, {
     9101: { fields: { translationBasis: BE_AVAILABLE_DICT_GLOSSARY } }, // 4_aplus_source_blocks — 출처 블록 값 그대로
     9102: { fields: { translationBasis: BE_NOT_APPLICABLE } }, // 신호 없음 + not_applicable
@@ -268,7 +265,6 @@ test('A+ — 원문 카드: BE 시험 응답 근거 · not_applicable + 신호 �
 
 test('A+ — 원문 카드: 서버 근거 값이 없으면 원본 규격 N5 와 같이 실패 신호로 안내(번역 실패 · 인식 실패)', async ({ page }) => {
   test.setTimeout(120_000);
-  await switchOn(page);
   await patchN5Blocks(page, {
     9101: { addSignals: [TRANSLATION_FAILED] }, // 번역 실패 + 필드 없음
     9102: { fields: { sourceKo: '' }, addSignals: [{ code: 'empty_block', reason: '원문이 비어 있습니다' }] }, // 인식 실패 + 필드 없음
